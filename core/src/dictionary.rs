@@ -4,6 +4,12 @@
 //! Lexique 3.83 (https://www.lexique.org) and the English and Spanish data from
 //! wordfreq (https://github.com/rspeer/wordfreq), all distributed under
 //! CC BY-SA 4.0. See `data/NOTICE.md` for attribution.
+//!
+//! The Android library embeds DEFLATE streams generated at build time from the
+//! readable TSV files by the `compressDictionaries` Gradle task. Host builds
+//! read the TSV text directly, so tests need no generated files. Decompression
+//! happens on the dictionary loader thread, so it adds to load time but never to
+//! the typing path.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -97,18 +103,55 @@ impl Index {
 	}
 }
 
+/// Where a dictionary's TSV text comes from.
+#[derive(Debug)]
+enum Source {
+	/// UTF-8 text embedded directly (tests and small hand-written lists).
+	Text(&'static str),
+	/// A raw DEFLATE stream embedded with `include_bytes!`.
+	Deflate(&'static [u8]),
+}
+
+impl Source {
+	fn text(&self) -> &'static str {
+		match self {
+			Source::Text(text) => text,
+			Source::Deflate(bytes) => decompress(bytes),
+		}
+	}
+}
+
+/// Inflate one embedded dictionary. The result lives for the process lifetime
+/// because [`Word`] borrows its text; the index itself is cached forever too.
+fn decompress(compressed: &'static [u8]) -> &'static str {
+	let inflated = miniz_oxide::inflate::decompress_to_vec(compressed)
+		.expect("embedded dictionary deflate stream is valid");
+	let text = String::from_utf8(inflated).expect("embedded dictionary is UTF-8");
+	Box::leak(text.into_boxed_str())
+}
+
 /// A lazily loaded word list for one language.
 #[derive(Debug)]
 pub struct Dictionary {
-	source: &'static str,
+	source: Source,
 	index: OnceLock<Index>,
 	loading: AtomicBool,
 }
 
 impl Dictionary {
+	/// A dictionary backed by plain UTF-8 text.
 	pub const fn new(source: &'static str) -> Self {
 		Dictionary {
-			source,
+			source: Source::Text(source),
+			index: OnceLock::new(),
+			loading: AtomicBool::new(false),
+		}
+	}
+
+	/// A dictionary backed by an embedded raw DEFLATE stream.
+	pub const fn new_compressed(source: &'static [u8]) -> Self {
+		Dictionary {
+			source: Source::Deflate(source),
 			index: OnceLock::new(),
 			loading: AtomicBool::new(false),
 		}
@@ -116,7 +159,7 @@ impl Dictionary {
 
 	/// Build the index synchronously. Used by tests and public lookups.
 	fn index(&self) -> &Index {
-		self.index.get_or_init(|| Index::load(self.source))
+		self.index.get_or_init(|| Index::load(self.source.text()))
 	}
 
 	fn ready_index(&self) -> Option<&Index> {
@@ -208,20 +251,53 @@ impl Dictionary {
 }
 
 /// French dictionary (Lexique 3.83).
+#[cfg(not(target_os = "android"))]
 pub static FRENCH: Dictionary = Dictionary::new(include_str!("../data/fr.tsv"));
 
+/// French dictionary (Lexique 3.83), DEFLATE-compressed for Android.
+#[cfg(target_os = "android")]
+pub static FRENCH: Dictionary = Dictionary::new_compressed(include_bytes!(concat!(
+	env!("CARGO_MANIFEST_DIR"),
+	"/data/generated/fr.deflate"
+)));
+
 /// British English dictionary (wordfreq).
+#[cfg(not(target_os = "android"))]
 pub static ENGLISH: Dictionary = Dictionary::new(include_str!("../data/en.tsv"));
 
+/// British English dictionary (wordfreq), DEFLATE-compressed for Android.
+#[cfg(target_os = "android")]
+pub static ENGLISH: Dictionary = Dictionary::new_compressed(include_bytes!(concat!(
+	env!("CARGO_MANIFEST_DIR"),
+	"/data/generated/en.deflate"
+)));
+
 /// Spanish dictionary (wordfreq).
+#[cfg(not(target_os = "android"))]
 pub static SPANISH: Dictionary = Dictionary::new(include_str!("../data/es.tsv"));
 
+/// Spanish dictionary (wordfreq), DEFLATE-compressed for Android.
+#[cfg(target_os = "android")]
+pub static SPANISH: Dictionary = Dictionary::new_compressed(include_bytes!(concat!(
+	env!("CARGO_MANIFEST_DIR"),
+	"/data/generated/es.deflate"
+)));
+
 /// Korean dictionary: wordfreq forms plus generated conjugations.
+#[cfg(not(target_os = "android"))]
 pub static KOREAN: Dictionary = Dictionary::new(concat!(
 	include_str!("../data/ko.tsv"),
 	"\n",
 	include_str!("../data/ko_conj.tsv"),
 ));
+
+/// Korean dictionary: wordfreq forms plus generated conjugations, compressed as
+/// one DEFLATE stream for Android.
+#[cfg(target_os = "android")]
+pub static KOREAN: Dictionary = Dictionary::new_compressed(include_bytes!(concat!(
+	env!("CARGO_MANIFEST_DIR"),
+	"/data/generated/ko.deflate"
+)));
 
 /// Compatibility wrappers for the default French dictionary.
 pub fn words() -> &'static [Word] {
@@ -261,6 +337,20 @@ mod tests {
 		);
 		assert_eq!(ASYNC_TEST.words_of_len_ready(5).count(), 1);
 		assert_eq!(ASYNC_TEST.words_of_len_ready(4).count(), 1);
+	}
+
+	#[test]
+	fn compressed_dictionary_inflates() {
+		let source = "alpha\t100\t0\nbeta\t90\t0\n";
+		let compressed: &'static [u8] = Box::leak(
+			miniz_oxide::deflate::compress_to_vec(source.as_bytes(), 9).into_boxed_slice(),
+		);
+		let dictionary = Dictionary::new_compressed(compressed);
+		assert_eq!(dictionary.words().len(), 2);
+		assert_eq!(
+			dictionary.exact("beta").map(|word| word.text),
+			Some("beta")
+		);
 	}
 
 	#[test]

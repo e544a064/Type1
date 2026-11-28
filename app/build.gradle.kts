@@ -1,5 +1,7 @@
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.Properties
+import java.util.zip.Deflater
 import org.gradle.api.GradleException
 import org.gradle.api.tasks.Exec
 import org.gradle.api.tasks.StopExecutionException
@@ -80,6 +82,55 @@ android {
 }
 
 /**
+ * Compresses the core dictionaries into core/data/generated.
+ *
+ * The repository keeps the readable TSV files. Only the Android native build
+ * embeds the DEFLATE streams, so the .so files (and therefore the APK) carry
+ * about 5.5 MB of dictionary data instead of 23 MB. Host `cargo test` reads the
+ * TSV files directly and never needs this task.
+ */
+val compressDictionaries = tasks.register("compressDictionaries") {
+	group = "build"
+	description = "Compresses the core dictionaries for the Android library"
+	val dataDir = rootProject.file("core/data")
+	val outDir = rootProject.file("core/data/generated")
+	val sourceNames = listOf("fr.tsv", "en.tsv", "es.tsv", "ko.tsv", "ko_conj.tsv")
+	inputs.files(sourceNames.map { File(dataDir, it) })
+	outputs.dir(outDir)
+	doLast {
+		outDir.mkdirs()
+
+		fun write(name: String, sources: List<String>) {
+			val text = ByteArrayOutputStream()
+			for (source in sources) {
+				val bytes = File(dataDir, source).readBytes()
+				var end = bytes.size
+				while (end > 0 && bytes[end - 1] == '\n'.code.toByte()) end--
+				text.write(bytes, 0, end)
+				text.write('\n'.code)
+			}
+
+			val deflater = Deflater(Deflater.BEST_COMPRESSION, true)
+			deflater.setInput(text.toByteArray())
+			deflater.finish()
+			val buffer = ByteArray(64 * 1024)
+			val compressed = ByteArrayOutputStream()
+			while (!deflater.finished()) {
+				val count = deflater.deflate(buffer)
+				compressed.write(buffer, 0, count)
+			}
+			deflater.end()
+			File(outDir, name).writeBytes(compressed.toByteArray())
+		}
+
+		write("fr.deflate", listOf("fr.tsv"))
+		write("en.deflate", listOf("en.tsv"))
+		write("es.deflate", listOf("es.tsv"))
+		write("ko.deflate", listOf("ko.tsv", "ko_conj.tsv"))
+	}
+}
+
+/**
  * Cross-compiles the Rust core for every Android ABI into src/main/jniLibs.
  *
  * Requires: rustup, the Android NDK and `cargo install cargo-ndk`.
@@ -93,6 +144,7 @@ val cargoCommand = File(cargoBin, "cargo").takeIf { it.exists() }?.absolutePath 
 val buildRust = tasks.register<Exec>("buildRust") {
 	group = "build"
 	description = "Cross-compiles the Rust core for Android"
+	dependsOn(compressDictionaries)
 	workingDir = rootProject.file("core")
 	val outDir = rootProject.file("app/src/main/jniLibs").absolutePath
 	commandLine(

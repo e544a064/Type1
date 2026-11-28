@@ -58,6 +58,8 @@ Baseline of what mainstream Android keyboards offer, and where Type1 stands.
       profile-scoped corrector
 - [x] Background dictionary loading with a spinner in the suggestion strip;
       preload on keyboard show and profile change, without blocking typing
+- [x] DEFLATE-compressed dictionary streams, generated from the TSVs by the
+      Android build and inflated on the loader thread
 - [x] Autocorrect at word boundaries with revert (`jai` → `j'ai`)
 - [x] Autocorrect with caps lock: all-caps words keep their capitals
       (`LANGAUGE` → `LANGUAGE`, `JAI` → `J'AI`)

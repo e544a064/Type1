@@ -243,6 +243,7 @@ core/                     Rust crate (no Android dependency)
   data/es.tsv             derived wordfreq list (Spanish forms with accents)
   data/ko.tsv             derived wordfreq list (Korean Hangul syllables)
   data/ko_conj.tsv        generated Korean conjugation forms
+  data/generated/         Android-only DEFLATE streams (gitignored build output)
   data/NOTICE.md          dictionary licences and attribution
   examples/evaluate.rs    dev-only correction evaluation
   examples/make_autocorrect_cases.rs  regenerate the typo fixtures
@@ -355,6 +356,16 @@ list is in `scripts/korean_sequences.tsv`; both build tools are documented in
 The complete correction, ranking and auto-apply specification is in
 [docs/AUTOCORRECT.md](docs/AUTOCORRECT.md).
 
+The core embeds DEFLATE-compressed copies of the dictionaries in Android builds.
+They are generated from the readable TSVs by the `compressDictionaries` Gradle
+task (part of `buildRust`), then inflated on the background loader thread, after
+which the index is cached for the process lifetime. The four streams total about
+5.5 MB instead of 23 MB, which keeps each ABI's native library (and the APK)
+small. The repository keeps only the TSV text and ignores the generated
+`core/data/generated/` directory; host `cargo test` reads the TSVs directly.
+`ko.deflate` concatenates `ko.tsv` and `ko_conj.tsv`, so both are covered by the
+same build step.
+
 The row/action contract between the two halves is JSON over JNI; input type and
 personal words use primitive JNI values and string arrays.
 
@@ -388,11 +399,15 @@ export ANDROID_NDK_HOME=/path/to/ndk      # PowerShell: $env:ANDROID_NDK_HOME
 ./scripts/build-rust.ps1                  # writes app/src/main/jniLibs/<abi>/*.so
 ```
 
-`./gradlew buildRust` runs the same step and is wired to `preBuild`. For normal
-local builds it warns and continues when the toolchain is missing, so Kotlin
-errors stay readable. The F-Droid recipe passes `-PrequireRust=true`, making a
-missing Rust toolchain a hard build failure instead of publishing an APK
-without native libraries.
+`./gradlew buildRust` runs the same step and is wired to `preBuild`. It first
+runs `compressDictionaries`, which writes the Android-only DEFLATE streams into
+`core/data/generated/`; `scripts/build-rust.ps1` compresses the same streams
+itself before `cargo-ndk`. A direct `cargo ndk build` without either path needs
+`./gradlew compressDictionaries` first, because the Android crate embeds those
+streams. For normal local builds `buildRust` warns and continues when the
+toolchain is missing, so Kotlin errors stay readable. The F-Droid recipe passes
+`-PrequireRust=true`, making a missing Rust toolchain a hard build failure
+instead of publishing an APK without native libraries.
 
 The default `versionName` / `versionCode` come from `version.properties`.
 Tagged GitHub release builds still override them from the tag and CI run number.

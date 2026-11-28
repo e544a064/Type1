@@ -107,7 +107,10 @@ to individual languages, with a cross-language conflict rule described in
 
 ### 2.5 Dictionary loading
 
-Each language owns a lazily built index. The platform can enable asynchronous
+Each language owns a lazily built index. Android builds embed DEFLATE streams
+generated from the readable TSVs by the `compressDictionaries` Gradle task, and
+inflate them on the loader thread, so the native library stays small. Host
+builds read the TSV text directly. The platform can enable asynchronous
 loading with `Engine::prepare`, which claims the active languages and starts a
 background thread. Until an index is ready:
 
