@@ -60,6 +60,9 @@ Baseline of what mainstream Android keyboards offer, and where Type1 stands.
       preload on keyboard show and profile change, without blocking typing
 - [x] DEFLATE-compressed dictionary streams, generated from the TSVs by the
       Android build and inflated on the loader thread
+- [x] Daily-life Korean fault-injection corpus: every jamo position, adjacent
+      and one-key-ring slips, uniform drift, multi-fault samples, and
+      attested/generated reporting
 - [x] Autocorrect at word boundaries with revert (`jai` → `j'ai`)
 - [x] Autocorrect with caps lock: all-caps words keep their capitals
       (`LANGAUGE` → `LANGUAGE`, `JAI` → `J'AI`)

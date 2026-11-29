@@ -255,7 +255,10 @@ core/                     Rust crate (no Android dependency)
   tests/english_bulk_tests.rs  contractions, caps-lock and single letters
   tests/autocorrect_tests.rs  bulk autocorrect regressions
   tests/korean_tests.rs   Hangul composition, jamo correction and backspace
+  tests/korean_daily_faults.rs  daily-life corpus fault injection
   tests/async_loading_tests.rs  background dictionary loading and loading state
+  tests/data/korean_daily_sentences.txt  cleaned Basic Korean Dictionary turns
+  tests/data/NOTICE.md  Korean corpus attribution and licence
   tests/data/autocorrect_cases.tsv  2,500 mixed typo cases
   tests/data/two_key_cases.tsv  2,000 two-key-slip cases
   tests/data/spelling_cases.tsv  2,000 spelling-variant cases
@@ -290,6 +293,7 @@ scripts/build-english-dictionary.py  regenerate core/data/en.tsv from wordfreq
 scripts/build-spanish-dictionary.py  regenerate core/data/es.tsv from wordfreq
 scripts/build-korean-dictionary.py  regenerate core/data/ko.tsv from wordfreq
 scripts/build-korean-conjugations.py  generate core/data/ko_conj.tsv
+scripts/build-korean-dialogue-corpus.py  rebuild the Korean daily-life fixture
 scripts/korean_sequences.tsv  ending sequences for the conjugation generator
 scripts/export-wordfreq.py  export the full English wordfreq list
 tools/jni-smoke/          JVM smoke test for the JNI contract (no device)
@@ -468,6 +472,42 @@ cd core; cargo run --release --example make_fuzzy_contraction_extra_cases
 `run.ps1` prints the row model and the actions for a few key presses. The Java
 class mirrors the Kotlin `NativeBridge` so a broken symbol name or signature
 fails immediately, without installing an APK.
+
+### 4. Korean daily-life fault injection
+
+`core/tests/korean_daily_faults.rs` uses 19,558 cleaned dialogue turns from the
+Basic Korean Dictionary. It decomposes each in-dictionary word into jamo and
+injects faults on the real Sebeolsik geometry: adjacent-key and one-key-ring
+substitutions, uniform hand drift, multi-fault combinations, deletions,
+insertions and transpositions. Results are split by jamo length, frequency band,
+and attested vs generated forms.
+
+The gated regression test is a 12-word smoke run:
+
+```powershell
+cd core
+cargo test --release --test korean_daily_faults -- --ignored --exact daily_fault_smoke --nocapture
+```
+
+The larger layers print detailed diagnostics. The 50-word `sample_matrix` has
+conservative gates; the all-word sweeps are report-only and take hours:
+
+```powershell
+# 50-word sample, all layers; override with KOREAN_FAULT_SAMPLE
+$env:KOREAN_FAULT_SAMPLE=50
+cargo test --release --test korean_daily_faults -- --ignored --exact sample_matrix --nocapture
+Remove-Item Env:KOREAN_FAULT_SAMPLE
+
+# exhaustive single-fault rings, drift or random sweep
+cargo test --release --test korean_daily_faults -- --ignored --exact exhaustive_single_ring_a --nocapture
+cargo test --release --test korean_daily_faults -- --ignored --exact exhaustive_single_ring_b --nocapture
+cargo test --release --test korean_daily_faults -- --ignored --exact exhaustive_drift --nocapture
+cargo test --release --test korean_daily_faults -- --ignored --exact exhaustive_random --nocapture
+```
+
+The fixture is CC BY-SA 2.0 KR, not GPL-3.0; see
+`core/tests/data/NOTICE.md`. Regenerate it with
+`python scripts/build-korean-dialogue-corpus.py`.
 
 ## F-Droid
 

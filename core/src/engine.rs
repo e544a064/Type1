@@ -23,7 +23,7 @@ const MEMORY_ENTRY_OVERHEAD: usize = 32;
 
 /// Short tokens leave room for more cells in the strip. The corrector
 /// generates at most six candidates.
-fn suggestion_limit(typed: &str) -> usize {
+pub fn suggestion_limit(typed: &str) -> usize {
 	match typed.chars().count() {
 		0..=3 => MAX_STRIP_SUGGESTIONS,
 		4 => 5,

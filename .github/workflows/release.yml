@@ -42,6 +42,12 @@ jobs:
       - name: Run core tests
         run: cargo test --quiet --manifest-path core/Cargo.toml
 
+      - name: Run Korean daily-life fault smoke test
+        run: >-
+          cargo test --release --manifest-path core/Cargo.toml
+          --test korean_daily_faults --
+          --ignored --exact daily_fault_smoke
+
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:

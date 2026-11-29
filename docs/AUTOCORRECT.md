@@ -925,3 +925,28 @@ change if the lexicons or layouts change.
 - Duplicate surface forms keep the lower tier, and then the higher score.
 - Final ordering is deterministic: tier, then score, then text for the normal
   pool; the last-resort pool keeps its distance-first order.
+
+## 13. Fault-injection verification
+
+`core/tests/korean_daily_faults.rs` exercises the Korean corrector against
+19,558 cleaned dialogue turns from the Basic Korean Dictionary. Words are
+decomposed into jamo and faults are applied on the physical Sebeolsik key
+geometry:
+
+- every jamo with every adjacent-key and one-key-ring substitution;
+- uniform hand drift in eight directions;
+- random multi-fault at per-jamo error probabilities 0.1–0.4;
+- exhaustive double faults on a stratified sample;
+- triple faults on a sample;
+- deletion, insertion and transposition channels.
+
+Recall is measured against the actual strip limit for the intended word:
+six cells for two or three syllables, five for four, four for five, and three
+for longer words. Results are split by jamo length, dictionary frequency band,
+and attested versus generated conjugations.
+
+The 12-word smoke run and the 50-word sample matrix are gated regression tests.
+The all-word sweeps are report-only diagnostics: the corpus is large, Korean
+candidate generation scans every word of the same jamo length, and a full
+matrix is hours of release-mode work. The fixture is CC BY-SA 2.0 KR; see
+`core/tests/data/NOTICE.md`.
