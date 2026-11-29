@@ -8,7 +8,8 @@ https://creativecommons.org/licenses/by-sa/4.0/
 
 Derived data used by Type1: every single English alphabetic token up to 31
 characters (about 287,000 forms), every single Spanish token up to 31 characters
-(about 334,000 forms), and every single Korean token up to 31 precomposed Hangul
+(about 334,000 forms), every single Italian alphabetic token up to 31 characters
+(about 304,000 forms), and every single Korean token up to 31 precomposed Hangul
 syllables (about 26,800 forms), all with a positive wordfreq probability. The
 English data includes names, places, brands and modern terms; common American
 spellings are replaced by their British variants, while words valid in both

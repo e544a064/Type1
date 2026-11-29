@@ -31,7 +31,7 @@ strip and release on the letter you want.
 - Profiles pair a layout with one or more languages. They are created in
   **Keyboard profiles** (main settings → Keyboard profiles; *Profils de clavier*
   in French): the layout comes from a dropdown and the languages are toggles
-  (Français, English (UK), Español, 한국어). The list starts empty, and the
+  (Français, English (UK), Español, Italiano, 한국어). The list starts empty, and the
   keyboard falls back to `AZERTY · Français` until a profile exists.
 - Settings are split into a main page and five sub-pages, each with a sticky
   title and a test field:
@@ -62,10 +62,10 @@ strip and release on the letter you want.
   profile's dictionaries in the background when it appears and when the profile
   changes; until they are ready the strip shows an animated loading indicator,
   then refreshes automatically. A French-only profile never builds the English,
-  Spanish or Korean indexes. Once built, an index stays loaded for the process
+  Spanish, Italian or Korean indexes. Once built, an index stays loaded for the process
   lifetime.
 - Autocorrection at word boundaries from frequency-ranked dictionaries (all
-  typable Lexique 3.83 French forms, full wordfreq English, Spanish and Korean
+  typable Lexique 3.83 French forms, full wordfreq English, Spanish, Italian and Korean
   lists), with a layout-aware touch model: neighbouring-key slips, transpositions,
   missing accents (`ecole` → `école`, `manana` → `mañana`) and French elision
   (`jai` → `j'ai`, `taimx` → `t'aime`, `taipe` → `t'aime`).
@@ -74,6 +74,9 @@ strip and release on the letter you want.
   `favourite`, `behaviour`).
 - Spanish autocorrection from the full wordfreq Spanish list, including accents
   and ñ (`manana` → `mañana`, `nino` → `niño`, `espanol` → `español`).
+- Italian autocorrection from the full wordfreq Italian list, including accents
+  (`perche` → `perché`, `citta` → `città`, `piu` → `più`, `cosi` → `così`,
+  `pero` → `però`).
 - Korean typing with Sebeolsik Final: jamo compose into syllables as you type
   (`ㄱ` then `ㅏ` → `가`), a trailing consonant moves to the next syllable
   (`가나`), and backspace removes one jamo at a time. Autocorrection uses the
@@ -149,7 +152,7 @@ strip and release on the letter you want.
   plain-text fields that use the Search action), though the strip still offers
   suggestions there, even when the app sets the no-suggestions flag. Password
   fields always hide the strip; other plain-text fields honor that flag.
-- French and Spanish accents on long-press (`á é í ó ú ü ñ è ê ë à â ç ù û î ï ô ö œ ÿ`), plus `’`.
+- French, Spanish and Italian accents on long-press (`á é í ó ú ü ñ è ê ë à â ç ù û î ï ô ö œ ÿ ì ò`), plus `’`.
 - Shift (tap once = one capital, twice = caps lock), auto-capitalisation from
   `inputType` (`CAP_SENTENCES`, `CAP_WORDS`, `CAP_CHARACTERS`), with sentence
   case as the default for plain text. Caps lock adds a bar under the shift
@@ -241,6 +244,7 @@ core/                     Rust crate (no Android dependency)
   data/fr.tsv             derived Lexique 3.83 list (all typable French forms)
   data/en.tsv             derived wordfreq list (all single-token English forms)
   data/es.tsv             derived wordfreq list (Spanish forms with accents)
+  data/it.tsv             derived wordfreq list (Italian forms with accents)
   data/ko.tsv             derived wordfreq list (Korean Hangul syllables)
   data/ko_conj.tsv        generated Korean conjugation forms
   data/generated/         Android-only DEFLATE streams (gitignored build output)
@@ -255,6 +259,7 @@ core/                     Rust crate (no Android dependency)
   tests/english_bulk_tests.rs  contractions, caps-lock and single letters
   tests/autocorrect_tests.rs  bulk autocorrect regressions
   tests/korean_tests.rs   Hangul composition, jamo correction and backspace
+  tests/italian_tests.rs  Italian accents, spelling suggestions and key popup
   tests/korean_daily_faults.rs  daily-life corpus fault injection
   tests/async_loading_tests.rs  background dictionary loading and loading state
   tests/data/korean_daily_sentences.txt  cleaned Basic Korean Dictionary turns
@@ -291,6 +296,7 @@ scripts/build-rust.ps1    cross-compile the core into jniLibs
 scripts/build-dictionary.ps1  regenerate core/data/fr.tsv from Lexique 3.83
 scripts/build-english-dictionary.py  regenerate core/data/en.tsv from wordfreq
 scripts/build-spanish-dictionary.py  regenerate core/data/es.tsv from wordfreq
+scripts/build-italian-dictionary.py  regenerate core/data/it.tsv from wordfreq
 scripts/build-korean-dictionary.py  regenerate core/data/ko.tsv from wordfreq
 scripts/build-korean-conjugations.py  generate core/data/ko_conj.tsv
 scripts/build-korean-dialogue-corpus.py  rebuild the Korean daily-life fixture
@@ -341,6 +347,14 @@ resulting list has about 334,000 forms (4.5 MB) and uses the same frequency
 scale as the other dictionaries. Regenerate it with
 `scripts/build-spanish-dictionary.py`.
 
+`core/data/it.tsv` is derived from [wordfreq](https://github.com/rspeer/wordfreq)
+(CC BY-SA 4.0). It keeps every single Italian alphabetic token up to 31
+characters, including `à è é ì ò ù` and the foreign letters that occur in names
+and loanwords, with a positive wordfreq probability. The resulting list has
+about 304,000 forms (4.2 MB) and uses the same frequency scale. Apostrophe
+elisions are not included yet because the Italian clitic rules are not
+implemented. Regenerate it with `scripts/build-italian-dictionary.py`.
+
 `core/data/ko.tsv` is derived from [wordfreq](https://github.com/rspeer/wordfreq)
 (CC BY-SA 4.0). It keeps every single Korean token up to 31 precomposed Hangul
 syllables, about 26,800 forms (0.37 MB), with the same frequency scale.
@@ -363,8 +377,8 @@ The complete correction, ranking and auto-apply specification is in
 The core embeds DEFLATE-compressed copies of the dictionaries in Android builds.
 They are generated from the readable TSVs by the `compressDictionaries` Gradle
 task (part of `buildRust`), then inflated on the background loader thread, after
-which the index is cached for the process lifetime. The four streams total about
-5.5 MB instead of 23 MB, which keeps each ABI's native library (and the APK)
+which the index is cached for the process lifetime. The five streams total about
+6.9 MB instead of 27 MB, which keeps each ABI's native library (and the APK)
 small. The repository keeps only the TSV text and ignores the generated
 `core/data/generated/` directory; host `cargo test` reads the TSVs directly.
 `ko.deflate` concatenates `ko.tsv` and `ko_conj.tsv`, so both are covered by the

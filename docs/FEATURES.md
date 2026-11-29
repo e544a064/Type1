@@ -54,8 +54,8 @@ Baseline of what mainstream Android keyboards offer, and where Type1 stands.
 - [x] Per-field correction memory: moving back into a changed word re-opens
       the original suggestions, capped and cleared on a new or sensitive field
 - [x] Accent-insensitive matching (`ecole` → `école`) and one-tap replacement
-- [x] Per-language dictionaries (French, English UK, Spanish and Korean) with a
-      profile-scoped corrector
+- [x] Per-language dictionaries (French, English UK, Spanish, Italian and
+      Korean) with a profile-scoped corrector
 - [x] Background dictionary loading with a spinner in the suggestion strip;
       preload on keyboard show and profile change, without blocking typing
 - [x] DEFLATE-compressed dictionary streams, generated from the TSVs by the
@@ -70,6 +70,8 @@ Baseline of what mainstream Android keyboards offer, and where Type1 stands.
       (`langauge` → `language`, `colour`, `centre`, `organise`)
 - [x] Spanish autocorrect with accents and ñ
       (`manana` → `mañana`, `nino` → `niño`, `espanol` → `español`)
+- [x] Italian autocorrect with accents (`perche` → `perché`, `citta` → `città`,
+      `piu` → `più`, `cosi` → `così`, `pero` → `però`)
 - [x] Korean jamo composition (`ㄱ` + `ㅏ` → `가`, `가` + `ㄴ` + `ㅏ` → `가나`)
       and the shared correction pipeline on jamo units, including multi-slip
       words such as `댈개` → `딸기`

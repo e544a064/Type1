@@ -56,6 +56,7 @@ function Compress-Dictionary {
 Compress-Dictionary "fr.deflate" @("fr.tsv")
 Compress-Dictionary "en.deflate" @("en.tsv")
 Compress-Dictionary "es.deflate" @("es.tsv")
+Compress-Dictionary "it.deflate" @("it.tsv")
 Compress-Dictionary "ko.deflate" @("ko.tsv", "ko_conj.tsv")
 
 Push-Location (Join-Path $root "core")

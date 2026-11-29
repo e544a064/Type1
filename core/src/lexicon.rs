@@ -10,8 +10,8 @@ pub fn fold(input: &str) -> String {
 				'æ' => out.push_str("ae"),
 				'à' | 'â' | 'ä' | 'á' => out.push('a'),
 				'é' | 'è' | 'ê' | 'ë' => out.push('e'),
-				'î' | 'ï' | 'í' => out.push('i'),
-				'ô' | 'ö' | 'ó' => out.push('o'),
+				'î' | 'ï' | 'í' | 'ì' => out.push('i'),
+				'ô' | 'ö' | 'ó' | 'ò' => out.push('o'),
 				'ù' | 'û' | 'ü' | 'ú' => out.push('u'),
 				'ç' => out.push('c'),
 				'ÿ' => out.push('y'),
@@ -32,5 +32,7 @@ mod tests {
 		assert_eq!(fold("École"), "ecole");
 		assert_eq!(fold("où"), "ou");
 		assert_eq!(fold("œuf"), "oeuf");
+		assert_eq!(fold("così"), "cosi");
+		assert_eq!(fold("però"), "pero");
 	}
 }

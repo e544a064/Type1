@@ -44,6 +44,21 @@
 - This derived data is distributed with the GPL-3.0 application under the same
   CC BY-SA 4.0 terms for the data itself.
 
+`it.tsv` is a derived list built from **wordfreq**:
+
+- wordfreq, Luminoso Technologies — <https://github.com/rspeer/wordfreq>
+- Export used: the full Italian `best` list from the wordfreq package
+- Licence: Creative Commons Attribution-ShareAlike 4.0 International
+  (CC BY-SA 4.0) — <https://creativecommons.org/licenses/by-sa/4.0/>
+- Derivation: every single alphabetic token up to 31 characters made of
+  Italian letters, including `à è é ì ò ù` and common foreign letters in names
+  and loanwords, with a positive wordfreq probability (about 304,000 forms,
+  4.2 MB). Apostrophe elisions are omitted because the Italian clitic rules are
+  not implemented yet. Each line is
+  `word<TAB>ln(frequency per million + 1) × 100<TAB>0`.
+- This derived data is distributed with the GPL-3.0 application under the same
+  CC BY-SA 4.0 terms for the data itself.
+
 `ko_conj.tsv` contains generated Korean conjugation forms:
 
 - Generator: **KoParadigm 0.10.0**, Apache License 2.0,

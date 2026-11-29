@@ -5,7 +5,8 @@
 
 use crate::dictionary::{
 	Dictionary, ENGLISH as ENGLISH_DICTIONARY, FRENCH as FRENCH_DICTIONARY,
-	KOREAN as KOREAN_DICTIONARY, SPANISH as SPANISH_DICTIONARY,
+	ITALIAN as ITALIAN_DICTIONARY, KOREAN as KOREAN_DICTIONARY,
+	SPANISH as SPANISH_DICTIONARY,
 };
 use crate::json;
 use crate::script::Script;
@@ -114,6 +115,17 @@ pub static SPANISH: Language = Language {
 	ambiguous_contractions: &[],
 };
 
+pub static ITALIAN: Language = Language {
+	id: "it",
+	label: "Italiano",
+	short: "IT",
+	dictionary: &ITALIAN_DICTIONARY,
+	script: Script::Latin,
+	elisions: false,
+	contractions: &[],
+	ambiguous_contractions: &[],
+};
+
 pub static KOREAN: Language = Language {
 	id: "ko",
 	label: "한국어",
@@ -126,7 +138,7 @@ pub static KOREAN: Language = Language {
 };
 
 /// Languages with a correction model today.
-pub static LANGUAGES: &[&Language] = &[&FRENCH, &ENGLISH, &SPANISH, &KOREAN];
+pub static LANGUAGES: &[&Language] = &[&FRENCH, &ENGLISH, &SPANISH, &ITALIAN, &KOREAN];
 
 pub fn find(id: &str) -> Option<&'static Language> {
 	LANGUAGES.iter().copied().find(|language| language.id == id)
@@ -177,6 +189,15 @@ mod tests {
 	}
 
 	#[test]
+	fn italian_is_available() {
+		let italian = find("it").unwrap();
+		assert_eq!(italian.label, "Italiano");
+		assert_eq!(italian.short, "IT");
+		assert!(!italian.elisions);
+		assert!(italian.dictionary.words().len() >= 300_000);
+	}
+
+	#[test]
 	fn korean_is_available() {
 		let korean = find("ko").unwrap();
 		assert_eq!(korean.label, "한국어");
@@ -195,7 +216,9 @@ mod tests {
 		assert_eq!(json[1]["label"], "English (UK)");
 		assert_eq!(json[2]["id"], "es");
 		assert_eq!(json[2]["label"], "Español");
-		assert_eq!(json[3]["id"], "ko");
-		assert_eq!(json[3]["label"], "한국어");
+		assert_eq!(json[3]["id"], "it");
+		assert_eq!(json[3]["label"], "Italiano");
+		assert_eq!(json[4]["id"], "ko");
+		assert_eq!(json[4]["label"], "한국어");
 	}
 }

@@ -3,7 +3,7 @@ Type1 is a compact Android keyboard that puts all 26 letters on one horizontal l
 Main features:
 
 * One-line AZERTY and QWERTY layouts with row-based vertical offsets.
-* French, British English and Spanish autocorrection from full frequency-ranked word lists.
+* French, British English, Spanish and Italian autocorrection from full frequency-ranked word lists.
 * Layout-aware typo handling: neighbouring keys, transpositions, missing accents, French elision and English contractions.
 * Suggestions for valid dictionary words, short words and personal names.
 * Android personal dictionary support, including locale filtering.

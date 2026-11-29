@@ -1,9 +1,9 @@
 //! Frequency-ranked dictionary shipped with the core.
 //!
 //! Each language owns its own [`Dictionary`]. The French data is derived from
-//! Lexique 3.83 (https://www.lexique.org) and the English and Spanish data from
-//! wordfreq (https://github.com/rspeer/wordfreq), all distributed under
-//! CC BY-SA 4.0. See `data/NOTICE.md` for attribution.
+//! Lexique 3.83 (https://www.lexique.org) and the English, Spanish and Italian
+//! data from wordfreq (https://github.com/rspeer/wordfreq), all distributed
+//! under CC BY-SA 4.0. See `data/NOTICE.md` for attribution.
 //!
 //! The Android library embeds DEFLATE streams generated at build time from the
 //! readable TSV files by the `compressDictionaries` Gradle task. Host builds
@@ -283,6 +283,17 @@ pub static SPANISH: Dictionary = Dictionary::new_compressed(include_bytes!(conca
 	"/data/generated/es.deflate"
 )));
 
+/// Italian dictionary (wordfreq).
+#[cfg(not(target_os = "android"))]
+pub static ITALIAN: Dictionary = Dictionary::new(include_str!("../data/it.tsv"));
+
+/// Italian dictionary (wordfreq), DEFLATE-compressed for Android.
+#[cfg(target_os = "android")]
+pub static ITALIAN: Dictionary = Dictionary::new_compressed(include_bytes!(concat!(
+	env!("CARGO_MANIFEST_DIR"),
+	"/data/generated/it.deflate"
+)));
+
 /// Korean dictionary: wordfreq forms plus generated conjugations.
 #[cfg(not(target_os = "android"))]
 pub static KOREAN: Dictionary = Dictionary::new(concat!(
@@ -371,6 +382,22 @@ mod tests {
 		assert!(SPANISH.exact("hola").is_some());
 		assert!(SPANISH.exact("mañana").is_some());
 		assert!(SPANISH.exact("pingüino").is_some());
+	}
+
+	#[test]
+	fn loads_the_italian_dictionary() {
+		assert!(ITALIAN.words().len() >= 300_000);
+		assert!(ITALIAN.exact("italiano").is_some());
+		assert!(ITALIAN.exact("perché").is_some());
+		assert!(ITALIAN.exact("città").is_some());
+		assert!(ITALIAN.exact("più").is_some());
+		assert!(ITALIAN.exact("così").is_some());
+		assert!(ITALIAN.exact("però").is_some());
+		assert_eq!(ITALIAN.folded("perche").map(|word| word.text), Some("perché"));
+		assert_eq!(ITALIAN.folded("citta").map(|word| word.text), Some("città"));
+		assert_eq!(ITALIAN.folded("piu").map(|word| word.text), Some("più"));
+		assert_eq!(ITALIAN.folded("cosi").map(|word| word.text), Some("così"));
+		assert_eq!(ITALIAN.folded("pero").map(|word| word.text), Some("però"));
 	}
 
 	#[test]

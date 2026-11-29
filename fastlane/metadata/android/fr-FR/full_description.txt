@@ -3,7 +3,7 @@ Type1 est un clavier Android compact qui place les 26 lettres sur une seule lign
 Fonctionnalités principales :
 
 * Dispositions AZERTY et QWERTY sur une ligne, avec décalage vertical selon la rangée.
-* Correction automatique en français, en anglais britannique et en espagnol à partir de listes de mots complètes classées par fréquence.
+* Correction automatique en français, en anglais britannique, en espagnol et en italien à partir de listes de mots complètes classées par fréquence.
 * Gestion des fautes liée à la disposition : touches voisines, inversions, accents manquants, élision française et contractions anglaises.
 * Suggestions pour les mots valides, les mots courts et les noms personnels.
 * Prise en charge du dictionnaire personnel Android, avec filtrage par langue.
