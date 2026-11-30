@@ -337,10 +337,15 @@ two characters for most shorter clitics. The one-letter exceptions are
 `d'a` are deliberately excluded. A one-letter remainder is looked up exactly
 first, so `n'a` uses the verb `a`, not the preposition `à`.
 
-When the clitic is typed exactly and the remainder is one key away from an
-allowed one-letter word, the elision candidate gets a small ranking bonus. This
-is what lets `nh` reach `n'y` ahead of an unrelated frequent two-letter word
-such as `un`.
+When the typed token has two letters and both differ from an ordinary
+dictionary word, that word is tier 2 even if each key slip is cheap. An elision
+with only one changed key stays tier 1, so `nh` can reach `n'y` ahead of an
+unrelated frequent two-letter word such as `un`, and `hh` can reach `n'y` ahead
+of `bu`.
+
+A short elision whose apostrophe-less form is itself a frequent dictionary word
+is demoted to tier 2, so `l'a` does not override `la`, `m'a` does not override
+`ma`, and `t'a` does not override `ta`. `n'a` is unaffected because `na` is rare.
 
 #### Exact remainder
 
@@ -348,7 +353,7 @@ If the folded remainder is exactly a dictionary word and the elision is
 allowed, insert:
 
 - surface form `clitic + "'" + remainder`;
-- tier 1;
+- tier 1, or tier 2 when the apostrophe-less base is itself a frequent word;
 - score
 
 ```
@@ -931,7 +936,8 @@ change if the lexicons or layouts change.
 | `ecole` | `école` | missing-accent candidate, cost 0.25 |
 | `jai` | `j'ai` | exact elision, clitic penalty |
 | `dy` | `d'y` | one-letter elision |
-| `nh` | `n'y` | one-key remainder typo, short elision bonus |
+| `nh` | `n'y` | one-key remainder typo |
+| `hh` | `n'y` | two-key slip, elision stays tier 1 |
 | `aujourdhui` | `aujourd'hui` | curated contraction |
 | `aujourdhuj` | `aujourd'hui` | long contraction key typo |
 | `taimx` | `t'aime` | fuzzy elision of the remainder |

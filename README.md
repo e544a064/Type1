@@ -69,7 +69,8 @@ strip and release on the letter you want.
   lists), with a layout-aware touch model: neighbouring-key slips, transpositions,
   missing accents (`ecole` → `école`, `manana` → `mañana`) and French elision
   (`jai` → `j'ai`, `dy` → `d'y`, `uy` → `n'y`, `nh` → `n'y`,
-  `aujourdhui` → `aujourd'hui`, `taimx` → `t'aime`, `taipe` → `t'aime`).
+  `hh` → `n'y`, `aujourdhui` → `aujourd'hui`, `taimx` → `t'aime`,
+  `taipe` → `t'aime`).
 - British English autocorrection (`langauge` → `language`, `recieve` →
   `receive`) with British spellings preferred (`colour`, `centre`, `organise`,
   `favourite`, `behaviour`).
