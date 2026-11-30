@@ -337,6 +337,11 @@ two characters for most shorter clitics. The one-letter exceptions are
 `d'a` are deliberately excluded. A one-letter remainder is looked up exactly
 first, so `n'a` uses the verb `a`, not the preposition `à`.
 
+When the clitic is typed exactly and the remainder is one key away from an
+allowed one-letter word, the elision candidate gets a small ranking bonus. This
+is what lets `nh` reach `n'y` ahead of an unrelated frequent two-letter word
+such as `un`.
+
 #### Exact remainder
 
 If the folded remainder is exactly a dictionary word and the elision is
@@ -926,6 +931,7 @@ change if the lexicons or layouts change.
 | `ecole` | `école` | missing-accent candidate, cost 0.25 |
 | `jai` | `j'ai` | exact elision, clitic penalty |
 | `dy` | `d'y` | one-letter elision |
+| `nh` | `n'y` | one-key remainder typo, short elision bonus |
 | `aujourdhui` | `aujourd'hui` | curated contraction |
 | `aujourdhuj` | `aujourd'hui` | long contraction key typo |
 | `taimx` | `t'aime` | fuzzy elision of the remainder |

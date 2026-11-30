@@ -39,6 +39,36 @@ fn a_nearby_short_elision_survives_a_key_slip() {
 	let profile = french_profile();
 	let texts = candidate_texts(&profile, "uy");
 	assert!(texts.iter().any(|text| text == "n'y"), "uy: got {texts:?}");
+
+	let suggestion = profile.suggest("nh");
+	assert_eq!(
+		suggestion.candidates.first().map(|candidate| candidate.text.as_str()),
+		Some("n'y"),
+		"nh should rank n'y first: {:?}",
+		suggestion
+		. candidates
+		. iter()
+		.map(|candidate| candidate.text.as_str())
+		.collect::<Vec<_>>()
+	);
+	assert!(suggestion.apply, "nh should auto-apply n'y");
+}
+
+#[test]
+fn a_nearby_short_elision_is_applied_at_a_word_boundary() {
+	let mut engine = Engine::new();
+	engine.set_input_type(0x0000_0001, 0);
+	assert!(engine.set_profile_ids("azerty", &["fr"]));
+	engine.on_key("n");
+	engine.on_key("h");
+	assert_eq!(
+		engine.on_key("space"),
+		vec![
+			Action::DeleteChars(2),
+			Action::Commit("n'y".into()),
+			Action::Commit(" ".into()),
+		]
+	);
 }
 
 #[test]

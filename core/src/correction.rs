@@ -58,6 +58,10 @@ const MAX_RESULTS: usize = 6;
 /// Confidence for a curated contraction (`dont` -> `don't`). It must beat the
 /// apostrophe-less form that web-derived dictionaries sometimes list as a word.
 const CONTRACTION_LOG_FREQ: f32 = 8.0;
+/// A short one-letter elision (`n'y`, `j'y`) gets a ranking boost when its
+/// clitic was typed exactly, so a nearby remainder typo does not lose to an
+/// unrelated frequent two-letter word such as `un`.
+const SHORT_ELISION_BONUS: f32 = 2.0;
 /// A contraction is much more likely than the bare key (`dont`), which is
 /// normally a misspelling or a rare word. Applied to any candidate that
 /// matches a contraction key before it is shown to the user.
@@ -735,19 +739,16 @@ fn insert_elision(
 	clitic: &str,
 	remainder: &str,
 	log_freq: f32,
-	penalty: f32,
-	cost: f32,
+	deduction: f32,
 	tier: u8,
+	boost_short: bool,
 ) {
 	let text = format!("{clitic}'{remainder}");
-	insert(
-		found,
-		Candidate::normal(
-			text,
-			log_freq * AGGRESSIVE_WEIGHT - penalty - cost,
-			tier,
-		),
-	);
+	let mut score = log_freq * AGGRESSIVE_WEIGHT - deduction;
+	if boost_short && tier == 1 && remainder.chars().count() == 1 {
+		score += SHORT_ELISION_BONUS;
+	}
+	insert(found, Candidate::normal(text, score, tier));
 }
 
 /// Candidate corrections for a typed token, best first. Empty when the token is
@@ -812,9 +813,9 @@ impl Corrector {
 							clitic,
 							remainder,
 							log_freq,
-							penalty,
-							APOSTROPHE_COST,
+							penalty + APOSTROPHE_COST,
 							1,
+							include_remainder_typos,
 						);
 					}
 				}
@@ -846,9 +847,9 @@ impl Corrector {
 						clitic,
 						remainder,
 						log_freq,
-						penalty,
-						APOSTROPHE_COST + distance,
+						penalty + APOSTROPHE_COST + distance,
 						1,
+						true,
 					);
 				}
 			}
@@ -1264,7 +1265,15 @@ impl Corrector {
 						elision_remainder(clitic, word, language.dictionary, style)
 					);
 					let tier = prefix_tier.max(rest_tier);
-					insert_elision(found, clitic, remainder, log_freq, penalty, cost, tier);
+					insert_elision(
+						found,
+						clitic,
+						remainder,
+						log_freq,
+						penalty + cost,
+						tier,
+						prefix_cost <= 0.001,
+					);
 				}
 			}
 		}
