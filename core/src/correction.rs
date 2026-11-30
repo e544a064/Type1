@@ -1386,11 +1386,13 @@ impl Corrector {
 		} else if !self.hangul {
 			// A known word in one language (for example English `jai`) must not
 			// hide the elision that another active language can build from it.
-			self.add_elisions(&lower, &mut found, false);
+			// Even a known token can be a typo on a one-line keyboard, so keep
+			// the fuzzy remainder path available for suggestions.
+			self.add_elisions(&lower, &mut found, true);
 		}
 		self.add_neighbour_candidates(&lower, &mut found);
 		self.add_personal_candidates(&lower, personal, &mut found);
-		if !is_known && !self.hangul && length >= 2 {
+		if !self.hangul && length >= 2 {
 			self.add_aggressive_elisions(&lower, &mut found);
 		}
 		if !self.hangul {

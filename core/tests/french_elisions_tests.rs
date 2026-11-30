@@ -6,11 +6,11 @@ fn french_profile() -> Profile {
 
 fn candidate_texts(profile: &Profile, typed: &str) -> Vec<String> {
 	profile
-		. suggest(typed)
-		. candidates
-		. into_iter()
-		.map(|candidate| candidate.text)
-		.collect()
+	. suggest(typed)
+	. candidates
+	. into_iter()
+	. map(|candidate| candidate.text)
+	. collect()
 }
 
 #[test]
@@ -35,6 +35,23 @@ fn short_french_elisions_are_suggested() {
 }
 
 #[test]
+fn english_abbreviation_does_not_hide_a_french_elision() {
+	let profile = Profile::from_ids("azerty", &["fr", "en"]).unwrap();
+	let suggestion = profile.suggest("hh");
+	assert_eq!(
+		suggestion.candidates.first().map(|candidate| candidate.text.as_str()),
+		Some("n'y"),
+		"hh in fr+en should still reach n'y: {:?}",
+		suggestion
+		. candidates
+		. iter()
+		. map(|candidate| candidate.text.as_str())
+		. collect::<Vec<_>>()
+	);
+	assert!(suggestion.apply, "hh in fr+en should auto-apply n'y");
+}
+
+#[test]
 fn a_nearby_short_elision_survives_a_key_slip() {
 	let profile = french_profile();
 	let texts = candidate_texts(&profile, "uy");
@@ -48,8 +65,8 @@ fn a_nearby_short_elision_survives_a_key_slip() {
 		suggestion
 		. candidates
 		. iter()
-		.map(|candidate| candidate.text.as_str())
-		.collect::<Vec<_>>()
+		. map(|candidate| candidate.text.as_str())
+		. collect::<Vec<_>>()
 	);
 	assert!(suggestion.apply, "nh should auto-apply n'y");
 
@@ -61,8 +78,8 @@ fn a_nearby_short_elision_survives_a_key_slip() {
 		suggestion
 		. candidates
 		. iter()
-		.map(|candidate| candidate.text.as_str())
-		.collect::<Vec<_>>()
+		. map(|candidate| candidate.text.as_str())
+		. collect::<Vec<_>>()
 	);
 	assert!(suggestion.apply, "hh should auto-apply n'y");
 }

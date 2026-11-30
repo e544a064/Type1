@@ -254,12 +254,13 @@ Candidate channels are not applied in final priority order. They produce
 candidates into one pool; the pool is then ranked by the tier and score rules
 in §6. The channels are described here in the order they are usually applied.
 
-If the typed token is already a known word, the direct-edit, missing-accent and
-remainder-typo channels are skipped; the known baseline, whole-word neighbour
-rescue, exact elision and contractions can still produce candidates. This keeps
-a word that exists only in one active language from hiding a valid elision in
-another (`jai` in an English list must not hide French `j'ai`). If the token is unknown, every
-channel described below is eligible.
+If the typed token is already a known word, the direct-edit and missing-accent
+channels are skipped; the known baseline, whole-word neighbour rescue, elision
+(including remainder typos), and contractions can still produce candidates.
+This keeps a word that exists only in one active language from hiding a valid
+elision in another (`jai` in an English list must not hide French `j'ai`, and a
+rare English abbreviation such as `hh` must not hide `n'y`). If the token is
+unknown, every channel described below is eligible.
 
 Each candidate also carries a confidence tier: tier 1 for trusted explanations,
 tier 2 for weaker ones, and tier 3 for the last-resort fallback. The tier is
@@ -318,9 +319,11 @@ are possible only if their total weighted cost remains at most `1.55`.
 ### 5.4 French and Italian elision
 
 Elision restores a missing apostrophe between a clitic and a following word.
-This channel is active only for languages that enable elision. Its exact
-clitic-plus-word part also runs when the typed token is already a known word in
-another active language; the remainder-typo scan runs only for unknown tokens.
+This channel is active only for languages that enable elision. Both the exact
+clitic-plus-word path and the remainder-typo path run when the typed token is
+already known in another active language, because a low-frequency abbreviation
+must not hide a plausible elision. Known-word protection applies later, to the
+auto-apply decision.
 
 #### Clitics and penalties
 
@@ -459,11 +462,14 @@ replacement.
 ### 5.6 Aggressive elision
 
 This channel handles a typo in the clitic as well as in the remainder. It is
-applied only when:
+applied to Latin tokens when:
 
-- `t` is not an exact known word;
 - the typed token has at least two characters;
 - the language enables elision.
+
+It runs for known tokens too, so `hh` in a French+English profile can still
+produce `n'y` even though `hh` is a low-frequency English abbreviation. The
+known-word margin still decides whether `n'y` may replace it automatically.
 
 For each clitic and each language:
 
