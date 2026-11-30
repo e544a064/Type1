@@ -71,7 +71,8 @@ Baseline of what mainstream Android keyboards offer, and where Type1 stands.
 - [x] Spanish autocorrect with accents and ñ
       (`manana` → `mañana`, `nino` → `niño`, `espanol` → `español`)
 - [x] Italian autocorrect with accents (`perche` → `perché`, `citta` → `città`,
-      `piu` → `più`, `cosi` → `così`, `pero` → `però`)
+      `piu` → `più`, `cosi` → `così`, `pero` → `però`) and missing apostrophes
+      (`lamore` → `l'amore`, `unidea` → `un'idea`, `daccordo` → `d'accordo`)
 - [x] Korean jamo composition (`ㄱ` + `ㅏ` → `가`, `가` + `ㄴ` + `ㅏ` → `가나`)
       and the shared correction pipeline on jamo units, including multi-slip
       words such as `댈개` → `딸기`

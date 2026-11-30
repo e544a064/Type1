@@ -19,9 +19,8 @@ from pathlib import Path
 import wordfreq
 
 # Standard Italian letters plus the accented and foreign letters that occur in
-# wordfreq names and loanwords. Apostrophe elisions are omitted; the keyboard
-# tokenizer treats them as one token but the Latin corrector does not yet have
-# Italian clitic rules.
+# wordfreq names and loanwords. Apostrophe elisions are rebuilt by the corrector
+# from their apostrophe-less forms.
 WORD_RE = re.compile(r"^[a-zàèéìòùáóíúäöüâêîôûëïçñ]+$")
 DEFAULT_COUNT = 0
 

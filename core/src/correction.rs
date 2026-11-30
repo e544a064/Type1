@@ -10,7 +10,7 @@ use std::sync::OnceLock;
 
 use crate::dictionary::{self, Word};
 use crate::hangul;
-use crate::language::Language;
+use crate::language::{ElisionStyle, Language};
 use crate::layout;
 use crate::lexicon::fold;
 use crate::personal::PersonalLexicon;
@@ -199,7 +199,7 @@ impl Corrector {
 			elisions: profile
 			. languages
 			. iter()
-			. any(|language| language.elisions),
+			. any(|language| language.elisions.is_some()),
 			hangul_words: OnceLock::new(),
 		}
 	}
@@ -439,7 +439,7 @@ impl Corrector {
 	}
 }
 
-const CLITICS: &[(&str, f32)] = &[
+const FRENCH_CLITICS: &[(&str, f32)] = &[
 	("jusqu", 0.4),
 	("lorsqu", 0.4),
 	("puisqu", 0.4),
@@ -453,6 +453,82 @@ const CLITICS: &[(&str, f32)] = &[
 	("s", 0.6),
 	("m", 0.6),
 	("c", 0.6),
+];
+
+/// Italian elisions that are safe to restore from an apostrophe-less form.
+/// Longer prefixes come first so `dell` wins over `d`, `quest` over `qu`, etc.
+const ITALIAN_CLITICS: &[(&str, f32)] = &[
+	("dell", 0.35),
+	("all", 0.35),
+	("nell", 0.35),
+	("sull", 0.35),
+	("dall", 0.35),
+	("coll", 0.35),
+	("quest", 0.4),
+	("quell", 0.4),
+	("nessun", 0.4),
+	("grand", 0.45),
+	("sant", 0.45),
+	("mezz", 0.45),
+	("tutt", 0.4),
+	("anch", 0.4),
+	("dov", 0.4),
+	("com", 0.4),
+	("cos", 0.4),
+	("un", 0.45),
+	("l", 0.5),
+	("d", 0.55),
+	("c", 0.55),
+	("v", 0.55),
+	("n", 0.55),
+	("m", 0.55),
+	("t", 0.55),
+	("s", 0.55),
+];
+
+/// Feminine vowel-initial words that take `un'`. Italian `un` is also the
+/// masculine article, so this cannot be a general rule without gender data.
+const ITALIAN_UN_ELISIONS: &[&str] = &[
+	"abitazione",
+	"acqua",
+	"agenzia",
+	"amica",
+	"amiche",
+	"area",
+	"arte",
+	"attività",
+	"automobile",
+	"autostrada",
+	"azione",
+	"azienda",
+	"edizione",
+	"emozione",
+	"energia",
+	"emergenza",
+	"epoca",
+	"esperienza",
+	"estate",
+	"età",
+	"idea",
+	"idee",
+	"immagine",
+	"inchiesta",
+	"indagine",
+	"iniziativa",
+	"intervista",
+	"isola",
+	"occasione",
+	"offerta",
+	"ombra",
+	"onda",
+	"opera",
+	"opinione",
+	"ora",
+	"ore",
+	"origine",
+	"unità",
+	"università",
+	"unione",
 ];
 
 fn starts_with_vowel(s: &str) -> bool {
@@ -480,7 +556,7 @@ fn is_infinitive(text: &str) -> bool {
 
 /// Whether `clitic` can elide before `word`. Pronouns and `ce` need a verb;
 /// `de` takes nouns, adverbs or infinitives; `l'` is broad.
-fn elision_allowed(clitic: &str, word: &dictionary::Word) -> bool {
+fn french_elision_allowed(clitic: &str, word: &dictionary::Word) -> bool {
 	let text = word.text;
 	let vowel = if clitic == "qu" {
 		starts_with_vowel(text)
@@ -516,6 +592,68 @@ fn elision_allowed(clitic: &str, word: &dictionary::Word) -> bool {
 			|| text == "on"
 		}
 		_ => true,
+	}
+}
+
+fn elision_allowed(
+	clitic: &str,
+	word: &dictionary::Word,
+	style: ElisionStyle,
+) -> bool {
+	match style {
+		ElisionStyle::French => french_elision_allowed(clitic, word),
+		ElisionStyle::Italian => italian_elision_allowed(clitic, word),
+	}
+}
+
+fn italian_elision_allowed(clitic: &str, word: &dictionary::Word) -> bool {
+	let text = word.text;
+	if !starts_with_vowel_or_h(text) {
+		return false;
+	}
+	let length = text.chars().count();
+	match clitic {
+		// Articles, prepositions and determiners that elide before a vowel.
+		"l" | "d" | "dell" | "all" | "nell" | "sull" | "dall" | "coll" | "quest"
+		| "quell" | "nessun" | "grand" | "sant" => length >= 2,
+		"dov" | "com" | "cos" => text == "e" || text == "è" || length >= 2,
+		"anch" => length >= 2,
+		"tutt" => length >= 3,
+		"mezz" => matches!(text, "ora" | "ore"),
+		// `un` is also the masculine article, so use a curated feminine list.
+		"un" => ITALIAN_UN_ELISIONS.contains(&text),
+		// Pronoun clitics: only the common verb forms, never ordinary words
+		// such as `sale` or `sono`.
+		"c" | "v" | "n" => matches!(
+			text,
+			| "e" | "è" | "era" | "erano" | "ha" | "hai" | "hanno" | "ho"
+		),
+		"m" | "t" => matches!(
+			text,
+			| "e" | "è" | "era" | "erano" | "ha" | "hai" | "hanno" | "ho"
+			| "ama" | "amo" | "ami" | "amano"
+		),
+		"s" => matches!(text, "e" | "è" | "era" | "erano"),
+		_ => false,
+	}
+}
+
+fn clitics_for(style: ElisionStyle) -> &'static [(&'static str, f32)] {
+	match style {
+		ElisionStyle::French => FRENCH_CLITICS,
+		ElisionStyle::Italian => ITALIAN_CLITICS,
+	}
+}
+
+fn shortest_remainder(style: ElisionStyle, clitic: &str) -> usize {
+	let short_italian = (
+		style == ElisionStyle::Italian
+		&& matches!(clitic, "c" | "v" | "n" | "m" | "t" | "s")
+	);
+	if short_italian || clitic.len() >= 3 {
+		1
+	} else {
+		2
 	}
 }
 
@@ -556,9 +694,19 @@ fn elision_remainder(
 	clitic: &str,
 	word: &dictionary::Word,
 	dictionary: &dictionary::Dictionary,
+	style: ElisionStyle,
 ) -> (&'static str, f32) {
-	if clitic == "jusqu" && word.text == "a" {
+	if style == ElisionStyle::French && clitic == "jusqu" && word.text == "a" {
 		if let Some(grave) = dictionary.exact("à") {
+			return (grave.text, grave.log_freq);
+		}
+	}
+	if (
+		style == ElisionStyle::Italian
+		&& matches!(clitic, "dov" | "com" | "cos" | "c" | "v" | "n" | "m" | "t" | "s")
+		&& word.text == "e"
+	) {
+		if let Some(grave) = dictionary.exact("è") {
 			return (grave.text, grave.log_freq);
 		}
 	}
@@ -602,7 +750,7 @@ impl Corrector {
 		self.candidates_inner(&lower)
 	}
 
-	fn add_elisions(
+		fn add_elisions(
 		&self,
 		lower: &str,
 		found: &mut HashMap<String, Candidate>,
@@ -611,29 +759,29 @@ impl Corrector {
 		if !self.elisions {
 			return;
 		}
-		for language in (
+		for (language, style) in (
 			self
 			. languages
 			. iter()
 			. copied()
-			. filter(|language| language.elisions)
+			. filter_map(|language| language.elisions.map(|style| (language, style)))
 		) {
-			for &(clitic, penalty) in CLITICS {
+			for &(clitic, penalty) in clitics_for(style) {
 				if !lower.starts_with(clitic) {
 					continue;
 				}
 				let rest = &lower[clitic.len()..];
-				// Long clitics (`jusqu`, `lorsqu`) can precede a single-letter word.
-				let shortest = if clitic.len() >= 3 { 1 } else { 2 };
+				let shortest = shortest_remainder(style, clitic);
 				if rest.chars().count() < shortest {
 					continue;
 				}
 
 				let folded_rest = fold(rest);
 				if let Some(word) = language.dictionary.folded(&folded_rest) {
-					if elision_allowed(clitic, word) {
-						let (remainder, log_freq) =
-							elision_remainder(clitic, word, language.dictionary);
+					if elision_allowed(clitic, word, style) {
+						let (remainder, log_freq) = (
+							elision_remainder(clitic, word, language.dictionary, style)
+						);
 						insert_elision(
 							found,
 							clitic,
@@ -652,7 +800,7 @@ impl Corrector {
 					continue;
 				}
 				for word in language.dictionary.words_of_len(folded_rest.len()) {
-					if !elision_allowed(clitic, word) {
+					if !elision_allowed(clitic, word, style) {
 						continue;
 					}
 					let Some(distance) = self.distance(
@@ -666,7 +814,7 @@ impl Corrector {
 						continue;
 					}
 					let (remainder, log_freq) = (
-						elision_remainder(clitic, word, language.dictionary)
+						elision_remainder(clitic, word, language.dictionary, style)
 					);
 					insert_elision(
 						found,
@@ -679,10 +827,9 @@ impl Corrector {
 					);
 				}
 			}
-		}
 	}
-
-	fn candidates_inner(&self, lower: &str) -> Vec<Candidate> {
+}
+fn candidates_inner(&self, lower: &str) -> Vec<Candidate> {
 		let typed_units = self.units(lower);
 		debug_assert!(!typed_units.is_empty() && !lower.contains('\''));
 		let mut found: HashMap<String, Candidate> = HashMap::new();
@@ -1026,21 +1173,21 @@ impl Corrector {
 
 	/// Elisions whose clitic and remainder are both key slips, with the apostrophe
 	/// missing: `vqjmd` -> `t'aime`.
-	fn add_aggressive_elisions(&self, lower: &str, found: &mut HashMap<String, Candidate>) {
+		fn add_aggressive_elisions(&self, lower: &str, found: &mut HashMap<String, Candidate>) {
 		if !self.elisions {
 			return;
 		}
 		let folded = fold(lower);
 		let bytes = folded.as_bytes();
 
-		for language in (
+		for (language, style) in (
 			self
 			. languages
 			. iter()
 			. copied()
-			. filter(|language| language.elisions)
+			. filter_map(|language| language.elisions.map(|style| (language, style)))
 		) {
-			for &(clitic, penalty) in CLITICS {
+			for &(clitic, penalty) in clitics_for(style) {
 				let clitic_len = clitic.len();
 				if bytes.len() <= clitic_len {
 					continue;
@@ -1051,12 +1198,12 @@ impl Corrector {
 					continue;
 				};
 				let rest = &bytes[clitic_len..];
-				let shortest = if clitic_len >= 3 { 1 } else { 2 };
+				let shortest = shortest_remainder(style, clitic);
 				if rest.len() < shortest {
 					continue;
 				}
 				for word in language.dictionary.words_of_len(rest.len()) {
-					if !elision_allowed(clitic, word) {
+					if !elision_allowed(clitic, word, style) {
 						continue;
 					}
 					let Some((rest_cost, rest_tier)) =
@@ -1065,8 +1212,9 @@ impl Corrector {
 						continue;
 					};
 					let cost = prefix_cost + rest_cost + APOSTROPHE_COST;
-					let (remainder, log_freq) =
-						elision_remainder(clitic, word, language.dictionary);
+					let (remainder, log_freq) = (
+						elision_remainder(clitic, word, language.dictionary, style)
+					);
 					let tier = prefix_tier.max(rest_tier);
 					insert_elision(found, clitic, remainder, log_freq, penalty, cost, tier);
 				}
@@ -1074,7 +1222,6 @@ impl Corrector {
 		}
 	}
 }
-
 /// Candidates for the strip plus the auto-apply decision for the default
 /// profile. Prefer [`Profile::suggest`](crate::profile::Profile::suggest) when a
 /// specific keyboard profile is active.

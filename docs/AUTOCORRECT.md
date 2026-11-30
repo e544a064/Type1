@@ -315,7 +315,7 @@ pressing a neighbouring key. The direct channel therefore usually represents a
 single substitution, transposition, or one insertion/deletion. Multiple edits
 are possible only if their total weighted cost remains at most `1.55`.
 
-### 5.4 French elision
+### 5.4 French and Italian elision
 
 Elision restores a missing apostrophe between a clitic and a following word.
 This channel is active only for languages that enable elision. Its exact
@@ -389,6 +389,36 @@ Additional part-of-speech rules:
   applies (`qu` uses the stricter vowel-only rule).
 
 An infinitive is a word ending in `er`, `ir`, `re` or `oir`.
+
+#### Italian rules
+
+Italian uses the same channel with its own clitic table. The longer prefixes
+are checked first:
+
+- `dell`, `all`, `nell`, `sull`, `dall`, `coll`, `quest`, `quell`, `nessun`,
+  `grand`, `sant`: remainder begins with a vowel or `h` and has at least two
+  characters;
+- `dov`, `com`, `cos`: remainder is `e`/`è` or has at least two characters;
+- `anch`: at least two characters;
+- `tutt`: at least three characters;
+- `mezz`: only `ora` or `ore`;
+- `un`: a curated set of feminine vowel-initial nouns (`un'idea`, `un'amica`,
+  `un'ora`, `un'università`, `un'acqua`, ...). A general `un` rule would also
+  produce incorrect masculine forms such as `un'uomo`;
+- `l`, `d`: at least two characters;
+- `c`, `v`, `n`, `m`, `t`: short pronoun clitics, only before common verb forms
+  (`è`, `e`, `era`, `erano`, `ha`, `hai`, `hanno`, `ho`, and `ama`/`amo`/`ami`/
+  `amano` for `m`/`t`);
+- `s`: only `è`, `e`, `era`, `erano`, so ordinary words such as `sale` do not
+  become `s'ale`.
+
+When the remainder is the ordinary word `e` after `dov`, `com`, `cos`, `c`,
+`v`, `n`, `m`, `t` or `s`, use the accented `è` when it exists, so `dove` can
+offer `dov'è` rather than `dov'e`. The same rule also restores `c'è`, `c'era`,
+`com'è` and `cos'è`.
+
+This channel restores a **missing** apostrophe. A token that already contains
+an apostrophe is left to the exact dictionary lookup and is not re-corrected.
 
 ### 5.5 Whole-word neighbour rescue
 

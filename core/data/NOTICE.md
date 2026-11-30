@@ -53,8 +53,8 @@
 - Derivation: every single alphabetic token up to 31 characters made of
   Italian letters, including `à è é ì ò ù` and common foreign letters in names
   and loanwords, with a positive wordfreq probability (about 304,000 forms,
-  4.2 MB). Apostrophe elisions are omitted because the Italian clitic rules are
-  not implemented yet. Each line is
+  4.2 MB). Apostrophe elisions are not stored as separate entries; the
+  corrector rebuilds them from the apostrophe-less form. Each line is
   `word<TAB>ln(frequency per million + 1) × 100<TAB>0`.
 - This derived data is distributed with the GPL-3.0 application under the same
   CC BY-SA 4.0 terms for the data itself.

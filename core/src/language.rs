@@ -11,6 +11,12 @@ use crate::dictionary::{
 use crate::json;
 use crate::script::Script;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ElisionStyle {
+	French,
+	Italian,
+}
+
 #[derive(Debug)]
 pub struct Language {
 	pub id: &'static str,
@@ -19,8 +25,8 @@ pub struct Language {
 	pub short: &'static str,
 	pub dictionary: &'static Dictionary,
 	pub script: Script,
-	/// French elision/clitic handling (`jai` -> `j'ai`).
-	pub elisions: bool,
+	/// How missing apostrophes are restored, if at all.
+	pub elisions: Option<ElisionStyle>,
 	/// Missing-apostrophe forms and their contraction (`dont` -> `don't`).
 	pub contractions: &'static [(&'static str, &'static str)],
 	/// Contraction keys that are also ordinary words and should only auto-apply
@@ -34,7 +40,7 @@ pub static FRENCH: Language = Language {
 	short: "FR",
 	dictionary: &FRENCH_DICTIONARY,
 	script: Script::Latin,
-	elisions: true,
+	elisions: Some(ElisionStyle::French),
 	contractions: &[],
 	ambiguous_contractions: &[],
 };
@@ -99,7 +105,7 @@ pub static ENGLISH: Language = Language {
 	short: "EN",
 	dictionary: &ENGLISH_DICTIONARY,
 	script: Script::Latin,
-	elisions: false,
+	elisions: None,
 	contractions: ENGLISH_CONTRACTIONS,
 	ambiguous_contractions: &["lets"],
 };
@@ -110,7 +116,7 @@ pub static SPANISH: Language = Language {
 	short: "ES",
 	dictionary: &SPANISH_DICTIONARY,
 	script: Script::Latin,
-	elisions: false,
+	elisions: None,
 	contractions: &[],
 	ambiguous_contractions: &[],
 };
@@ -121,7 +127,7 @@ pub static ITALIAN: Language = Language {
 	short: "IT",
 	dictionary: &ITALIAN_DICTIONARY,
 	script: Script::Latin,
-	elisions: false,
+	elisions: Some(ElisionStyle::Italian),
 	contractions: &[],
 	ambiguous_contractions: &[],
 };
@@ -132,7 +138,7 @@ pub static KOREAN: Language = Language {
 	short: "KO",
 	dictionary: &KOREAN_DICTIONARY,
 	script: Script::Hangul,
-	elisions: false,
+	elisions: None,
 	contractions: &[],
 	ambiguous_contractions: &[],
 };
@@ -169,7 +175,7 @@ mod tests {
 		let english = find("en").unwrap();
 		assert_eq!(english.label, "English (UK)");
 		assert_eq!(english.short, "EN");
-		assert!(!english.elisions);
+		assert!(english.elisions.is_none());
 		assert!(english.dictionary.words().len() >= 15_000);
 		assert!(
 			english
@@ -184,7 +190,7 @@ mod tests {
 		let spanish = find("es").unwrap();
 		assert_eq!(spanish.label, "Español");
 		assert_eq!(spanish.short, "ES");
-		assert!(!spanish.elisions);
+		assert!(spanish.elisions.is_none());
 		assert!(spanish.dictionary.words().len() >= 300_000);
 	}
 
@@ -193,7 +199,7 @@ mod tests {
 		let italian = find("it").unwrap();
 		assert_eq!(italian.label, "Italiano");
 		assert_eq!(italian.short, "IT");
-		assert!(!italian.elisions);
+		assert_eq!(italian.elisions, Some(ElisionStyle::Italian));
 		assert!(italian.dictionary.words().len() >= 300_000);
 	}
 
@@ -203,7 +209,7 @@ mod tests {
 		assert_eq!(korean.label, "한국어");
 		assert_eq!(korean.short, "KO");
 		assert_eq!(korean.script, Script::Hangul);
-		assert!(!korean.elisions);
+		assert!(korean.elisions.is_none());
 		assert!(korean.dictionary.words().len() >= 20_000);
 	}
 

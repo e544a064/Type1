@@ -76,7 +76,9 @@ strip and release on the letter you want.
   and ñ (`manana` → `mañana`, `nino` → `niño`, `espanol` → `español`).
 - Italian autocorrection from the full wordfreq Italian list, including accents
   (`perche` → `perché`, `citta` → `città`, `piu` → `più`, `cosi` → `così`,
-  `pero` → `però`).
+  `pero` → `però`) and missing apostrophes (`lamore` → `l'amore`,
+  `unidea` → `un'idea`, `daccordo` → `d'accordo`, `dellacqua` → `dell'acqua`,
+  `alluniversita` → `all'università`).
 - Korean typing with Sebeolsik Final: jamo compose into syllables as you type
   (`ㄱ` then `ㅏ` → `가`), a trailing consonant moves to the next syllable
   (`가나`), and backspace removes one jamo at a time. Autocorrection uses the
@@ -352,8 +354,9 @@ scale as the other dictionaries. Regenerate it with
 characters, including `à è é ì ò ù` and the foreign letters that occur in names
 and loanwords, with a positive wordfreq probability. The resulting list has
 about 304,000 forms (4.2 MB) and uses the same frequency scale. Apostrophe
-elisions are not included yet because the Italian clitic rules are not
-implemented. Regenerate it with `scripts/build-italian-dictionary.py`.
+elisions are rebuilt by the corrector from their apostrophe-less forms rather
+than stored as dictionary entries. Regenerate it with
+`scripts/build-italian-dictionary.py`.
 
 `core/data/ko.tsv` is derived from [wordfreq](https://github.com/rspeer/wordfreq)
 (CC BY-SA 4.0). It keeps every single Korean token up to 31 precomposed Hangul

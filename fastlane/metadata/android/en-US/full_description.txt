@@ -4,7 +4,7 @@ Main features:
 
 * One-line AZERTY and QWERTY layouts with row-based vertical offsets.
 * French, British English, Spanish and Italian autocorrection from full frequency-ranked word lists.
-* Layout-aware typo handling: neighbouring keys, transpositions, missing accents, French elision and English contractions.
+* Layout-aware typo handling: neighbouring keys, transpositions, missing accents, French and Italian elision and English contractions.
 * Suggestions for valid dictionary words, short words and personal names.
 * Android personal dictionary support, including locale filtering.
 * Emoji picker, recent emoji and text emoticons.
