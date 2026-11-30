@@ -566,6 +566,19 @@ fn french_elision_allowed(clitic: &str, word: &dictionary::Word) -> bool {
 	if !vowel {
 		return false;
 	}
+	// A few elisions leave a single-letter word: `j'y`, `d'y`, `n'y`, `n'a`,
+	// `l'a`, `m'a`, `t'a`, `s'y`, `qu'a`.
+	if text.chars().count() == 1 && clitic.len() <= 2 {
+		return matches!(
+			(clitic, text),
+			("j" | "m" | "n" | "t", "y")
+				| ("m" | "n" | "t", "a")
+				| ("l", "a")
+				| ("d", "y")
+				| ("s", "y")
+				| ("qu", "a")
+		);
+	}
 	match clitic {
 		"j" | "t" | "m" | "n" => {
 			(word.flags & dictionary::VERB != 0 || matches!(text, "en" | "y"))
@@ -650,7 +663,11 @@ fn shortest_remainder(style: ElisionStyle, clitic: &str) -> usize {
 		style == ElisionStyle::Italian
 		&& matches!(clitic, "c" | "v" | "n" | "m" | "t" | "s")
 	);
-	if short_italian || clitic.len() >= 3 {
+	let short_french = (
+		style == ElisionStyle::French
+		&& matches!(clitic, "j" | "n" | "d" | "l" | "m" | "t" | "s" | "qu")
+	);
+	if short_italian || short_french || clitic.len() >= 3 {
 		1
 	} else {
 		2
@@ -777,7 +794,15 @@ impl Corrector {
 				}
 
 				let folded_rest = fold(rest);
-				if let Some(word) = language.dictionary.folded(&folded_rest) {
+				let word = if folded_rest.chars().count() == 1 {
+					language
+					. dictionary
+					. exact(&folded_rest)
+					. or_else(|| language.dictionary.folded(&folded_rest))
+				} else {
+					language.dictionary.folded(&folded_rest)
+				};
+				if let Some(word) = word {
 					if elision_allowed(clitic, word, style) {
 						let (remainder, log_freq) = (
 							elision_remainder(clitic, word, language.dictionary, style)
@@ -1061,6 +1086,16 @@ impl Corrector {
 		})
 	}
 
+	/// Distance to a long lexical contraction key, accepting one nearby key or
+	/// one changed letter. Long keys avoid turning ordinary short words into
+	/// contractions.
+	fn contraction_distance(&self, lower: &str, key: &str) -> Option<(f32, u8)> {
+		if let Some((cost, tier)) = self.keyboard_distance(lower.as_bytes(), key.as_bytes()) {
+			return Some((cost, tier));
+		}
+		Self::spelling_distance(lower.as_bytes(), key.as_bytes()).map(|cost| (cost, 2))
+	}
+
 	/// Restore the apostrophe in curated contractions (`dont` -> `don't`).
 	///
 	/// Any normal candidate that equals a contraction key is renamed to the
@@ -1089,6 +1124,19 @@ impl Corrector {
 							1,
 						),
 					);
+				} else if key.len() >= 7 {
+					// Long lexical contractions also survive a nearby typo:
+					// `aujourdhuj` -> `aujourd'hui`.
+					if let Some((cost, tier)) = self.contraction_distance(lower, key) {
+						insert(
+							found,
+							Candidate::normal(
+								contraction.to_string(),
+								CONTRACTION_LOG_FREQ * AGGRESSIVE_WEIGHT - cost,
+								tier,
+							),
+						);
+					}
 				}
 				// Keep an ambiguous ordinary word next to its contraction
 				// (`lets` and `let's`); otherwise replace the ordinary form.
@@ -1299,7 +1347,7 @@ impl Corrector {
 		}
 		self.add_neighbour_candidates(&lower, &mut found);
 		self.add_personal_candidates(&lower, personal, &mut found);
-		if !is_known && !self.hangul && length >= 3 {
+		if !is_known && !self.hangul && length >= 2 {
 			self.add_aggressive_elisions(&lower, &mut found);
 		}
 		if !self.hangul {

@@ -68,7 +68,8 @@ strip and release on the letter you want.
   typable Lexique 3.83 French forms, full wordfreq English, Spanish, Italian and Korean
   lists), with a layout-aware touch model: neighbouring-key slips, transpositions,
   missing accents (`ecole` → `école`, `manana` → `mañana`) and French elision
-  (`jai` → `j'ai`, `taimx` → `t'aime`, `taipe` → `t'aime`).
+  (`jai` → `j'ai`, `dy` → `d'y`, `uy` → `n'y`, `aujourdhui` → `aujourd'hui`,
+  `taimx` → `t'aime`, `taipe` → `t'aime`).
 - British English autocorrection (`langauge` → `language`, `recieve` →
   `receive`) with British spellings preferred (`colour`, `centre`, `organise`,
   `favourite`, `behaviour`).
@@ -261,6 +262,7 @@ core/                     Rust crate (no Android dependency)
   tests/english_bulk_tests.rs  contractions, caps-lock and single letters
   tests/autocorrect_tests.rs  bulk autocorrect regressions
   tests/korean_tests.rs   Hangul composition, jamo correction and backspace
+  tests/french_elisions_tests.rs  short French elisions and aujourd'hui
   tests/italian_tests.rs  Italian accents, spelling suggestions and key popup
   tests/korean_daily_faults.rs  daily-life corpus fault injection
   tests/async_loading_tests.rs  background dictionary loading and loading state

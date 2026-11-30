@@ -332,7 +332,10 @@ another active language; the remainder-typo scan runs only for unknown tokens.
 
 The typed lower-case token must start with the clitic. The remainder must have
 at least one character for clitics of three or more characters, and at least
-two characters for the shorter clitics.
+two characters for most shorter clitics. The one-letter exceptions are
+`j'y`, `d'y`, `n'y`, `n'a`, `l'a`, `m'a`, `t'a`, `s'y` and `qu'a`; `j'a` and
+`d'a` are deliberately excluded. A one-letter remainder is looked up exactly
+first, so `n'a` uses the verb `a`, not the preposition `à`.
 
 #### Exact remainder
 
@@ -449,7 +452,7 @@ This channel handles a typo in the clitic as well as in the remainder. It is
 applied only when:
 
 - `t` is not an exact known word;
-- the typed token has at least three characters;
+- the typed token has at least two characters;
 - the language enables elision.
 
 For each clitic and each language:
@@ -502,6 +505,10 @@ Two cases are applied:
 ```
 candidate_score + 4.0
 ```
+
+- **Long-key typo**: for keys of seven or more characters, a one-key or
+  one-letter typo in the key itself also produces the contraction. This is how
+  `aujourdhuj` reaches `aujourd'hui`.
 
 For an unambiguous key the ordinary candidate is removed; for an ambiguous key
 it is kept (see below).
@@ -918,6 +925,9 @@ change if the lexicons or layouts change.
 | `tset` | `test` | adjacent transposition, cost 0.6 |
 | `ecole` | `école` | missing-accent candidate, cost 0.25 |
 | `jai` | `j'ai` | exact elision, clitic penalty |
+| `dy` | `d'y` | one-letter elision |
+| `aujourdhui` | `aujourd'hui` | curated contraction |
+| `aujourdhuj` | `aujourd'hui` | long contraction key typo |
 | `taimx` | `t'aime` | fuzzy elision of the remainder |
 | `vqjmd` | `t'aime` | aggressive elision with a clitic typo |
 | `dont` | `don't` | exact English contraction |

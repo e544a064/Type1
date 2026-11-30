@@ -34,6 +34,8 @@ pub struct Language {
 	pub ambiguous_contractions: &'static [&'static str],
 }
 
+pub static FRENCH_CONTRACTIONS: &[(&str, &str)] = &[("aujourdhui", "aujourd'hui")];
+
 pub static FRENCH: Language = Language {
 	id: "fr",
 	label: "Français",
@@ -41,7 +43,7 @@ pub static FRENCH: Language = Language {
 	dictionary: &FRENCH_DICTIONARY,
 	script: Script::Latin,
 	elisions: Some(ElisionStyle::French),
-	contractions: &[],
+	contractions: FRENCH_CONTRACTIONS,
 	ambiguous_contractions: &[],
 };
 
