@@ -506,7 +506,7 @@ typed lower-case form, skip this language's contractions entirely. This prevents
 an English contraction from overriding a valid word in a mixed-language
 profile.
 
-Two cases are applied:
+Three cases are applied:
 
 - **Exact key**: if `t` equals a contraction key, insert the contraction with
   tier 1 and score
@@ -522,9 +522,23 @@ Two cases are applied:
 candidate_score + 4.0
 ```
 
-- **Long-key typo**: for keys of seven or more characters, a one-key or
-  one-letter typo in the key itself also produces the contraction. This is how
-  `aujourdhuj` reaches `aujourd'hui`.
+  The alias only applies when the resulting score is at least `6.5`. A weak
+  ordinary candidate must not displace a contraction hypothesis.
+
+- **Hypothesis**: for keys of four or more characters, compare `t` with every
+  key using a unit-cost Damerau-Levenshtein distance with a maximum of two
+  edits. Substitutions, insertions, deletions and transpositions all cost `1`,
+  so a far key and a missing/extra letter are treated as equally bad. Every
+  accepted key is inserted as a tier-3 candidate with score
+
+```
+8.0 * 1.5 + 0.5 - 0.5 * edits
+```
+
+  and is marked as a contraction hypothesis. These tier-3 candidates are suggestions
+  only. All accepted hypotheses are kept, so `houldnt` can offer `couldn't`,
+  `shouldn't` and `wouldn't` together. If the best candidate is a hypothesis,
+  the engine never auto-applies it.
 
 For an unambiguous key the ordinary candidate is removed; for an ambiguous key
 it is kept (see below).
@@ -755,7 +769,8 @@ Let `best` be the first candidate after ranking.
 1. **Tier threshold**:
    - tier 1: apply only if `best.score >= 0.5`;
    - tier 2: apply only if `best.score >= 2.0`;
-   - tier 3: never apply.
+   - tier 3: never apply. This includes contraction hypotheses recovered from a
+     far key or a missing/extra letter.
 2. **Known-word margin**: if the typed token is a known word with baseline score
    `1.5 * L(known)`, require
 
@@ -924,6 +939,8 @@ The correction memory:
 | Maximum candidates generated | 6 |
 | Contraction exact log-frequency | 8.0 |
 | Contraction alias bonus | 4.0 |
+| Contraction alias minimum score | 6.5 |
+| Contraction hypothesis maximum edits | 2 |
 | Personal word base score | 8.0 |
 | Personal frequency bonus | 0.01 per frequency unit |
 | Correction memory entries | 1000 |
@@ -944,6 +961,7 @@ change if the lexicons or layouts change.
 | `dy` | `d'y` | one-letter elision |
 | `nh` | `n'y` | one-key remainder typo |
 | `hh` | `n'y` | two-key slip, elision stays tier 1 |
+| `houldnt` | `couldn't`, `shouldn't`, `wouldn't` | contraction hypotheses, tier 3, no auto-apply |
 | `aujourdhui` | `aujourd'hui` | curated contraction |
 | `aujourdhuj` | `aujourd'hui` | long contraction key typo |
 | `taimx` | `t'aime` | fuzzy elision of the remainder |

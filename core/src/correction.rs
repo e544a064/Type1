@@ -62,6 +62,9 @@ const CONTRACTION_LOG_FREQ: f32 = 8.0;
 /// normally a misspelling or a rare word. Applied to any candidate that
 /// matches a contraction key before it is shown to the user.
 const CONTRACTION_ALIAS_BONUS: f32 = 4.0;
+/// A low-confidence ordinary candidate must not displace a contraction
+/// hypothesis with a tier-1 alias.
+const CONTRACTION_ALIAS_MIN_SCORE: f32 = 6.5;
 /// Longest unit sequence the weighted distance will consider. Latin tokens are
 /// at most 31 folded bytes; Korean words are at most 31 syllables, which can
 /// decompose to roughly 150 jamo.
@@ -83,6 +86,9 @@ pub struct Candidate {
 	pub personal: bool,
 	/// True for a generated conjugation rather than an attested dictionary form.
 	pub generated: bool,
+	/// True for a low-confidence contraction recovered from a far key or a
+	/// missing/extra letter. These are suggestions only.
+	pub contraction_hypothesis: bool,
 }
 
 impl Candidate {
@@ -93,6 +99,7 @@ impl Candidate {
 			tier,
 			personal: false,
 			generated: false,
+			contraction_hypothesis: false,
 		}
 	}
 
@@ -103,6 +110,7 @@ impl Candidate {
 			tier,
 			personal: false,
 			generated: word.flags & dictionary::GENERATED != 0,
+			contraction_hypothesis: false,
 		}
 	}
 
@@ -113,6 +121,18 @@ impl Candidate {
 			tier,
 			personal: true,
 			generated: false,
+			contraction_hypothesis: false,
+		}
+	}
+
+	fn contraction(text: impl Into<String>, score: f32, tier: u8) -> Self {
+		Candidate {
+			text: text.into(),
+			score,
+			tier,
+			personal: false,
+			generated: false,
+			contraction_hypothesis: true,
 		}
 	}
 }
@@ -1117,14 +1137,35 @@ impl Corrector {
 		})
 	}
 
-	/// Distance to a long lexical contraction key, accepting one nearby key or
-	/// one changed letter. Long keys avoid turning ordinary short words into
-	/// contractions.
-	fn contraction_distance(&self, lower: &str, key: &str) -> Option<(f32, u8)> {
-		if let Some((cost, tier)) = self.keyboard_distance(lower.as_bytes(), key.as_bytes()) {
-			return Some((cost, tier));
+	/// Unit-cost Damerau-Levenshtein distance for contraction hypotheses. A far
+	/// key and a missing/extra letter are deliberately treated as equally bad.
+	/// Returns `None` when the distance exceeds two edits.
+	fn contraction_hypothesis_distance(lower: &str, key: &str) -> Option<usize> {
+		let a: Vec<char> = lower.chars().collect();
+		let b: Vec<char> = key.chars().collect();
+		let (n, m) = (a.len(), b.len());
+		if n.abs_diff(m) > 2 {
+			return None;
 		}
-		Self::spelling_distance(lower.as_bytes(), key.as_bytes()).map(|cost| (cost, 2))
+		let mut dp = vec![vec![0usize; m + 1]; n + 1];
+		for (i, row) in dp.iter_mut().enumerate() {
+			row[0] = i;
+		}
+		for (j, cell) in dp[0].iter_mut().enumerate() {
+			*cell = j;
+		}
+		for i in 1..=n {
+			for j in 1..=m {
+				let substitution = usize::from(a[i - 1] != b[j - 1]);
+				dp[i][j] = (dp[i - 1][j] + 1)
+					.min(dp[i][j - 1] + 1)
+					.min(dp[i - 1][j - 1] + substitution);
+				if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+					dp[i][j] = dp[i][j].min(dp[i - 2][j - 2] + 1);
+				}
+			}
+		}
+		(dp[n][m] <= 2).then_some(dp[n][m])
 	}
 
 	/// Restore the apostrophe in curated contractions (`dont` -> `don't`).
@@ -1155,17 +1196,19 @@ impl Corrector {
 							1,
 						),
 					);
-				} else if key.len() >= 7 {
-					// Long lexical contractions also survive a nearby typo:
-					// `aujourdhuj` -> `aujourd'hui`.
-					if let Some((cost, tier)) = self.contraction_distance(lower, key) {
+				} else if key.chars().count() >= 4 {
+					// Any plausible contraction key within two edits is a
+					// suggestion, including a missing/extra letter or a far key.
+					// These do not auto-apply.
+					if let Some(distance) = Self::contraction_hypothesis_distance(lower, key) {
+						let score = (
+							CONTRACTION_LOG_FREQ * AGGRESSIVE_WEIGHT
+								+ 0.5
+								- distance as f32 * 0.5
+						);
 						insert(
 							found,
-							Candidate::normal(
-								contraction.to_string(),
-								CONTRACTION_LOG_FREQ * AGGRESSIVE_WEIGHT - cost,
-								tier,
-							),
+							Candidate::contraction(contraction.to_string(), score, 3),
 						);
 					}
 				}
@@ -1177,14 +1220,17 @@ impl Corrector {
 					found.remove(key)
 				};
 				if let Some(candidate) = existing {
-					insert(
-						found,
-						Candidate::normal(
-							contraction.to_string(),
-							candidate.score + CONTRACTION_ALIAS_BONUS,
-							candidate.tier,
-						),
-					);
+					let score = candidate.score + CONTRACTION_ALIAS_BONUS;
+					if score >= CONTRACTION_ALIAS_MIN_SCORE {
+						insert(
+							found,
+							Candidate::normal(
+								contraction.to_string(),
+								score,
+								candidate.tier,
+							),
+						);
+					}
 				}
 			}
 		}
@@ -1475,6 +1521,11 @@ impl Corrector {
 					apply = false;
 				}
 			}
+		}
+		if best.contraction_hypothesis {
+			// A far key or missing/extra letter is a plausible suggestion, never
+			// a confident automatic replacement.
+			apply = false;
 		}
 		if personal_exact || best.personal {
 			apply = false;

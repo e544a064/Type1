@@ -99,7 +99,10 @@ strip and release on the letter you want.
   candidate that equals a contraction key is shown as the contraction, so
   `douv` and `eont` also become `don't` the same way French elisions work.
   A strong ordinary correction still wins when clearly better
-  (`therde` → `there`). Ambiguous forms such as `its`/`it's`, `well`/`we'll`
+  (`therde` → `there`). A contraction key within two unit edits is offered as a
+  low-confidence hypothesis; ambiguous cases such as
+  `houldnt` suggest `couldn't`, `shouldn't` and `wouldn't` together and are
+  never auto-applied. Ambiguous forms such as `its`/`it's`, `well`/`we'll`
   and `ill`/`I'll` are left alone. `lets` keeps `lets` and `let's` side by
   side in the strip; it autocorrects to `let's` only at the start of a sentence,
   and stays `lets` mid-sentence unless `let's` is picked.
@@ -273,8 +276,8 @@ core/                     Rust crate (no Android dependency)
   tests/data/two_key_cases.tsv  2,000 two-key-slip cases
   tests/data/spelling_cases.tsv  2,000 spelling-variant cases
   tests/data/all_caps_cases.tsv  2,000 all-caps typo cases
-  tests/data/fuzzy_contraction_cases.tsv  3,121 contraction typos
-  tests/data/fuzzy_contraction_extra_cases.tsv  1,946 wider contraction typos
+  tests/data/fuzzy_contraction_cases.tsv  2,437 contraction typos
+  tests/data/fuzzy_contraction_extra_cases.tsv  3,000 wider contraction typos
 app/                      Android app (Kotlin, no AndroidX needed)
   src/main/java/fr/type1/keyboard/
     Type1Ime.kt           InputMethodService
@@ -464,8 +467,8 @@ keyboard switcher.
 ### 3. Test without a device
 
 ```powershell
-# core logic: 13,567 fixture rows (6,500 typos + 2,000 all-caps + 3,121
-# fuzzy contractions + 1,946 wider contraction typos), ~30,000 full
+# core logic: 13,937 fixture rows (6,500 typos + 2,000 all-caps + 2,437
+# fuzzy contractions + 3,000 wider contraction typos), ~30,000 full
 # interaction sessions, 1,836 exact contraction cases, 11,309 fuzzy
 # contraction executions and 1,488 single-letter checks
 cd core; cargo test
@@ -593,8 +596,8 @@ otherwise `assembleRelease` produces an unsigned APK.
 
 This snapshot was built and linted on Windows with:
 
-- Rust 1.101 (nightly), `cargo test`: 209 tests, 13,567 fixture rows
-  (6,500 typos + 2,000 all-caps + 3,121 fuzzy contractions + 1,946 wider
+- Rust 1.101 (nightly), `cargo test`: 216 tests, 13,937 fixture rows
+  (6,500 typos + 2,000 all-caps + 2,437 fuzzy contractions + 3,000 wider
   contraction typos), ~30,000 generated interaction sessions, 1,836 exact
   contraction cases, 11,309 fuzzy contraction executions and 1,488 single-letter
   checks.

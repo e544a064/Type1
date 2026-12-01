@@ -84,6 +84,8 @@ Baseline of what mainstream Android keyboards offer, and where Type1 stands.
 - [x] English contractions restored (`dont` → `don't`, `cant` → `can't`,
       `isnt` → `isn't`, `youre` → `you're`, `oclock` → `o'clock`), with nearby
       key slips corrected too (`douv` → `don't`)
+- [x] Ambiguous contraction hypotheses (`houldnt` → `couldn't`, `shouldn't`,
+      `wouldn't`) are suggested together and never auto-applied
 - [x] Elision (`jai`, `taime`, `lhomme`, `daccord`, `quil`, `jusqua`, `dy`,
       `n'y`, `j'y`, `n'a`, `aujourdhui`) with typos inside the elided word
       (`taimx` → `t'aime`) and grammar-aware validation (`j'aime`, not `t'est`)

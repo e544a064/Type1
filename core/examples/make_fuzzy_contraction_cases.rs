@@ -9,6 +9,7 @@ use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::fs;
 
+use type1_core::engine::suggestion_limit;
 use type1_core::language::{ENGLISH as ENGLISH_LANGUAGE, ENGLISH_CONTRACTIONS};
 use type1_core::layout::{Layout, AZERTY, QWERTY};
 use type1_core::Profile;
@@ -105,13 +106,18 @@ fn main() {
 					continue;
 				}
 				let suggestion = profile.suggest(&variant);
-				let best = (
-					suggestion
-					. candidates
-					. first()
-					. map(|candidate| candidate.text.as_str())
-				);
-				if suggestion.apply && best == Some(contraction) {
+				let limit = suggestion_limit(&variant);
+				let rank = suggestion
+				. candidates
+				. iter()
+				. position(|candidate| candidate.text == contraction);
+				let best = suggestion
+				. candidates
+				. first()
+				. map(|candidate| candidate.text.as_str());
+				if rank.is_some_and(|rank| rank < limit)
+					&& (!suggestion.apply || best == Some(contraction))
+				{
 					rows.push((layout.id.to_string(), variant, contraction.to_string()));
 				}
 			}
