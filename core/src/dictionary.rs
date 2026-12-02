@@ -110,6 +110,9 @@ enum Source {
 	Text(&'static str),
 	/// A raw DEFLATE stream embedded with `include_bytes!`.
 	Deflate(&'static [u8]),
+	/// A raw DEFLATE stream plus a small curated suffix appended after
+	/// inflation. Android embeds compressed data; the suffix stays readable.
+	DeflateWith(&'static [u8], &'static str),
 }
 
 impl Source {
@@ -117,6 +120,14 @@ impl Source {
 		match self {
 			Source::Text(text) => text,
 			Source::Deflate(bytes) => decompress(bytes),
+			Source::DeflateWith(bytes, supplement) => {
+				let body = decompress(bytes);
+				let mut text = String::with_capacity(body.len() + supplement.len() + 2);
+				text.push_str(body);
+				text.push('\n');
+				text.push_str(supplement);
+				Box::leak(text.into_boxed_str())
+			}
 		}
 	}
 }
@@ -152,6 +163,19 @@ impl Dictionary {
 	pub const fn new_compressed(source: &'static [u8]) -> Self {
 		Dictionary {
 			source: Source::Deflate(source),
+			index: OnceLock::new(),
+			loading: AtomicBool::new(false),
+		}
+	}
+
+	/// A compressed dictionary with a small curated suffix, so an Android build
+	/// does not need a separate deflate stream for a few hand-written entries.
+	pub const fn new_compressed_with_supplement(
+		source: &'static [u8],
+		supplement: &'static str,
+	) -> Self {
+		Dictionary {
+			source: Source::DeflateWith(source, supplement),
 			index: OnceLock::new(),
 			loading: AtomicBool::new(false),
 		}
@@ -261,16 +285,27 @@ pub static FRENCH: Dictionary = Dictionary::new_compressed(include_bytes!(concat
 	"/data/generated/fr.deflate"
 )));
 
+/// Contraction keys that the word-frequency source leaves out. They are real
+/// words for the corrector: the curated contraction table maps them to their
+/// apostrophe form, and their ordinary spelling makes them reachable from
+/// typos by the normal edit model.
+#[cfg(target_os = "android")]
+const ENGLISH_SUPPLEMENT: &str = include_str!("../data/en_supplement.tsv");
+
 /// British English dictionary (wordfreq).
 #[cfg(not(target_os = "android"))]
-pub static ENGLISH: Dictionary = Dictionary::new(include_str!("../data/en.tsv"));
+pub static ENGLISH: Dictionary = Dictionary::new(concat!(
+	include_str!("../data/en.tsv"),
+	"\n",
+	include_str!("../data/en_supplement.tsv"),
+));
 
 /// British English dictionary (wordfreq), DEFLATE-compressed for Android.
 #[cfg(target_os = "android")]
-pub static ENGLISH: Dictionary = Dictionary::new_compressed(include_bytes!(concat!(
-	env!("CARGO_MANIFEST_DIR"),
-	"/data/generated/en.deflate"
-)));
+pub static ENGLISH: Dictionary = Dictionary::new_compressed_with_supplement(
+	include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/data/generated/en.deflate")),
+	ENGLISH_SUPPLEMENT,
+);
 
 /// Spanish dictionary (wordfreq).
 #[cfg(not(target_os = "android"))]
@@ -451,5 +486,21 @@ mod tests {
 		assert!(english.exact("nike").is_some());
 		assert!(english.exact("covid").is_some());
 		assert_eq!(english.folded("i").map(|word| word.text), Some("I"));
+	}
+
+	#[test]
+	fn english_contraction_keys_are_ordinary_words() {
+		for &(key, _) in crate::language::ENGLISH_CONTRACTIONS {
+			assert!(
+				ENGLISH.exact(key).is_some(),
+				"contraction key {key} is missing from the English dictionary"
+			);
+		}
+		for key in ["mustnt", "neednt", "mightnt", "therell"] {
+			assert!(
+				ENGLISH.exact(key).is_some(),
+				"supplemented contraction key {key} is missing"
+			);
+		}
 	}
 }

@@ -500,13 +500,22 @@ Each language may supply a finite mapping from apostrophe-less keys to
 canonical contractions, for example `dont → don't`, `im → I'm`,
 `oclock → o'clock`. The mapping is language data, not learned.
 
-Before applying a language's contraction table, check the other active
-languages. If another active language has an exact dictionary word equal to the
-typed lower-case form, skip this language's contractions entirely. This prevents
-an English contraction from overriding a valid word in a mixed-language
-profile.
+The keys are ordinary dictionary entries. Most of them are already present in
+the shipped word list; `core/data/en_supplement.tsv` adds the few English keys
+the word frequency source omits (`mustnt`, `neednt`, `mightnt`, `therell`). A
+key that a lexicon stores only in apostrophe form (`aujourd'hui`) is synthesised
+as an ordinary alias word using the surface frequency. All of them are loaded
+and scored exactly like other words on both host and Android builds. This is
+what lets the normal edit model reach `shouldnt` from `houldnt`, `souldnt` and
+`wohuldnt`; there is no separate unit-cost edit distance and no contraction-only
+edit cap.
 
-Three cases are applied:
+Before applying a language's contraction table, check the other active
+languages. If another active language has an exact dictionary word equal to a
+key, skip that key in this language. This prevents an English contraction from
+overriding a valid word in a mixed-language profile (`dont` is French).
+
+Three scoring rules are applied:
 
 - **Exact key**: if `t` equals a contraction key, insert the contraction with
   tier 1 and score
@@ -522,35 +531,36 @@ Three cases are applied:
 candidate_score + 4.0
 ```
 
-  The alias only applies when the resulting score is at least `6.5`. A weak
-  ordinary candidate must not displace a contraction hypothesis.
+  The bonus is applied after the ordinary candidate has been scored, so a
+  genuinely closer real word still ranks first (`therde → there`, not
+  `there'd`).
 
-- **Hypothesis**: for keys of four or more characters, compare `t` with every
-  key using a unit-cost Damerau-Levenshtein distance with a maximum of two
-  edits. Substitutions, insertions, deletions and transpositions all cost `1`,
-  so a far key and a missing/extra letter are treated as equally bad. Every
-  accepted key is inserted as a tier-3 candidate with score
+- **Fuzzy alias**: apply the ordinary weighted distance `D` to the curated key
+  words only. This small alias index is a performance shortcut, not a separate
+  cost model: the distance, frequency, length penalty and tier rules are the
+  same as for any dictionary word. The limit is `3.8`, which covers a far key
+  slip plus one missing or extra letter. A match at cost `<= 1.55` is tier 1; a
+  farther one is tier 3. Far-key substitutions and missing/extra letters are
+  therefore both low-confidence suggestions.
 
-```
-8.0 * 1.5 + 0.5 - 0.5 * edits
-```
-
-  and is marked as a contraction hypothesis. These tier-3 candidates are suggestions
-  only. All accepted hypotheses are kept, so `houldnt` can offer `couldn't`,
-  `shouldn't` and `wouldn't` together. If the best candidate is a hypothesis,
-  the engine never auto-applies it.
+  Scanning only the alias words keeps the wider limit cheap; scanning the whole
+  dictionary at `3.8` on every keystroke would not.
 
 For an unambiguous key the ordinary candidate is removed; for an ambiguous key
 it is kept (see below).
-
-The alias rule means a typo whose best ordinary candidate is `dont` can still
-produce `don't`.
 
 Some keys are also ordinary words. A language lists these as ambiguous
 contractions (`lets` in English). The ordinary candidate is kept alongside the
 contraction, so both `lets` and `let's` stay in the strip and either can be
 picked. The engine only auto-applies the contraction when the word started at a
 sentence boundary; mid-sentence `lets` is left as typed.
+
+When the typed form is not itself a contraction key and the best candidate is an
+apostrophe-restored contraction, another contraction candidate within `3.0` of
+its score makes the result ambiguous. Examples are `houldnt`, `souldnt` and
+`wohuldnt`, which offer `couldn't`, `shouldn't` and `wouldn't` together and never
+auto-apply. The rule is a confidence rule over apostrophe-restored candidates,
+not a separate candidate channel.
 
 A contraction's surface form may contain an apostrophe and may have canonical
 capitalisation. Case is applied to it like any other candidate.
@@ -718,9 +728,9 @@ known-word confidence filter, the strip is empty.
 
 | Tier | Meaning |
 |---|---|
-| 1 | Trusted explanation: known baseline, missing accent, direct weighted edit, elision, exact contraction, or a neighbour word whose substitutions are all in the one-key ring. |
+| 1 | Trusted explanation: known baseline, missing accent, direct weighted edit, elision, exact contraction, a near contraction alias, or a neighbour word whose substitutions are all in the one-key ring. |
 | 2 | Weaker explanation: at least one substitution in the outer key ring, or a one-letter spelling variant. |
-| 3 | Last-resort same-length edit-distance match. Never auto-applied. |
+| 3 | Last-resort edit-distance match, including a far contraction alias. Never auto-applied. |
 
 The tier is a confidence class, not a channel order. Within tier 1, a very
 frequent neighbour can outrank a rare direct edit.
@@ -769,8 +779,8 @@ Let `best` be the first candidate after ranking.
 1. **Tier threshold**:
    - tier 1: apply only if `best.score >= 0.5`;
    - tier 2: apply only if `best.score >= 2.0`;
-   - tier 3: never apply. This includes contraction hypotheses recovered from a
-     far key or a missing/extra letter.
+   - tier 3: never apply. This includes a far contraction alias recovered
+     from a far key or a missing/extra letter.
 2. **Known-word margin**: if the typed token is a known word with baseline score
    `1.5 * L(known)`, require
 
@@ -939,8 +949,9 @@ The correction memory:
 | Maximum candidates generated | 6 |
 | Contraction exact log-frequency | 8.0 |
 | Contraction alias bonus | 4.0 |
-| Contraction alias minimum score | 6.5 |
-| Contraction hypothesis maximum edits | 2 |
+| Contraction fuzzy-alias limit | 3.8 |
+| Contraction ambiguity margin | 3.0 |
+| Contraction fallback log-frequency | 3.0 |
 | Personal word base score | 8.0 |
 | Personal frequency bonus | 0.01 per frequency unit |
 | Correction memory entries | 1000 |
@@ -961,7 +972,7 @@ change if the lexicons or layouts change.
 | `dy` | `d'y` | one-letter elision |
 | `nh` | `n'y` | one-key remainder typo |
 | `hh` | `n'y` | two-key slip, elision stays tier 1 |
-| `houldnt` | `couldn't`, `shouldn't`, `wouldn't` | contraction hypotheses, tier 3, no auto-apply |
+| `houldnt` | `couldn't`, `shouldn't`, `wouldn't` | contraction aliases, low confidence, no auto-apply |
 | `aujourdhui` | `aujourd'hui` | curated contraction |
 | `aujourdhuj` | `aujourd'hui` | long contraction key typo |
 | `taimx` | `t'aime` | fuzzy elision of the remainder |

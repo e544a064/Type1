@@ -20,6 +20,9 @@ use crate::script::Script;
 /// Minimum score a candidate needs before it may replace the typed word.
 const MIN_SCORE: f32 = 0.5;
 const MAX_COST: f32 = 1.55;
+/// A farther edit is still offered as a low-confidence suggestion. One far key
+/// slip plus one missing/extra letter costs at most `2.6 + 1.0`.
+const FUZZY_COST: f32 = 3.8;
 /// Frequency dominates the ranking: among words whose letters are all one key
 /// away, the common word is the likely one.
 const AGGRESSIVE_WEIGHT: f32 = 1.5;
@@ -58,13 +61,16 @@ const MAX_RESULTS: usize = 6;
 /// Confidence for a curated contraction (`dont` -> `don't`). It must beat the
 /// apostrophe-less form that web-derived dictionaries sometimes list as a word.
 const CONTRACTION_LOG_FREQ: f32 = 8.0;
-/// A contraction is much more likely than the bare key (`dont`), which is
-/// normally a misspelling or a rare word. Applied to any candidate that
-/// matches a contraction key before it is shown to the user.
+/// Frequency used for a contraction key that the lexicon does not store at all
+/// and whose apostrophe surface is also absent.
+const CONTRACTION_FALLBACK_LOG_FREQ: f32 = 3.0;
+/// A contraction alias is more likely than the bare key that produced it
+/// (`dont` is usually a misspelling of `don't`). The bonus applies after the
+/// ordinary candidate has been scored, so a genuinely closer word still wins.
 const CONTRACTION_ALIAS_BONUS: f32 = 4.0;
-/// A low-confidence ordinary candidate must not displace a contraction
-/// hypothesis with a tier-1 alias.
-const CONTRACTION_ALIAS_MIN_SCORE: f32 = 6.5;
+/// Two apostrophe-restored candidates this close are ambiguous; the typed form
+/// is then a suggestion only.
+const CONTRACTION_AMBIGUITY_MARGIN: f32 = 3.0;
 /// Longest unit sequence the weighted distance will consider. Latin tokens are
 /// at most 31 folded bytes; Korean words are at most 31 syllables, which can
 /// decompose to roughly 150 jamo.
@@ -86,9 +92,6 @@ pub struct Candidate {
 	pub personal: bool,
 	/// True for a generated conjugation rather than an attested dictionary form.
 	pub generated: bool,
-	/// True for a low-confidence contraction recovered from a far key or a
-	/// missing/extra letter. These are suggestions only.
-	pub contraction_hypothesis: bool,
 }
 
 impl Candidate {
@@ -99,7 +102,6 @@ impl Candidate {
 			tier,
 			personal: false,
 			generated: false,
-			contraction_hypothesis: false,
 		}
 	}
 
@@ -110,7 +112,6 @@ impl Candidate {
 			tier,
 			personal: false,
 			generated: word.flags & dictionary::GENERATED != 0,
-			contraction_hypothesis: false,
 		}
 	}
 
@@ -121,18 +122,6 @@ impl Candidate {
 			tier,
 			personal: true,
 			generated: false,
-			contraction_hypothesis: false,
-		}
-	}
-
-	fn contraction(text: impl Into<String>, score: f32, tier: u8) -> Self {
-		Candidate {
-			text: text.into(),
-			score,
-			tier,
-			personal: false,
-			generated: false,
-			contraction_hypothesis: true,
 		}
 	}
 }
@@ -236,7 +225,7 @@ impl Corrector {
 		}
 	}
 
-	fn word_units(&self, word: &'static Word) -> Cow<'static, [u8]> {
+	fn word_units<'a>(&self, word: &'a Word) -> Cow<'a, [u8]> {
 		if self.hangul {
 			Cow::Owned(self.units(word.text))
 		} else {
@@ -309,6 +298,34 @@ impl Corrector {
 			}
 		})
 		.max_by(|a, b| a.log_freq.total_cmp(&b.log_freq))
+	}
+
+	/// True when `lower` is a curated contraction key (`dont`, `lets`). Those
+	/// exact forms are trusted and may still auto-apply.
+	fn is_contraction_key(&self, lower: &str) -> bool {
+		self
+		.languages
+		.iter()
+		.any(|language| {
+			language
+			. contractions
+			.iter()
+			.any(|&(key, _)| key == lower)
+		})
+	}
+
+	/// True when a candidate surface is a curated contraction (`don't`).
+	fn is_contraction_surface(&self, text: &str) -> bool {
+		let lower = text.to_lowercase();
+		self
+		.languages
+		.iter()
+		.any(|language| {
+			language
+			. contractions
+			.iter()
+			.any(|&(_, contraction)| contraction.to_lowercase() == lower)
+		})
 	}
 
 	fn folded(&self, form: &str) -> Option<&'static Word> {
@@ -1137,35 +1154,81 @@ impl Corrector {
 		})
 	}
 
-	/// Unit-cost Damerau-Levenshtein distance for contraction hypotheses. A far
-	/// key and a missing/extra letter are deliberately treated as equally bad.
-	/// Returns `None` when the distance exceeds two edits.
-	fn contraction_hypothesis_distance(lower: &str, key: &str) -> Option<usize> {
-		let a: Vec<char> = lower.chars().collect();
-		let b: Vec<char> = key.chars().collect();
-		let (n, m) = (a.len(), b.len());
-		if n.abs_diff(m) > 2 {
-			return None;
-		}
-		let mut dp = vec![vec![0usize; m + 1]; n + 1];
-		for (i, row) in dp.iter_mut().enumerate() {
-			row[0] = i;
-		}
-		for (j, cell) in dp[0].iter_mut().enumerate() {
-			*cell = j;
-		}
-		for i in 1..=n {
-			for j in 1..=m {
-				let substitution = usize::from(a[i - 1] != b[j - 1]);
-				dp[i][j] = (dp[i - 1][j] + 1)
-					.min(dp[i][j - 1] + 1)
-					.min(dp[i - 1][j - 1] + substitution);
-				if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
-					dp[i][j] = dp[i][j].min(dp[i - 2][j - 2] + 1);
+	/// Apply the normal edit model to the curated contraction words. These are
+	/// ordinary dictionary entries (`shouldnt`, `couldnt`, ...), but scanning
+	/// only this small set keeps the wider far-edit fallback cheap. The scored
+	/// candidate still uses the same distance, frequency and tier rules as any
+	/// other word.
+	fn add_alias_candidates(&self, lower: &str, found: &mut HashMap<String, Candidate>) {
+		let typed_units = self.units(lower);
+		let mut seen: HashSet<&str> = HashSet::new();
+		for language in &self.languages {
+			let language = *language;
+			for &(key, contraction) in language.contractions {
+				if !seen.insert(key) {
+					continue;
 				}
+				// A key that is a real word in another active language stays
+				// that word (`dont` is French).
+				let conflicted = self.languages.iter().any(|other| {
+					!std::ptr::eq(*other, language)
+						&& other.dictionary.exact(key).is_some()
+				});
+				if conflicted {
+					continue;
+				}
+				let looked_up = if self.async_loading {
+					language.dictionary.exact_ready(key)
+				} else {
+					language.dictionary.exact(key)
+				};
+				let synthetic;
+				let word = match looked_up {
+					Some(word) => word,
+					None => {
+						// Some lexicons store only the apostrophe surface
+						// (`aujourd'hui`), not the key. Treat the key as an
+						// ordinary word with the surface's frequency.
+						let surface = if self.async_loading {
+							language.dictionary.exact_ready(contraction)
+						} else {
+							language.dictionary.exact(contraction)
+						};
+						synthetic = Word {
+							text: key,
+							folded: key.to_string(),
+							log_freq: surface.map_or(
+								CONTRACTION_FALLBACK_LOG_FREQ,
+								|word| word.log_freq,
+							),
+							flags: 0,
+						};
+						&synthetic
+					}
+				};
+				let word_units = self.word_units(word);
+				let Some(cost) = self.distance(&typed_units, &word_units, FUZZY_COST) else {
+					continue;
+				};
+				if cost == 0.0 {
+					continue;
+				}
+				let length_diff = word_units.len().abs_diff(typed_units.len()) as f32;
+				let tier = if cost <= MAX_COST { 1 } else { 3 };
+				insert(
+					found,
+					Candidate::from_word(
+						word,
+						(
+							word.log_freq * AGGRESSIVE_WEIGHT
+								- cost
+								- LENGTH_PENALTY * length_diff
+						),
+						word_tier(word, tier),
+					),
+				);
 			}
 		}
-		(dp[n][m] <= 2).then_some(dp[n][m])
 	}
 
 	/// Restore the apostrophe in curated contractions (`dont` -> `don't`).
@@ -1196,21 +1259,6 @@ impl Corrector {
 							1,
 						),
 					);
-				} else if key.chars().count() >= 4 {
-					// Any plausible contraction key within two edits is a
-					// suggestion, including a missing/extra letter or a far key.
-					// These do not auto-apply.
-					if let Some(distance) = Self::contraction_hypothesis_distance(lower, key) {
-						let score = (
-							CONTRACTION_LOG_FREQ * AGGRESSIVE_WEIGHT
-								+ 0.5
-								- distance as f32 * 0.5
-						);
-						insert(
-							found,
-							Candidate::contraction(contraction.to_string(), score, 3),
-						);
-					}
 				}
 				// Keep an ambiguous ordinary word next to its contraction
 				// (`lets` and `let's`); otherwise replace the ordinary form.
@@ -1220,17 +1268,14 @@ impl Corrector {
 					found.remove(key)
 				};
 				if let Some(candidate) = existing {
-					let score = candidate.score + CONTRACTION_ALIAS_BONUS;
-					if score >= CONTRACTION_ALIAS_MIN_SCORE {
-						insert(
-							found,
-							Candidate::normal(
-								contraction.to_string(),
-								score,
-								candidate.tier,
-							),
-						);
-					}
+					insert(
+						found,
+						Candidate::normal(
+							contraction.to_string(),
+							candidate.score + CONTRACTION_ALIAS_BONUS,
+							candidate.tier,
+						),
+					);
 				}
 			}
 		}
@@ -1437,6 +1482,9 @@ impl Corrector {
 			self.add_elisions(&lower, &mut found, true);
 		}
 		self.add_neighbour_candidates(&lower, &mut found);
+		if !self.hangul {
+			self.add_alias_candidates(&lower, &mut found);
+		}
 		self.add_personal_candidates(&lower, personal, &mut found);
 		if !self.hangul && length >= 2 {
 			self.add_aggressive_elisions(&lower, &mut found);
@@ -1522,9 +1570,20 @@ impl Corrector {
 				}
 			}
 		}
-		if best.contraction_hypothesis {
-			// A far key or missing/extra letter is a plausible suggestion, never
-			// a confident automatic replacement.
+		if (
+			apply
+				&& self.is_contraction_surface(&best.text)
+				&& !self.is_contraction_key(&lower)
+				&& list
+				. iter()
+				. skip(1)
+				. any(|candidate| {
+					self.is_contraction_surface(&candidate.text)
+						&& best.score - candidate.score < CONTRACTION_AMBIGUITY_MARGIN
+				})
+		) {
+			// Several apostrophe-restored words are equally plausible; the
+			// typed form is ambiguous, so it is a suggestion only.
 			apply = false;
 		}
 		if personal_exact || best.personal {

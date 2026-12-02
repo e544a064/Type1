@@ -99,13 +99,14 @@ strip and release on the letter you want.
   candidate that equals a contraction key is shown as the contraction, so
   `douv` and `eont` also become `don't` the same way French elisions work.
   A strong ordinary correction still wins when clearly better
-  (`therde` → `there`). A contraction key within two unit edits is offered as a
-  low-confidence hypothesis; ambiguous cases such as
-  `houldnt` suggest `couldn't`, `shouldn't` and `wouldn't` together and are
-  never auto-applied. Ambiguous forms such as `its`/`it's`, `well`/`we'll`
-  and `ill`/`I'll` are left alone. `lets` keeps `lets` and `let's` side by
-  side in the strip; it autocorrects to `let's` only at the start of a sentence,
-  and stays `lets` mid-sentence unless `let's` is picked.
+  (`therde` → `there`). Contraction keys are ordinary dictionary words scored by
+  the normal edit model, including a far/missing-letter fallback over the small
+  alias set; ambiguous cases such as `houldnt` suggest `couldn't`, `shouldn't`
+  and `wouldn't` together and are never auto-applied. Ambiguous forms such as
+  `its`/`it's`, `well`/`we'll` and `ill`/`I'll` are left alone. `lets` keeps
+  `lets` and `let's` side by side in the strip; it autocorrects to `let's` only
+  at the start of a sentence, and stays `lets` mid-sentence unless `let's` is
+  picked.
 - Narrow-key rescue: when every typed key is one or two keys away from a
   word, the most frequent such word is offered (`geqnvx` → `beauté`,
   `vqjmd` → `t'aime`, `bknjpur` → `bonjour`). One-key candidates always rank
@@ -250,6 +251,7 @@ core/                     Rust crate (no Android dependency)
   src/ffi.rs              JNI surface (create/render/key/inputType/personalWords/layouts/languages/profile)
   data/fr.tsv             derived Lexique 3.83 list (all typable French forms)
   data/en.tsv             derived wordfreq list (all single-token English forms)
+  data/en_supplement.tsv  curated English contraction keys omitted by wordfreq
   data/es.tsv             derived wordfreq list (Spanish forms with accents)
   data/it.tsv             derived wordfreq list (Italian forms with accents)
   data/ko.tsv             derived wordfreq list (Korean Hangul syllables)
@@ -276,7 +278,7 @@ core/                     Rust crate (no Android dependency)
   tests/data/two_key_cases.tsv  2,000 two-key-slip cases
   tests/data/spelling_cases.tsv  2,000 spelling-variant cases
   tests/data/all_caps_cases.tsv  2,000 all-caps typo cases
-  tests/data/fuzzy_contraction_cases.tsv  2,437 contraction typos
+  tests/data/fuzzy_contraction_cases.tsv  4,695 contraction typos
   tests/data/fuzzy_contraction_extra_cases.tsv  3,000 wider contraction typos
 app/                      Android app (Kotlin, no AndroidX needed)
   src/main/java/fr/type1/keyboard/
@@ -467,9 +469,9 @@ keyboard switcher.
 ### 3. Test without a device
 
 ```powershell
-# core logic: 13,937 fixture rows (6,500 typos + 2,000 all-caps + 2,437
+# core logic: 16,195 fixture rows (6,500 typos + 2,000 all-caps + 4,695
 # fuzzy contractions + 3,000 wider contraction typos), ~30,000 full
-# interaction sessions, 1,836 exact contraction cases, 11,309 fuzzy
+# interaction sessions, 1,836 exact contraction cases, 7,695 fuzzy
 # contraction executions and 1,488 single-letter checks
 cd core; cargo test
 
@@ -596,10 +598,10 @@ otherwise `assembleRelease` produces an unsigned APK.
 
 This snapshot was built and linted on Windows with:
 
-- Rust 1.101 (nightly), `cargo test`: 216 tests, 13,937 fixture rows
-  (6,500 typos + 2,000 all-caps + 2,437 fuzzy contractions + 3,000 wider
+- Rust 1.101 (nightly), `cargo test`: 216 tests, 16,195 fixture rows
+  (6,500 typos + 2,000 all-caps + 4,695 fuzzy contractions + 3,000 wider
   contraction typos), ~30,000 generated interaction sessions, 1,836 exact
-  contraction cases, 11,309 fuzzy contraction executions and 1,488 single-letter
+  contraction cases, 7,695 fuzzy contraction executions and 1,488 single-letter
   checks.
 - JDK 21 (Temurin), Gradle 8.11.1, AGP 8.7.2, Kotlin 2.0.21.
 - NDK 27.0.12077973 + cargo-ndk 4.1.2: `arm64-v8a`, `armeabi-v7a`, `x86_64`.
