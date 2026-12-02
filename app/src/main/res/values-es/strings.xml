@@ -9,7 +9,7 @@
 	<string name="setup_subtitle">Un teclado que cabe en una línea</string>
 	<string name="setup_step_enable">1. Activa Type1 en los ajustes</string>
 	<string name="setup_step_select">2. Elige Type1 como teclado</string>
-	<string name="behaviour_hint">Mantén pulsada una letra para los acentos. Arrastra por la fila de letras para corregir antes de levantar el dedo.</string>
+	<string name="behaviour_hint">Mantén pulsada una letra para los acentos. Mantén pulsada una sugerencia para ver más. Arrastra por la fila de letras para corregir antes de levantar el dedo.</string>
 	<string name="setup_demo_hint">Prueba el teclado aquí…</string>
 	<string name="setup_space_cursor">Arrastra en la barra espaciadora para mover el cursor</string>
 	<string name="setup_backspace_hold">Mantén pulsado ⌫</string>
@@ -74,4 +74,8 @@
 	<string name="emoji_flags">Banderas</string>
 	<string name="emoji_text">Texto</string>
 	<string name="emoji_empty_recent">No hay emojis recientes.</string>
+	<plurals name="more_suggestions">
+		<item quantity="one">%1$d sugerencia más</item>
+		<item quantity="other">%1$d sugerencias más</item>
+	</plurals>
 </resources>
