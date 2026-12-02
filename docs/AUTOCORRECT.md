@@ -927,6 +927,16 @@ generates candidates from that form. Candidates equal to either the visible
 word or the original typed form are removed. Tapping a candidate replaces the
 whole surrounding word, not just the part before or after the caret.
 
+When the caret sits at the start of a word, the preceding word is not part of
+the context word; only the word after the caret is corrected. This is what
+makes chained corrections work.
+
+After replacing an existing word, the engine moves the caret to the start of the
+next word when one follows. It skips the spaces and punctuation between the
+words; if no next word exists, the caret stays at the end of the replacement.
+The editor's selection callback then re-reads the context, so the next word's
+suggestions appear immediately and another correction can be applied.
+
 The correction memory:
 
 - stores only words the keyboard actually changed;

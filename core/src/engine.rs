@@ -62,6 +62,10 @@ struct CorrectionRecord {
 struct ContextWord {
 	before: String,
 	after: String,
+	/// Characters from the end of this word to the start of the next word, if
+	/// there is one. A tapped suggestion moves the caret there so the next
+	/// word's suggestions appear.
+	next_word: Option<u32>,
 }
 
 impl ContextWord {
@@ -380,13 +384,27 @@ impl Engine {
 		let pending = self.pending_boundary.take();
 		let was_reverted = self.reverted;
 		self.selection_changed();
-		let prefix = trailing_word(before);
+		let mut prefix = trailing_word(before);
+		let suffix = leading_word(after);
+		// If the caret sits at the start of a word, the previous word is not
+		// part of the word under the caret. Without this, moving to the next
+		// word would suggest corrections for the previous and next words joined.
+		if (
+			!suffix.is_empty() && (
+				before
+				. chars()
+				. last()
+				. is_some_and(|c| !is_word_char(c))
+			)
+		) {
+			prefix.clear();
+		}
 		self.pending_boundary = pending.filter(|boundary| after.starts_with(boundary));
 		self.reverted = (
 			(self.pending_boundary.is_some() && was_reverted)
 			|| suggestion.is_some_and(|word| prefix == word)
 		);
-		let suffix = leading_word(after);
+		let next_word = next_word_skip(after, suffix.chars().count());
 		let total = prefix.chars().count() + suffix.chars().count();
 		let sentence_start = starts_sentence(before);
 		self.word.clear();
@@ -403,6 +421,7 @@ impl Engine {
 			Some(ContextWord {
 				before: prefix,
 				after: suffix,
+				next_word,
 			})
 		} else {
 			None
@@ -826,6 +845,7 @@ impl Engine {
 		if let Some(context) = self.context.take() {
 			let before = context.before.chars().count() as u32;
 			let after = context.after.chars().count() as u32;
+			let next_word = context.next_word;
 			let full = context.full();
 			let typed = (
 				self
@@ -839,11 +859,17 @@ impl Engine {
 			self.clear_correction_state();
 			self.context_suffix = None;
 			self.suggestion_cache = None;
-			return vec![Action::ReplaceSurrounding {
+			let mut out = vec![Action::ReplaceSurrounding {
 				before,
 				after,
 				text: chosen,
 			}];
+			if let Some(skip) = next_word {
+				if skip > 0 {
+					out.push(Action::MoveCursor(skip as i32));
+				}
+			}
+			return out;
 		}
 
 		if let Some(suffix) = self.context_suffix.take() {
@@ -1277,6 +1303,23 @@ impl Engine {
 
 fn is_word_char(c: char) -> bool {
 	c.is_alphabetic() || c == '\'' || c == '’'
+}
+
+/// A character that starts a token worth moving to after a correction. Digits
+/// count here even though the corrector only treats letters as word characters.
+fn is_token_start(c: char) -> bool {
+	c.is_alphanumeric() || c == '\'' || c == '’'
+}
+
+/// Characters from the end of the current word to the start of the next token.
+/// `suffix_chars` is the number of current-word characters after the caret.
+fn next_word_skip(after: &str, suffix_chars: usize) -> Option<u32> {
+	for (skip, c) in after.chars().skip(suffix_chars).enumerate() {
+		if is_token_start(c) {
+			return Some(skip as u32);
+		}
+	}
+	None
 }
 
 /// Word-ending characters before the caret, used for context corrections.

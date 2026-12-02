@@ -1423,6 +1423,35 @@ fn full_middle_word_edit_uses_the_suffix() {
 }
 
 #[test]
+fn full_suggestion_moves_to_next_word_for_chaining() {
+	let mut engine = Engine::new();
+	engine.set_input_type(TEXT, 0);
+	assert!(engine.set_profile_ids("qwerty", &["en"]));
+	let mut editor = Editor::default();
+	editor.set_text("the quik brwn", 8);
+	editor.sync(&mut engine);
+
+	let json: serde_json::Value = serde_json::from_str(&engine.render_json()).unwrap();
+	let suggestions = suggestion_texts(&json);
+	let choice = (
+		suggestions
+		. iter()
+		. position(|suggestion| suggestion == "quit")
+		. unwrap_or_else(|| panic!("quit missing from {suggestions:?}"))
+	);
+	press(&mut engine, &mut editor, &format!("sug:{choice}"));
+
+	assert_eq!(editor.text(), "the quit brwn");
+	assert_eq!(editor.caret(), 9);
+	let json: serde_json::Value = serde_json::from_str(&engine.render_json()).unwrap();
+	let suggestions = suggestion_texts(&json);
+	assert!(
+		suggestions.iter().any(|suggestion| suggestion == "brown"),
+		"next-word suggestions: {suggestions:?}"
+	);
+}
+
+#[test]
 fn full_example_typo_comma_word_bang() {
 	let steps = vec![
 		Step::Word {

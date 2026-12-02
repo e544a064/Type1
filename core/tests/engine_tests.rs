@@ -1888,6 +1888,92 @@ fn moving_back_into_a_word_offers_a_recorrection() {	let mut engine = plain();
 }
 
 #[test]
+fn context_at_the_start_of_a_word_suggests_that_word() {
+	let mut engine = plain();
+	assert!(engine.set_profile_ids("qwerty", &["en"]));
+	engine.set_context_word("the quit ", "brwn");
+	let all = all_suggestions(&mut engine);
+	assert!(all.iter().any(|text| text == "brown"), "{all:?}");
+}
+
+#[test]
+fn context_suggestion_moves_to_the_next_word() {
+	let mut engine = plain();
+	assert!(engine.set_profile_ids("qwerty", &["en"]));
+	engine.set_context_word("the quik", " brown");
+	let all = all_suggestions(&mut engine);
+	let index = all.iter().position(|text| text == "quit").expect("quit");
+	assert_eq!(
+		engine.on_key(&format!("sug:{index}")),
+		vec![
+			Action::ReplaceSurrounding {
+				before: 4,
+				after: 0,
+				text: "quit".into(),
+			},
+			Action::MoveCursor(1),
+		]
+	);
+}
+
+#[test]
+fn context_suggestion_inside_a_word_moves_to_the_next_word() {
+	let mut engine = plain();
+	assert!(engine.set_profile_ids("qwerty", &["en"]));
+	engine.set_context_word("the qu", "ik brown");
+	let all = all_suggestions(&mut engine);
+	let index = all.iter().position(|text| text == "quit").expect("quit");
+	assert_eq!(
+		engine.on_key(&format!("sug:{index}")),
+		vec![
+			Action::ReplaceSurrounding {
+				before: 2,
+				after: 2,
+				text: "quit".into(),
+			},
+			Action::MoveCursor(1),
+		]
+	);
+}
+
+#[test]
+fn context_suggestion_skips_punctuation_before_the_next_word() {
+	let mut engine = plain();
+	assert!(engine.set_profile_ids("qwerty", &["en"]));
+	engine.set_context_word("the quik", ", brown");
+	let all = all_suggestions(&mut engine);
+	let index = all.iter().position(|text| text == "quit").expect("quit");
+	assert_eq!(
+		engine.on_key(&format!("sug:{index}")),
+		vec![
+			Action::ReplaceSurrounding {
+				before: 4,
+				after: 0,
+				text: "quit".into(),
+			},
+			Action::MoveCursor(2),
+		]
+	);
+}
+
+#[test]
+fn context_suggestion_stays_put_when_there_is_no_next_word() {
+	let mut engine = plain();
+	assert!(engine.set_profile_ids("qwerty", &["en"]));
+	engine.set_context_word("the quik", "");
+	let all = all_suggestions(&mut engine);
+	let index = all.iter().position(|text| text == "quit").expect("quit");
+	assert_eq!(
+		engine.on_key(&format!("sug:{index}")),
+		vec![Action::ReplaceSurrounding {
+			before: 4,
+			after: 0,
+			text: "quit".into(),
+		}]
+	);
+}
+
+#[test]
 fn moving_back_into_a_known_word_without_alternatives_keeps_the_strip_empty() {
 	let mut engine = plain();
 	engine.set_context_word("bon", "jour");

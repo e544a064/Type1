@@ -155,10 +155,11 @@ strip and release on the letter you want.
   space keeps the chosen word when the next comma, space or symbol is typed.
 - Move the caret back into an existing word and the strip re-suggests
   corrections for it; tapping one replaces the whole word in place
-  (`Roppxjf` → `Comment`). Backspacing over a finished word's boundary brings
-  its corrections back too, without moving the caret. Typing in the middle of
-  a word keeps the text after the caret in the correction token, so the
-  suggestions still cover the whole word.
+  (`Roppxjf` → `Comment`) and moves the caret to the start of the next word
+  when there is one, so corrections can be chained. Backspacing over a finished
+  word's boundary brings its corrections back too, without moving the caret.
+  Typing in the middle of a word keeps the text after the caret in the
+  correction token, so the suggestions still cover the whole word.
 - Conservative application: a confidence margin (stricter for two-letter
   tokens), mixed-case words are left alone, and all-caps words are corrected
   while keeping their capitals (`LANGAUGE` → `LANGUAGE`, `JAI` → `J'AI`). No
@@ -605,7 +606,7 @@ otherwise `assembleRelease` produces an unsigned APK.
 
 This snapshot was built and linted on Windows with:
 
-- Rust 1.101 (nightly), `cargo test`: 267 tests, 16,195 fixture rows
+- Rust 1.101 (nightly), `cargo test`: 273 tests, 16,195 fixture rows
   (6,500 typos + 2,000 all-caps + 4,695 fuzzy contractions + 3,000 wider
   contraction typos), ~30,000 generated interaction sessions, 1,836 exact
   contraction cases, 7,695 fuzzy contraction executions and 1,488 single-letter
@@ -626,7 +627,7 @@ untested.
 | Tap a letter | Type it (respects shift / auto-caps) |
 | Drag along the letter line | Move the highlight, release to type |
 | Drag on the spacebar | Move the cursor left/right without leaving the field (disable in the app) |
-| Move the caret into an existing word | Re-suggests corrections for that word; tap one to replace it |
+| Move the caret into an existing word | Re-suggests corrections for that word; tap one to replace it and move to the next word |
 | Long-press a letter | Popup above the key with its own and neighbouring accents; slide and release |
 | Long-press `.` | Popup with `& % + " - : ' @ ; / ( ) # ! ?`; slide and release |
 | Long-press the page key | Popup with `0`–`9`; slide and release to type a digit without changing page |
