@@ -46,6 +46,18 @@ fn suggestions(engine: &mut Engine) -> Vec<String> {
 	. collect()
 }
 
+fn all_suggestions(engine: &mut Engine) -> Vec<String> {
+	let json: serde_json::Value = (
+		serde_json::from_str(&engine.render_json()).unwrap()
+	);
+	json["allSuggestions"]
+	. as_array()
+	. unwrap()
+	. iter()
+	. map(|value| value.as_str().unwrap().to_string())
+	. collect()
+}
+
 fn capitalize(word: &str) -> String {
 	let mut chars = word.chars();
 	match chars.next() {
@@ -971,6 +983,70 @@ fn applying_a_suggestion_replaces_the_word() {
 	// The word buffer is now empty: no suggestions until new letters arrive.
 	let json: serde_json::Value = serde_json::from_str(&engine.render_json()).unwrap();
 	assert!(json["suggestions"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn all_suggestions_extend_the_strip_and_can_be_applied() {
+	let mut engine = plain();
+	for key in ["c", "o", "m", "m", "a", "n", "t"] {
+		engine.on_key(key);
+	}
+	let strip = suggestions(&mut engine);
+	let all = all_suggestions(&mut engine);
+	assert_eq!(strip.len(), 3, "strip: {strip:?}");
+	assert!(all.len() > strip.len(), "all: {all:?}");
+	assert_eq!(&all[..strip.len()], &strip[..]);
+
+	let index = strip.len();
+	let wanted = all[index].clone();
+	let actions = engine.on_key(&format!("sug:{index}"));
+	assert!(
+		actions
+		. iter()
+		. any(|action| matches!(action, Action::CommitSuggestion(text) if *text == format!("{wanted} "))),
+		"wanted {wanted}, got {actions:?}"
+	);
+}
+
+#[test]
+fn more_suggestions_extend_the_six_item_strip() {
+	let mut engine = plain();
+	assert!(engine.set_profile_ids("qwerty", &["en"]));
+	for key in ["m", "e"] {
+		engine.on_key(key);
+	}
+	let strip = suggestions(&mut engine);
+	let all = all_suggestions(&mut engine);
+	assert_eq!(strip.len(), 6, "strip: {strip:?}");
+	assert!(all.len() > strip.len(), "all: {all:?}");
+	assert!(all.len() <= 12, "all: {all:?}");
+}
+
+#[test]
+fn single_letter_suggestions_keep_the_full_list_as_a_prefix() {
+	for (layout, language) in [("qwerty", "en"), ("azerty", "fr")] {
+		for letter in 'a'..='z' {
+			let mut engine = plain();
+			assert!(engine.set_profile_ids(layout, &[language]));
+			engine.on_key(&letter.to_string());
+			let strip = suggestions(&mut engine);
+			let all = all_suggestions(&mut engine);
+			assert_eq!(&all[..strip.len()], &strip[..], "{layout}/{language} {letter}");
+			assert!(all.len() <= 12, "{layout}/{language} {letter}: {all:?}");
+		}
+	}
+}
+
+#[test]
+fn correction_alternatives_populate_more_suggestions() {
+	let mut engine = plain();
+	for key in ["c", "o", "m", "m", "a", "n", "t"] {
+		engine.on_key(key);
+	}
+	engine.on_key("space");
+	let strip = suggestions(&mut engine);
+	let all = all_suggestions(&mut engine);
+	assert!(all.len() > strip.len(), "strip: {strip:?}, all: {all:?}");
 }
 
 #[test]

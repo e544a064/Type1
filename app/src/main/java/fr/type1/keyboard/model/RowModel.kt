@@ -41,6 +41,8 @@ data class RowModel(
 	/** True while the active dictionaries are loading in the background. */
 	val loading: Boolean,
 	val suggestions: List<String>,
+	/** Full ranked list behind the strip; used by the long-press popup. */
+	val allSuggestions: List<String>,
 	val letters: List<LetterKey>,
 	/** Shift (left) and backspace (right) pinned to the suggestion strip. */
 	val strip: List<UtilityKey>,
@@ -63,13 +65,19 @@ data class RowModel(
 				)
 			}
 
+			val suggestions = root.stringList("suggestions")
+			val allSuggestions = root.stringList("allSuggestions").let {
+				if (it.isEmpty()) suggestions else it
+			}
+
 			return RowModel(
 				page = root.optString("page", "letters"),
 				shift = root.optInt("shift", 0),
 				caps = root.optBoolean("caps", false),
 				mergeLetterAlts = root.optBoolean("mergeLetterAlts", true),
 				loading = root.optBoolean("loading", false),
-				suggestions = root.stringList("suggestions"),
+				suggestions = suggestions,
+				allSuggestions = allSuggestions,
 				letters = letters,
 				strip = root.utilityList("strip"),
 				keys = root.utilityList("keys"),

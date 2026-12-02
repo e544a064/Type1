@@ -48,6 +48,10 @@ Baseline of what mainstream Android keyboards offer, and where Type1 stands.
 ## 4. Suggestions & correction
 - [x] Suggestion strip above the letters showing correction candidates
 - [x] Short tokens show more candidates (up to six for two or three letters)
+- [x] Long-press a suggestion to open the suggestions that did not fit in the
+      strip, in a compact two-to-four-column popup above the keyboard
+- [x] Up to six dots at the top of the strip show hidden suggestions; the exact
+      count is in the popup header and the accessibility label
 - [x] Single-letter suggestions: one-letter words and accents first, then the
       neighbouring keys (one and two keys away). `q` → `à`, `a`, `w`, `z`; an
       English neighbour of `I` → `I`, plus the raw letter `i` and further keys

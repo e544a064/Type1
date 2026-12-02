@@ -773,11 +773,8 @@ impl Engine {
 
 		let mut alternatives = Vec::new();
 		for candidate in suggestion.candidates.iter().skip(1) {
-			if alternatives.len() >= 2 {
-				break;
-			}
 			let text = apply_case(&typed, &candidate.text);
-			if text != corrected && text != typed {
+			if text != corrected && text != typed && !alternatives.contains(&text) {
 				alternatives.push(text);
 			}
 		}
@@ -1019,14 +1016,10 @@ impl Engine {
 			// the user actually typed, not for the visible correction.
 			let source = self.remembered_typed(&full).unwrap_or(&full).to_string();
 			let suggestion = self.suggestion_for(&source);
-			let limit = suggestion_limit(&source);
 			let full_key = full.to_lowercase();
 			let source_key = source.to_lowercase();
 			let mut out = Vec::new();
 			for candidate in suggestion.candidates.iter() {
-				if out.len() >= limit {
-					break;
-				}
 				let text = apply_case(&full, &candidate.text);
 				let key = text.to_lowercase();
 				if key == full_key || key == source_key {
@@ -1046,7 +1039,6 @@ impl Engine {
 			}
 			if length == 1 {
 				let suggestion = self.suggestion_for(&typed);
-				let limit = suggestion_limit(&typed);
 				let mut out = Vec::new();
 				for candidate in suggestion.candidates.iter() {
 					let text = apply_case(&typed, &candidate.text);
@@ -1054,9 +1046,6 @@ impl Engine {
 						continue;
 					}
 					out.push(text);
-					if out.len() >= limit {
-						break;
-					}
 				}
 				return out;
 			}
@@ -1067,12 +1056,10 @@ impl Engine {
 				return Vec::new();
 			}
 			let suggestion = self.suggestion_for(&typed);
-			let limit = suggestion_limit(&typed);
 			return (
 				suggestion
 				. candidates
 				. iter()
-				. take(limit)
 				. map(|candidate| apply_case(&typed, &candidate.text))
 				. collect()
 			);
@@ -1081,9 +1068,6 @@ impl Engine {
 		if let Some(record) = &self.last_correction {
 			let mut out = vec![record.original.clone()];
 			for alternative in &record.alternatives {
-				if out.len() >= STRIP_SUGGESTIONS {
-					break;
-				}
 				if alternative != &record.corrected {
 					out.push(alternative.clone());
 				}
@@ -1091,6 +1075,19 @@ impl Engine {
 			return out;
 		}
 		Vec::new()
+	}
+
+	/// Number of cells the strip shows for the current token. The full
+	/// suggestion list is longer; the popup uses all of it.
+	fn current_suggestion_limit(&self) -> usize {
+		if let Some(full) = self.context.as_ref().map(ContextWord::full) {
+			let source = self.remembered_typed(&full).unwrap_or(&full);
+			suggestion_limit(source)
+		} else if !self.word.is_empty() || self.context_suffix.is_some() {
+			suggestion_limit(&self.word_with_suffix())
+		} else {
+			STRIP_SUGGESTIONS
+		}
 	}
 
 	fn drop_word(&mut self) {
@@ -1183,6 +1180,7 @@ impl Engine {
 		self.profile.start_loading();
 		let loading = self.profile.is_loading();
 		let suggestions = self.current_suggestions();
+		let displayed = self.current_suggestion_limit().min(suggestions.len());
 		let language_label = self.language_label();
 
 		let mut out = String::with_capacity(1800);
@@ -1195,6 +1193,13 @@ impl Engine {
 		out.push_str(",\"mergeLetterAlts\":");
 		json::bool_into(&mut out, self.profile.layout.merge_letter_alts);
 		out.push_str(",\"suggestions\":[");
+		for (i, suggestion) in suggestions[..displayed].iter().enumerate() {
+			if i > 0 {
+				out.push(',');
+			}
+			json::string_into(&mut out, suggestion);
+		}
+		out.push_str("],\"allSuggestions\":[");
 		for (i, suggestion) in suggestions.iter().enumerate() {
 			if i > 0 {
 				out.push(',');

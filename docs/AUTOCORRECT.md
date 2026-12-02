@@ -19,7 +19,7 @@ For a typed token `t`:
    produce no suggestions and no correction.
 5. Look up whether `t` is already a known word.
 6. Generate candidate words from the active language dictionaries.
-7. Merge duplicates, order the candidates, and keep at most six.
+7. Merge duplicates, order the candidates, and keep at most twelve.
 8. Decide whether the best candidate is confident enough to replace `t`
    automatically.
 9. During typing, show the ordered candidates in the suggestion strip.
@@ -612,7 +612,7 @@ automatic correction.
 7. Sort these word candidates by score `1.5 * L` descending, then by text.
 8. Append the raw neighbour letters that were not already emitted, as tier 2
    with score `-cost`.
-9. Keep at most six candidates.
+9. Keep at most twelve candidates.
 
 The result is therefore one-letter words and accented variants first, followed
 by the keys that were probably intended. No single-letter candidate is applied
@@ -713,7 +713,7 @@ Sort all retained candidates by:
 2. score descending;
 3. surface text ascending.
 
-Keep at most six candidates.
+Keep at most twelve candidates.
 
 This sort applies to the normal candidate pool. The last-resort list is the
 exception: it is already ordered by distance, then frequency, then text, and is
@@ -838,9 +838,22 @@ The number of visible suggestions depends on the length of the source token:
 | 5 | 4 |
 | 6 or more | 3 |
 
-The corrector itself produces at most six. The strip applies the tighter
+The corrector ranks at most twelve candidates. The strip applies the tighter
 length-based limit after case application; the single-letter and existing-text
 paths also suppress duplicate display forms.
+
+`render_json` exposes the full ranked list as `allSuggestions`. The strip's
+`suggestions` array is always a prefix of it, so a `sug:N` action means the same
+candidate in both places. A long press on a strip suggestion opens the remaining
+suggestions — the part of `allSuggestions` after the strip prefix — in a popup
+above the keyboard. The popup lays them out in two to four columns depending on
+the available width.
+
+Up to six dots at the top of the strip indicate hidden candidates. One dot means
+one hidden suggestion, and the visual count saturates at six even when the popup
+has more. The popup header and the virtual accessibility node carry the exact
+count. The dots are drawn on the Canvas, so the virtual node is what makes them
+discoverable to TalkBack; activating it opens the popup.
 
 ### 9.2 While typing
 
@@ -946,7 +959,7 @@ The correction memory:
 | Maximum token length for weighted distance | 31 symbols |
 | Last-resort minimum length | 4 symbols |
 | Last-resort tie band | 0.5 |
-| Maximum candidates generated | 6 |
+| Maximum candidates generated | 12 |
 | Contraction exact log-frequency | 8.0 |
 | Contraction alias bonus | 4.0 |
 | Contraction fuzzy-alias limit | 3.8 |

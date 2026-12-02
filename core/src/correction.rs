@@ -57,7 +57,9 @@ const TIER1_FALLBACK_MARGIN: f32 = 5.5;
 /// Very last resort: closest same-length word by weighted edit distance.
 const LAST_RESORT_MIN_LEN: usize = 4;
 const LAST_RESORT_TIE: f32 = 0.5;
-const MAX_RESULTS: usize = 6;
+/// The corrector ranks up to twelve candidates. The strip shows only its
+/// length-based prefix; the rest are available in the more-suggestions popup.
+const MAX_RESULTS: usize = 12;
 /// Confidence for a curated contraction (`dont` -> `don't`). It must beat the
 /// apostrophe-less form that web-derived dictionaries sometimes list as a word.
 const CONTRACTION_LOG_FREQ: f32 = 8.0;

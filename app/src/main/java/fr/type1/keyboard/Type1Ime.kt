@@ -210,6 +210,7 @@ class Type1Ime : InputMethodService(), KeyboardView.Listener {
 
 	override fun onWindowHidden() {
 		keyboardView?.dismissEmojiPicker()
+		keyboardView?.dismissSuggestionPopup()
 		super.onWindowHidden()
 	}
 
@@ -220,6 +221,7 @@ class Type1Ime : InputMethodService(), KeyboardView.Listener {
 		selectAnchor = -1
 		selectWidth = 0
 		keyboardView?.dismissEmojiPicker()
+		keyboardView?.dismissSuggestionPopup()
 		keyboardView?.refresh()
 	}
 

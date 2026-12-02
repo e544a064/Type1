@@ -120,7 +120,13 @@ strip and release on the letter you want.
 - The suggestion strip ranks by word frequency as well as key distance, so
   `ne` comes before `eu` for `ue`, and `t'aime` before the rare `tapie`.
 - Short tokens fill the strip with more candidates: up to six for two or three
-  letters, five for four, four for five, and three for longer words.
+  letters, five for four, four for five, and three for longer words. The
+  corrector ranks up to twelve, so the strip is the most likely prefix.
+- Long-press any suggestion in the strip to open the suggestions that did not
+  fit, in a compact multi-column popup. Up to six dots at the top of the strip
+  show how many are hidden; the dots saturate at six, while the popup header and
+  screen readers get the exact number. Picking a popup item applies it like a
+  strip tap.
 - Single-letter tokens get suggestions too: one-letter words and accents first,
   then the neighbouring keys, including the second ring. In French, `q` offers
   `à`, `a`, then `w` and `z`; an English neighbour of `I` offers `I` first, then
@@ -402,6 +408,7 @@ personal words use primitive JNI values and string arrays.
 // render(handle) -> the three bands
 { "page": "letters", "shift": 0, "caps": false,
   "suggestions": ["Écouter", "Écrire", "École"],
+  "allSuggestions": ["Écouter", "Écrire", "École", "Écossais"],
   "letters": [ { "id": "a", "label": "A", "letter": true,
                  "row": 0, "alts": ["à","â","ä"] }, ... ],
   "strip":   [ { "id": "shift", "label": "⇧", "kind": "shift", "on": false },
@@ -598,7 +605,7 @@ otherwise `assembleRelease` produces an unsigned APK.
 
 This snapshot was built and linted on Windows with:
 
-- Rust 1.101 (nightly), `cargo test`: 216 tests, 16,195 fixture rows
+- Rust 1.101 (nightly), `cargo test`: 267 tests, 16,195 fixture rows
   (6,500 typos + 2,000 all-caps + 4,695 fuzzy contractions + 3,000 wider
   contraction typos), ~30,000 generated interaction sessions, 1,836 exact
   contraction cases, 7,695 fuzzy contraction executions and 1,488 single-letter

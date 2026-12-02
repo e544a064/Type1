@@ -5,10 +5,12 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.media.AudioManager
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -17,6 +19,9 @@ import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityNodeProvider
 import android.widget.PopupWindow
 import fr.type1.keyboard.core.KeyboardController
 import fr.type1.keyboard.model.KeyAction
@@ -26,6 +31,7 @@ import fr.type1.keyboard.model.SUGGESTION_PREFIX
 import fr.type1.keyboard.model.UtilityKey
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
 
@@ -107,6 +113,7 @@ class KeyboardView(
 	private var longPressFired = false
 	private var profileCount = 0
 	private var emojiPicker: EmojiPickerPopup? = null
+	private var suggestionPopup: SuggestionPopup? = null
 	private var spaceCursorEnabled = true
 	private var spaceDragging = false
 	private var spaceAnchorX = 0f
@@ -143,6 +150,9 @@ class KeyboardView(
 	)
 
 	private val loadingPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+	private val morePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+	private var moreNodeProvider: AccessibilityNodeProvider? = null
+	private var lastMoreCount = 0
 
 	private val loadingRefresh = object : Runnable {
 		override fun run() {
@@ -206,8 +216,13 @@ class KeyboardView(
 				}
 			}
 			Band.Suggestions -> {
-				val key = model?.strip?.getOrNull(downStrip) ?: return@Runnable
-				if (key.isBackspace()) handleBackspaceHold()
+				if (pressedSuggestion >= 0 && openSuggestionPopup()) {
+					longPressFired = true
+					performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+				} else {
+					val key = model?.strip?.getOrNull(downStrip) ?: return@Runnable
+					if (key.isBackspace()) handleBackspaceHold()
+				}
 			}
 			else -> Unit
 		}
@@ -230,8 +245,10 @@ class KeyboardView(
 		val next = controller.render()
 		model = next
 		dismissAltPopup()
+		dismissSuggestionPopup()
 		layoutBands(next)
 		invalidate()
+		updateMoreAccessibility()
 		if (next.loading) {
 			handler.postDelayed(loadingRefresh, LOADING_REFRESH_MS)
 		}
@@ -280,6 +297,32 @@ class KeyboardView(
 	fun dismissEmojiPicker() {
 		emojiPicker?.dismiss()
 		emojiPicker = null
+	}
+
+	/** Show the suggestions that did not fit in the strip. */
+	private fun openSuggestionPopup(): Boolean {
+		val row = model ?: return false
+		val offset = row.suggestions.size
+		val extras = row.allSuggestions.drop(offset)
+		if (extras.isEmpty()) return false
+		suggestionPopup?.dismiss()
+		val popup = SuggestionPopup(
+			context,
+			onPick = { index ->
+				suggestionPopup?.dismiss()
+				emit(controller.press("$SUGGESTION_PREFIX${offset + index}"))
+			},
+			onDismissed = { if (suggestionPopup === it) suggestionPopup = null },
+		)
+		if (!popup.show(this, extras)) return false
+		suggestionPopup = popup
+		return true
+	}
+
+	/** Hide the suggestions panel, for example when the IME window goes away. */
+	fun dismissSuggestionPopup() {
+		suggestionPopup?.dismiss()
+		suggestionPopup = null
 	}
 
 	private fun UtilityKey?.isBackspace(): Boolean = this?.kind == "backspace"
@@ -425,6 +468,8 @@ class KeyboardView(
 			return
 		}
 
+		drawMoreDots(canvas, row)
+
 		for (i in row.suggestions.indices) {
 			val rect = suggestionRects.getOrNull(i) ?: continue
 			val pressed = pressedSuggestion == i
@@ -466,6 +511,115 @@ class KeyboardView(
 			)
 			canvas.drawCircle(centerX + (i - 1) * gap, centerY, radius, loadingPaint)
 		}
+	}
+
+	/** One dot per hidden suggestion, capped at six, centred at the strip top. */
+	private fun drawMoreDots(canvas: Canvas, row: RowModel) {
+		val count = moreCount(row).coerceAtMost(MAX_MORE_DOTS)
+		if (count == 0) return
+		val radius = dp(1.5f)
+		val gap = dp(2f)
+		val centerX = (stripLeft.right + stripRight.left) / 2f
+		val y = suggestionTop + dp(2.5f) + radius
+		val cluster = count * radius * 2f + (count - 1) * gap
+		var x = centerX - cluster / 2f + radius
+		morePaint.color = colors.accent
+		for (i in 0 until count) {
+			canvas.drawCircle(x, y, radius, morePaint)
+			x += radius * 2f + gap
+		}
+	}
+
+	private fun moreCount(row: RowModel? = model): Int {
+		row ?: return 0
+		return (row.allSuggestions.size - row.suggestions.size).coerceAtLeast(0)
+	}
+
+	private fun moreDotsBounds(out: Rect): Boolean {
+		val count = moreCount().coerceAtMost(MAX_MORE_DOTS)
+		if (count == 0 || width == 0) return false
+		val radius = dp(1.5f)
+		val gap = dp(2f)
+		val cluster = count * radius * 2f + (count - 1) * gap
+		val boundsWidth = max(dp(48f), cluster)
+		val centerX = (stripLeft.right + stripRight.left) / 2f
+		out.set(
+			(centerX - boundsWidth / 2f).toInt(),
+			suggestionTop.toInt(),
+			(centerX + boundsWidth / 2f).toInt(),
+			(suggestionTop + dp(24f)).toInt(),
+		)
+		return true
+	}
+
+	private fun updateMoreAccessibility() {
+		val count = moreCount()
+		if (count == lastMoreCount) return
+		lastMoreCount = count
+		sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
+	}
+
+	/**
+	 * A virtual node for the dot rail. The dots are Canvas-only, so TalkBack
+	 * needs this node to discover that the popup has more suggestions. The
+	 * label uses the real count, even when the visual dots are capped at six.
+	 */
+	override fun getAccessibilityNodeProvider(): AccessibilityNodeProvider? {
+		return moreNodeProvider ?: object : AccessibilityNodeProvider() {
+			override fun createAccessibilityNodeInfo(virtualViewId: Int): AccessibilityNodeInfo? {
+				if (virtualViewId == AccessibilityNodeProvider.HOST_VIEW_ID) {
+					val info = AccessibilityNodeInfo.obtain(this@KeyboardView)
+					this@KeyboardView.onInitializeAccessibilityNodeInfo(info)
+					if (this@KeyboardView.moreCount() > 0) {
+						info.addChild(this@KeyboardView, MORE_NODE_ID)
+					}
+					return info
+				}
+				if (virtualViewId != MORE_NODE_ID) return null
+				val count = this@KeyboardView.moreCount()
+				if (count <= 0) return null
+				val info = AccessibilityNodeInfo.obtain(this@KeyboardView, MORE_NODE_ID)
+				info.packageName = this@KeyboardView.context.packageName
+				info.className = "android.widget.Button"
+				info.contentDescription = this@KeyboardView.context.resources.getQuantityString(
+					R.plurals.more_suggestions,
+					count,
+					count,
+				)
+				info.isEnabled = true
+				info.isFocusable = true
+				info.isClickable = true
+				info.isVisibleToUser = true
+				info.addAction(AccessibilityNodeInfo.ACTION_CLICK)
+				val parent = Rect()
+				if (!this@KeyboardView.moreDotsBounds(parent)) return null
+				info.setBoundsInParent(parent)
+				val screen = Rect(parent)
+				val location = IntArray(2)
+				this@KeyboardView.getLocationOnScreen(location)
+				screen.offset(location[0], location[1])
+				info.setBoundsInScreen(screen)
+				return info
+			}
+
+			override fun performAction(
+				virtualViewId: Int,
+				action: Int,
+				arguments: Bundle?,
+			): Boolean {
+				if (virtualViewId == MORE_NODE_ID && action == AccessibilityNodeInfo.ACTION_CLICK) {
+					return this@KeyboardView.openSuggestionPopup()
+				}
+				return false
+			}
+
+			override fun findAccessibilityNodeInfosByText(
+				text: String?,
+				virtualViewId: Int,
+			): MutableList<AccessibilityNodeInfo>? = null
+
+			override fun findFocus(focus: Int): AccessibilityNodeInfo? = null
+		}.also { moreNodeProvider = it }
 	}
 
 	/** Shift on the left, backspace on the right: real keys inside the strip. */
@@ -844,6 +998,10 @@ class KeyboardView(
 					scheduleLongPress()
 				} else {
 					pressedSuggestion = hit(suggestionRects, x)
+					if (pressedSuggestion >= 0) {
+						performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+						scheduleLongPress()
+					}
 				}
 				invalidate()
 			}
@@ -917,7 +1075,7 @@ class KeyboardView(
 		when (band) {
 			Band.Suggestions -> when {
 				pressedStrip >= 0 && !longPressFired -> model?.strip?.getOrNull(pressedStrip)?.let { emit(controller.press(it.id)) }
-				pressedSuggestion >= 0 -> emit(controller.press("$SUGGESTION_PREFIX$pressedSuggestion"))
+				pressedSuggestion >= 0 && !longPressFired -> emit(controller.press("$SUGGESTION_PREFIX$pressedSuggestion"))
 			}
 			Band.Letters -> if (!longPressFired && pressedLetter >= 0) {
 				model?.letters?.getOrNull(pressedLetter)?.let { emit(controller.press(it.id)) }
@@ -1218,6 +1376,7 @@ class KeyboardView(
 	override fun onDetachedFromWindow() {
 		handler.removeCallbacksAndMessages(null)
 		dismissEmojiPicker()
+		dismissSuggestionPopup()
 		dismissAltPopup()
 		super.onDetachedFromWindow()
 	}
@@ -1231,6 +1390,8 @@ class KeyboardView(
 		const val REPEAT_MS = 55L
 		const val LOADING_REFRESH_MS = 120L
 		const val LOADING_ANIMATION_MS = 80L
+		const val MAX_MORE_DOTS = 6
+		const val MORE_NODE_ID = 1
 		const val ALT_CELL_DP = 40f
 		const val ALT_HEIGHT_DP = 44f
 		const val ALT_SELECT_SLOP_DP = 6f
