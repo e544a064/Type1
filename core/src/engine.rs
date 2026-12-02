@@ -426,7 +426,15 @@ impl Engine {
 		} else {
 			None
 		};
-		self.suggestion_cache = None;
+		// Keep the one-entry suggestion cache across caret moves: moving inside
+		// the same word only changes the prefix/suffix split, while
+		// `context.full()` (and therefore the typed form) stays the same.
+		// `suggestion_for` already invalidates itself when the typed key changes.
+		// While dictionaries are still loading an empty result must not stick,
+		// so keep clearing the cache during that window.
+		if self.profile.is_loading() {
+			self.suggestion_cache = None;
+		}
 		// Keep the real character before the caret: it decides the automatic
 		// space after punctuation even when no word sits there.
 		self.last_char = before.chars().last().or_else(|| after.chars().last());
@@ -1475,6 +1483,39 @@ fn kind_id(kind: crate::layout::KeyKind) -> &'static str {
 #[cfg(test)]
 mod memory_tests {
 	use super::*;
+
+	#[test]
+	fn caret_moves_within_a_word_keep_the_suggestion_cache() {
+		let mut engine = Engine::new();
+		engine.set_input_type(0x0001, 0);
+		assert!(engine.set_profile_ids("qwerty", &["en"]));
+		engine.set_context_word("the qu", "ik brown");
+		let _ = engine.render_json();
+		let cached = engine
+		. suggestion_cache
+		. as_ref()
+		. map(|(typed, _)| typed.clone());
+		assert_eq!(cached.as_deref(), Some("quik"));
+
+		engine.set_context_word("the qui", "k brown");
+		assert_eq!(
+			engine
+			. suggestion_cache
+			. as_ref()
+			. map(|(typed, _)| typed.clone()),
+			cached
+		);
+
+		engine.set_context_word("the quik ", "brwn");
+		let _ = engine.render_json();
+		assert_eq!(
+			engine
+			. suggestion_cache
+			. as_ref()
+			. map(|(typed, _)| typed.as_str()),
+			Some("brwn")
+		);
+	}
 
 	#[test]
 	fn correction_memory_keeps_one_typed_form_per_word() {

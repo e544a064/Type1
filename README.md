@@ -606,7 +606,7 @@ otherwise `assembleRelease` produces an unsigned APK.
 
 This snapshot was built and linted on Windows with:
 
-- Rust 1.101 (nightly), `cargo test`: 273 tests, 16,195 fixture rows
+- Rust 1.101 (nightly), `cargo test`: 274 tests, 16,195 fixture rows
   (6,500 typos + 2,000 all-caps + 4,695 fuzzy contractions + 3,000 wider
   contraction typos), ~30,000 generated interaction sessions, 1,836 exact
   contraction cases, 7,695 fuzzy contraction executions and 1,488 single-letter
