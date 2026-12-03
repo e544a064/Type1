@@ -35,8 +35,8 @@ internal class SuggestionPopup(
 	private val cellBackground = palette.key
 	private val accent = palette.primary
 	private val onAccent = palette.onPrimary
-	private val textColor = palette.text
-	private val mutedColor = palette.muted
+	private val textColor = palette.keyboardText
+	private val mutedColor = palette.keyboardMuted
 
 	private var popup: PopupWindow? = null
 

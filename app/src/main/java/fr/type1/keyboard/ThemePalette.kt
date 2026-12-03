@@ -42,6 +42,8 @@ data class ThemePalette(
 	val suggestionStrip: Int,
 	val text: Int,
 	val muted: Int,
+	val keyboardText: Int,
+	val keyboardMuted: Int,
 	val outline: Int,
 	val divider: Int,
 	val settingsIconBackground: Int,
@@ -205,15 +207,35 @@ object ThemeManager {
 			else -> (secondary.saturation * 0.30f).coerceIn(0.08f, 0.20f)
 		}
 
-		// The keyboard is boldly tinted; the settings app keeps a near-black
-		// (or near-white) window behind it.
+		// The keyboard is boldly tinted and softened; the settings app keeps a
+		// near-black (or near-white) window behind it.
 		val background = neutral.tone(if (isDark) 8 else 98)
-		val keyboardBackground = primary.tone(if (isDark) 57.6f else 97f, surfaceChroma)
-		val surface = primary.tone(if (isDark) 61f else 99f, surfaceChroma * 0.92f)
+		val keyboardBackground = pastel(
+			primary.tone(if (isDark) 57.6f else 97f, surfaceChroma),
+			isDark,
+			0f,
+		)
+		val surface = pastel(
+			primary.tone(if (isDark) 61f else 99f, surfaceChroma * 0.92f),
+			isDark,
+			if (isDark) 0.03f else 0.02f,
+		)
 		val surfaceVariant = neutral.tone(if (isDark) 14 else 93)
-		val key = primary.tone(if (isDark) 66f else 90f, surfaceChroma * 0.96f)
-		val utility = primary.tone(if (isDark) 74f else 86f, surfaceChroma * 0.80f)
-		val suggestionStrip = primary.tone(if (isDark) 60f else 94f, surfaceChroma * 0.94f)
+		val key = pastel(
+			primary.tone(if (isDark) 66f else 90f, surfaceChroma * 0.96f),
+			isDark,
+			if (isDark) 0.06f else -0.04f,
+		)
+		val utility = pastel(
+			primary.tone(if (isDark) 74f else 86f, surfaceChroma * 0.80f),
+			isDark,
+			if (isDark) 0.10f else -0.06f,
+		)
+		val suggestionStrip = pastel(
+			primary.tone(if (isDark) 60f else 94f, surfaceChroma * 0.94f),
+			isDark,
+			if (isDark) 0.02f else -0.02f,
+		)
 		val onBackground = contrast(background)
 		val text = if (onBackground == Color.WHITE) {
 			neutral.tone(97)
@@ -226,6 +248,12 @@ object ThemeManager {
 			neutral.tone(36)
 		}
 		val outline = neutral.tone(if (isDark) 70 else 62)
+		val keyboardText = contrast(key)
+		val keyboardMuted = if (keyboardText == Color.WHITE) {
+			neutral.tone(80)
+		} else {
+			neutral.tone(36)
+		}
 		val primaryTone = primary.tone(if (isDark) 82 else 40)
 		val secondaryTone = secondary.tone(if (isDark) 82 else 40)
 		val keyPressed = primary.tone(if (isDark) 82 else 40)
@@ -257,6 +285,8 @@ object ThemeManager {
 			suggestionStrip = suggestionStrip,
 			text = text,
 			muted = muted,
+			keyboardText = keyboardText,
+			keyboardMuted = keyboardMuted,
 			outline = outline,
 			divider = withAlpha(text, 0.12f),
 			settingsIconBackground = withAlpha(primaryTone, if (isDark) 0.22f else 0.10f),
@@ -271,6 +301,65 @@ object ThemeManager {
 			Color.red(color),
 			Color.green(color),
 			Color.blue(color),
+		)
+	}
+
+	/**
+	 * A hue-preserving pastel transform. Cool hues keep a lower lightness in
+	 * dark mode; warm hues get a controlled lift so they still read as orange
+	 * or gold rather than brown.
+	 */
+	private fun pastel(color: Int, isDark: Boolean, lift: Float): Int {
+		val hsv = FloatArray(3).also { Color.colorToHSV(color, it) }
+		val hue = hsv[0]
+		val red = Color.red(color) / 255f
+		val green = Color.green(color) / 255f
+		val blue = Color.blue(color) / 255f
+		val maximum = maxOf(red, green, blue)
+		val minimum = minOf(red, green, blue)
+		val lightness = (maximum + minimum) / 2f
+		val saturation = if (maximum == minimum) {
+			0f
+		} else {
+			(maximum - minimum) / (1f - kotlin.math.abs(2f * lightness - 1f))
+		}
+		val warm = (1f - kotlin.math.abs(hue - 40f) / 40f).coerceAtLeast(0f)
+		val redBoost = (1f - kotlin.math.abs(hue - 5f) / 25f).coerceAtLeast(0f)
+		val blueBoost = (1f - kotlin.math.abs(hue - 220f) / 55f).coerceAtLeast(0f)
+		val targetLightness = if (isDark) {
+			(0.36f + 0.40f * warm + 0.08f * redBoost + 0.05f * blueBoost + lift)
+		} else {
+			(0.90f + lift + 0.02f * redBoost)
+		}
+		val targetSaturation = if (isDark) {
+			(saturation * 0.9f + 0.12f * warm + 0.04f * redBoost + 0.05f * blueBoost)
+			. coerceIn(0.30f, 0.65f)
+		} else {
+			(saturation * 0.65f + 0.08f * blueBoost).coerceIn(0.20f, 0.48f)
+		}
+		return hsl(
+			hue,
+			targetSaturation,
+			targetLightness.coerceIn(0.18f, 0.96f),
+		)
+	}
+
+	private fun hsl(hue: Float, saturation: Float, lightness: Float): Int {
+		val chroma = (1f - kotlin.math.abs(2f * lightness - 1f)) * saturation
+		val x = chroma * (1f - kotlin.math.abs((hue / 60f) % 2f - 1f))
+		val (r, g, b) = when {
+			hue < 60f -> Triple(chroma, x, 0f)
+			hue < 120f -> Triple(x, chroma, 0f)
+			hue < 180f -> Triple(0f, chroma, x)
+			hue < 240f -> Triple(0f, x, chroma)
+			hue < 300f -> Triple(x, 0f, chroma)
+			else -> Triple(chroma, 0f, x)
+		}
+		val m = lightness - chroma / 2f
+		return Color.rgb(
+			((r + m) * 255f).toInt().coerceIn(0, 255),
+			((g + m) * 255f).toInt().coerceIn(0, 255),
+			((b + m) * 255f).toInt().coerceIn(0, 255),
 		)
 	}
 

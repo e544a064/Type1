@@ -65,8 +65,8 @@ internal class EmojiPickerPopup(
 		Color.green(palette.secondary),
 		Color.blue(palette.secondary),
 	)
-	private val textColor = palette.text
-	private val mutedColor = palette.muted
+	private val textColor = palette.keyboardText
+	private val mutedColor = palette.keyboardMuted
 	private val panelBackground = palette.surface
 	private val stripBackground = palette.suggestionStrip
 
