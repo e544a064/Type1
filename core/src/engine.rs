@@ -14,6 +14,9 @@ use crate::profile::Profile;
 
 const STRIP_SUGGESTIONS: usize = 3;
 const MAX_STRIP_SUGGESTIONS: usize = 6;
+/// The popup never grows by more than this many extra cells, regardless of how
+/// many the strip shows.
+const MAX_EXTRA_SUGGESTIONS: usize = 12;
 
 /// Per-field correction memory caps. Only words the keyboard actually changed
 /// are stored, so this is generous for a normal text field.
@@ -1036,6 +1039,13 @@ impl Engine {
 	}
 
 	fn current_suggestions(&mut self) -> Vec<String> {
+		let mut all = self.current_suggestions_all();
+		let limit = self.current_suggestion_limit();
+		all.truncate(limit + MAX_EXTRA_SUGGESTIONS);
+		all
+	}
+
+	fn current_suggestions_all(&mut self) -> Vec<String> {
 		if !self.suggestions_enabled {
 			return Vec::new();
 		}

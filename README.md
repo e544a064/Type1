@@ -121,7 +121,8 @@ strip and release on the letter you want.
   `ne` comes before `eu` for `ue`, and `t'aime` before the rare `tapie`.
 - Short tokens fill the strip with more candidates: up to six for two or three
   letters, five for four, four for five, and three for longer words. The
-  corrector ranks up to twelve, so the strip is the most likely prefix.
+  corrector ranks up to eighteen, so the strip is the most likely prefix and the
+  popup can add up to twelve more.
 - Long-press any suggestion in the strip to open the suggestions that did not
   fit, in a compact multi-column popup. Up to six dots at the top of the strip
   show how many are hidden; the dots saturate at six, while the popup header and

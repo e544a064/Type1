@@ -995,6 +995,8 @@ fn all_suggestions_extend_the_strip_and_can_be_applied() {
 	let all = all_suggestions(&mut engine);
 	assert_eq!(strip.len(), 3, "strip: {strip:?}");
 	assert!(all.len() > strip.len(), "all: {all:?}");
+	assert!(all.len() <= 18, "all: {all:?}");
+	assert!(all.len() - strip.len() <= 12, "all: {all:?}");
 	assert_eq!(&all[..strip.len()], &strip[..]);
 
 	let index = strip.len();
@@ -1019,7 +1021,8 @@ fn more_suggestions_extend_the_six_item_strip() {
 	let all = all_suggestions(&mut engine);
 	assert_eq!(strip.len(), 6, "strip: {strip:?}");
 	assert!(all.len() > strip.len(), "all: {all:?}");
-	assert!(all.len() <= 12, "all: {all:?}");
+	assert!(all.len() <= 18, "all: {all:?}");
+	assert!(all.len() - strip.len() <= 12, "all: {all:?}");
 }
 
 #[test]
@@ -1032,7 +1035,7 @@ fn single_letter_suggestions_keep_the_full_list_as_a_prefix() {
 			let strip = suggestions(&mut engine);
 			let all = all_suggestions(&mut engine);
 			assert_eq!(&all[..strip.len()], &strip[..], "{layout}/{language} {letter}");
-			assert!(all.len() <= 12, "{layout}/{language} {letter}: {all:?}");
+			assert!(all.len() <= 18, "{layout}/{language} {letter}: {all:?}");
 		}
 	}
 }
