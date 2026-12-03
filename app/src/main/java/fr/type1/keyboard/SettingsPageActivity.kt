@@ -17,8 +17,10 @@ abstract class SettingsPageActivity : Activity() {
 	protected open val headerSubtitle: Int? = null
 
 	override fun onCreate(savedInstanceState: Bundle?) {
+		setTheme(ThemeManager.activityTheme(this))
 		super.onCreate(savedInstanceState)
 		setContentView(contentLayout)
+		ThemeManager.applyToActivity(this)
 		window.setSoftInputMode(
 			WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
 			or WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
@@ -32,6 +34,11 @@ abstract class SettingsPageActivity : Activity() {
 		} else {
 			subtitle.visibility = TextView.GONE
 		}
+	}
+
+	override fun onResume() {
+		super.onResume()
+		ThemeManager.applyToActivity(this)
 	}
 
 	protected fun bindSeekBar(

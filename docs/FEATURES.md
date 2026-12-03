@@ -130,9 +130,9 @@ Baseline of what mainstream Android keyboards offer, and where Type1 stands.
 ## 8. Appearance
 - [x] Dark theme baseline
 - [x] Haptics and key sounds
-- [ ] Theme picker / dynamic colour
+- [x] Theme picker / dynamic colour
 - [ ] Key height and font size settings
-- [ ] Light theme
+- [x] Light theme
 
 ## 9. Productivity
 - [ ] Text expansion / snippets

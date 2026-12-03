@@ -21,6 +21,157 @@
 			<TextView
 				android:layout_width="match_parent"
 				android:layout_height="wrap_content"
+				android:text="@string/theme_title"
+				android:textColor="#FF11131A"
+				android:textSize="16sp" />
+
+			<RadioGroup
+				android:id="@+id/themeModeGroup"
+				android:layout_width="match_parent"
+				android:layout_height="wrap_content"
+				android:layout_marginTop="8dp"
+				android:orientation="vertical">
+
+				<RadioButton
+					android:id="@+id/themeMaterialYou"
+					android:layout_width="match_parent"
+					android:layout_height="wrap_content"
+					android:text="@string/theme_material_you" />
+
+				<RadioButton
+					android:id="@+id/themeStatic"
+					android:layout_width="match_parent"
+					android:layout_height="wrap_content"
+					android:text="@string/theme_static" />
+			</RadioGroup>
+
+			<LinearLayout
+				android:id="@+id/staticColors"
+				android:layout_width="match_parent"
+				android:layout_height="wrap_content"
+				android:layout_marginStart="32dp"
+				android:layout_marginTop="4dp"
+				android:orientation="vertical">
+
+				<LinearLayout
+					android:id="@+id/primaryColorRow"
+					android:layout_width="match_parent"
+					android:layout_height="48dp"
+					android:clickable="true"
+					android:focusable="true"
+					android:gravity="center_vertical"
+					android:orientation="horizontal">
+
+					<View
+						android:id="@+id/primaryColorSwatch"
+						android:layout_width="28dp"
+						android:layout_height="28dp"
+						android:background="@drawable/settings_icon_background" />
+
+					<TextView
+						android:layout_width="0dp"
+						android:layout_height="wrap_content"
+						android:layout_marginStart="12dp"
+						android:layout_weight="1"
+						android:text="@string/theme_primary"
+						android:textColor="#FF11131A"
+						android:textSize="16sp" />
+
+					<TextView
+						android:id="@+id/primaryColorValue"
+						android:layout_width="wrap_content"
+						android:layout_height="wrap_content"
+						android:textColor="#FF6B7285"
+						android:textSize="14sp" />
+				</LinearLayout>
+
+				<LinearLayout
+					android:id="@+id/accentColorRow"
+					android:layout_width="match_parent"
+					android:layout_height="48dp"
+					android:clickable="true"
+					android:focusable="true"
+					android:gravity="center_vertical"
+					android:orientation="horizontal">
+
+					<View
+						android:id="@+id/accentColorSwatch"
+						android:layout_width="28dp"
+						android:layout_height="28dp"
+						android:background="@drawable/settings_icon_background" />
+
+					<TextView
+						android:layout_width="0dp"
+						android:layout_height="wrap_content"
+						android:layout_marginStart="12dp"
+						android:layout_weight="1"
+						android:text="@string/theme_accent"
+						android:textColor="#FF11131A"
+						android:textSize="16sp" />
+
+					<TextView
+						android:id="@+id/accentColorValue"
+						android:layout_width="wrap_content"
+						android:layout_height="wrap_content"
+						android:textColor="#FF6B7285"
+						android:textSize="14sp" />
+				</LinearLayout>
+			</LinearLayout>
+
+			<Switch
+				android:id="@+id/followHostSwitch"
+				android:layout_width="match_parent"
+				android:layout_height="wrap_content"
+				android:layout_marginTop="12dp"
+				android:text="@string/theme_follow_host" />
+
+			<TextView
+				android:id="@+id/followHostHint"
+				android:layout_width="match_parent"
+				android:layout_height="wrap_content"
+				android:layout_marginTop="2dp"
+				android:text="@string/theme_follow_host_summary"
+				android:textColor="#FF6B7285"
+				android:textSize="13sp" />
+
+			<TextView
+				android:layout_width="match_parent"
+				android:layout_height="wrap_content"
+				android:layout_marginTop="28dp"
+				android:text="@string/appearance_mode_title"
+				android:textColor="#FF11131A"
+				android:textSize="16sp" />
+
+			<RadioGroup
+				android:id="@+id/appearanceModeGroup"
+				android:layout_width="match_parent"
+				android:layout_height="wrap_content"
+				android:layout_marginTop="8dp"
+				android:orientation="vertical">
+
+				<RadioButton
+					android:id="@+id/appearanceSystem"
+					android:layout_width="match_parent"
+					android:layout_height="wrap_content"
+					android:text="@string/appearance_mode_system" />
+
+				<RadioButton
+					android:id="@+id/appearanceLight"
+					android:layout_width="match_parent"
+					android:layout_height="wrap_content"
+					android:text="@string/appearance_mode_light" />
+
+				<RadioButton
+					android:id="@+id/appearanceDark"
+					android:layout_width="match_parent"
+					android:layout_height="wrap_content"
+					android:text="@string/appearance_mode_dark" />
+			</RadioGroup>
+
+			<TextView
+				android:layout_width="match_parent"
+				android:layout_height="wrap_content"
+				android:layout_marginTop="28dp"
 				android:text="@string/setup_suggestion_height"
 				android:textColor="#FF11131A"
 				android:textSize="16sp" />

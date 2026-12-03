@@ -80,7 +80,7 @@ class SettingsActivity : SettingsPageActivity() {
 
 	private fun addDivider(container: LinearLayout) {
 		val divider = View(this)
-		divider.setBackgroundColor(getColor(R.color.settings_divider))
+		divider.setBackgroundColor(ThemeManager.palette(this).divider)
 		val params = LinearLayout.LayoutParams(
 			LinearLayout.LayoutParams.MATCH_PARENT,
 			dp(1),

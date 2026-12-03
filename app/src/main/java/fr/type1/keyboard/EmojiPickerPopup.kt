@@ -27,6 +27,7 @@ import kotlin.math.min
  */
 internal class EmojiPickerPopup(
 	private val context: Context,
+	val palette: ThemePalette,
 	private val recentEmojis: () -> List<String>,
 	private val onPick: (String) -> Unit,
 	private val onDismissed: (EmojiPickerPopup) -> Unit,
@@ -57,17 +58,17 @@ internal class EmojiPickerPopup(
 		}
 	}
 
-	private val accent = context.getColor(R.color.accent)
+	private val accent = palette.primary
 	private val selectedTabBackground = Color.argb(
 		72,
-		Color.red(accent),
-		Color.green(accent),
-		Color.blue(accent),
+		Color.red(palette.secondary),
+		Color.green(palette.secondary),
+		Color.blue(palette.secondary),
 	)
-	private val textColor = context.getColor(R.color.key_text)
-	private val mutedColor = context.getColor(R.color.key_text_muted)
-	private val panelBackground = context.getColor(R.color.keyboard_background)
-	private val stripBackground = context.getColor(R.color.suggestion_background)
+	private val textColor = palette.text
+	private val mutedColor = palette.muted
+	private val panelBackground = palette.surface
+	private val stripBackground = palette.suggestionStrip
 
 	private val adapter = EmojiAdapter()
 	private val tabViews = ArrayList<TextView>()

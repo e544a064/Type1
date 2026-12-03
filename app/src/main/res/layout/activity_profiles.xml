@@ -21,6 +21,7 @@
 			android:paddingEnd="24dp">
 
 			<TextView
+				android:id="@+id/profileSubtitle"
 				android:layout_width="match_parent"
 				android:layout_height="wrap_content"
 				android:text="@string/profiles_subtitle"

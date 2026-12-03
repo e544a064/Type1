@@ -33,6 +33,7 @@ class Type1Ime : InputMethodService(), KeyboardView.Listener {
 	private val personalDictionaryExecutor = Executors.newSingleThreadExecutor()
 	private var personalDictionaryObserver: ContentObserver? = null
 	private var keyboardView: KeyboardView? = null
+	private var currentPackage: String? = null
 	private var selectAnchor = -1
 	private var selectWidth = 0
 	private var lastActionAt = 0L
@@ -46,6 +47,15 @@ class Type1Ime : InputMethodService(), KeyboardView.Listener {
 				updateProfileAvailability()
 				syncContextFromEditor()
 			}
+		}
+		if (key != null && (
+			key == Prefs.THEME_MODE
+			|| key == Prefs.THEME_PRIMARY
+			|| key == Prefs.THEME_ACCENT
+			|| key == Prefs.FOLLOW_HOST_APP
+			|| key == Prefs.APPEARANCE_MODE
+		)) {
+			keyboardView?.post { applyTheme() }
 		}
 	}
 
@@ -88,6 +98,7 @@ class Type1Ime : InputMethodService(), KeyboardView.Listener {
 	override fun onCreateInputView(): View {
 		val view = KeyboardView(this, controller)
 		view.listener = this
+		view.applyPalette(ThemeManager.palette(this, currentPackage))
 		applyPreferences(view)
 		applyProfile()
 		view.setOnApplyWindowInsetsListener { _, insets ->
@@ -112,13 +123,27 @@ class Type1Ime : InputMethodService(), KeyboardView.Listener {
 
 	override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
 		super.onStartInput(attribute, restarting)
+		currentPackage = attribute?.packageName
 		clearSelectionTracking()
 		lastActionAt = 0L
 		controller.onStartInput(attribute)
+		applyTheme()
+	}
+
+	override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+		super.onConfigurationChanged(newConfig)
+		applyTheme()
+		keyboardView?.refresh()
+	}
+
+	private fun applyTheme() {
+		keyboardView?.applyPalette(ThemeManager.palette(this, currentPackage))
 	}
 
 	override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
 		super.onStartInputView(info, restarting)
+		currentPackage = info?.packageName ?: currentPackage
+		applyTheme()
 		// Some IME windows do not dispatch insets to the input view; query the
 		// window directly as well.
 		applyNavigationInset()

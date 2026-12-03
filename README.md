@@ -191,6 +191,10 @@ strip and release on the letter you want.
   shared by the spacebar caret drag and the backspace selection.
 - Suggestion, letter and space row heights are adjustable (28–56, 44–80 and
   36–72 dp; defaults 38, 56 and 48 dp).
+- Colour themes follow Material You on Android 12+, a two-colour custom pair,
+  or the foreground app's theme colour when available. Keyboard surfaces are
+  tinted from the primary colour, the utility row picks up the secondary, and
+  both keyboard and settings can follow system light/dark or be forced.
 - Shift and backspace sit at the ends of the suggestion strip; the bottom row is
   page, comma, space, period and enter. Long-press the period for the full
   symbol set (`& % + " - : ' @ ; / ( ) # ! ?`); a `…` hint marks the long
@@ -202,7 +206,7 @@ strip and release on the letter you want.
 
 Not in the MVP: next-word prediction (context model), an in-app
 personal-dictionary editor, dictionary imports, glide typing, clipboard
-manager, voice input, themes, physical keyboard.
+manager, voice input, physical keyboard.
 
 ## Why one line?
 

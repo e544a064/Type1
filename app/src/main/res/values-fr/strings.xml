@@ -78,4 +78,22 @@
 		<item quantity="one">%1$d suggestion supplémentaire</item>
 		<item quantity="other">%1$d suggestions supplémentaires</item>
 	</plurals>
+
+	<string name="theme_title">Thème de couleur</string>
+	<string name="theme_material_you">Suivre Material You</string>
+	<string name="theme_static">Couleurs personnalisées</string>
+	<string name="theme_primary">Primaire</string>
+	<string name="theme_accent">Accent</string>
+	<string name="theme_follow_host">Suivre la couleur de l\'application</string>
+	<string name="theme_follow_host_summary">Utilise la couleur du thème de l\'application lorsqu\'elle est disponible ; sinon, revient au thème de base.</string>
+	<string name="theme_hue">Teinte</string>
+	<string name="theme_saturation">Saturation</string>
+	<string name="theme_brightness">Luminosité</string>
+	<string name="theme_hex">Hexadécimal</string>
+	<string name="theme_pick_primary">Choisir la couleur primaire</string>
+	<string name="theme_pick_accent">Choisir la couleur d\'accent</string>
+	<string name="appearance_mode_title">Clair / sombre</string>
+	<string name="appearance_mode_system">Suivre le système</string>
+	<string name="appearance_mode_light">Clair</string>
+	<string name="appearance_mode_dark">Sombre</string>
 </resources>

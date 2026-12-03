@@ -1,6 +1,7 @@
 package fr.type1.keyboard
 
 import android.content.Context
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
@@ -25,15 +26,17 @@ import kotlin.math.min
  */
 internal class SuggestionPopup(
 	private val context: Context,
+	val palette: ThemePalette,
 	private val onPick: (Int) -> Unit,
 	private val onDismissed: (SuggestionPopup) -> Unit,
 ) {
 
-	private val panelBackground = context.getColor(R.color.keyboard_background)
-	private val cellBackground = context.getColor(R.color.key_background)
-	private val accent = context.getColor(R.color.accent)
-	private val textColor = context.getColor(R.color.key_text)
-	private val mutedColor = context.getColor(R.color.key_text_muted)
+	private val panelBackground = palette.surface
+	private val cellBackground = palette.key
+	private val accent = palette.primary
+	private val onAccent = palette.onPrimary
+	private val textColor = palette.text
+	private val mutedColor = palette.muted
 
 	private var popup: PopupWindow? = null
 
@@ -143,7 +146,15 @@ internal class SuggestionPopup(
 			for (index in rowStart until rowEnd) {
 				val cell = TextView(context).apply {
 					text = suggestions[index]
-					setTextColor(textColor)
+					setTextColor(
+						ColorStateList(
+							arrayOf(
+								intArrayOf(android.R.attr.state_pressed),
+								intArrayOf(),
+							),
+							intArrayOf(onAccent, textColor),
+						),
+					)
 					setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
 					gravity = Gravity.CENTER
 					setPadding(dp(6f).toInt(), 0, dp(6f).toInt(), 0)

@@ -58,13 +58,14 @@ class ProfilesActivity : SettingsPageActivity() {
 			list.addView(profileRow(profile, profile.id == active))
 			if (index < profiles.lastIndex) {
 				val divider = View(this)
-				divider.setBackgroundColor(0x1A11131A)
+				divider.setBackgroundColor(ThemeManager.palette(this).divider)
 				list.addView(divider, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)))
 			}
 		}
 	}
 
 	private fun profileRow(profile: KeyboardProfile, active: Boolean): View {
+		val palette = ThemeManager.palette(this)
 		val row = LinearLayout(this)
 		row.orientation = LinearLayout.HORIZONTAL
 		row.gravity = Gravity.CENTER_VERTICAL
@@ -72,11 +73,12 @@ class ProfilesActivity : SettingsPageActivity() {
 		row.isClickable = true
 		row.setOnClickListener { select(profile) }
 
-		val label = text(profile.label(layouts, languages), 16f, 0xFF11131A.toInt())
+		val label = text(profile.label(layouts, languages), 16f, palette.text)
 		row.addView(label, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
 
 		if (active) {
-			val marker = text(getString(R.string.profiles_active), 12f, 0xFF4C6FFF.toInt())
+			val marker = text(getString(R.string.profiles_active), 12f, palette.primary)
+			marker.tag = "accent"
 			marker.setPadding(dp(8), 0, dp(4), 0)
 			row.addView(marker)
 		}
@@ -87,7 +89,8 @@ class ProfilesActivity : SettingsPageActivity() {
 	}
 
 	private fun action(label: Int, onClick: () -> Unit): TextView {
-		return text(getString(label), 14f, 0xFF4C6FFF.toInt()).apply {
+		return text(getString(label), 14f, ThemeManager.palette(this).primary).apply {
+			tag = "accent"
 			setPadding(dp(10), dp(8), 0, dp(8))
 			isClickable = true
 			setOnClickListener { onClick() }
@@ -110,11 +113,12 @@ class ProfilesActivity : SettingsPageActivity() {
 	private fun showEditor(existing: KeyboardProfile?) {
 		if (layouts.isEmpty() || languages.isEmpty()) return
 
+		val palette = ThemeManager.palette(this)
 		val container = LinearLayout(this)
 		container.orientation = LinearLayout.VERTICAL
 		container.setPadding(dp(20), dp(8), dp(20), 0)
 
-		val layoutTitle = text(getString(R.string.profile_layout), 14f, 0xFF6B7285.toInt())
+		val layoutTitle = text(getString(R.string.profile_layout), 14f, palette.muted)
 		container.addView(layoutTitle)
 
 		val spinner = Spinner(this)
@@ -131,7 +135,7 @@ class ProfilesActivity : SettingsPageActivity() {
 		)
 		container.addView(spinner)
 
-		val languageTitle = text(getString(R.string.profile_languages), 14f, 0xFF6B7285.toInt())
+		val languageTitle = text(getString(R.string.profile_languages), 14f, palette.muted)
 		languageTitle.setPadding(0, dp(16), 0, 0)
 		container.addView(languageTitle)
 
@@ -140,6 +144,7 @@ class ProfilesActivity : SettingsPageActivity() {
 			val toggle = Switch(this)
 			toggle.text = language.label
 			toggle.textSize = 16f
+			toggle.setTextColor(palette.text)
 			toggle.isChecked = existing?.languageIds?.contains(language.id)
 				?: (language.id == languages.first().id)
 			toggles[language.id] = toggle
