@@ -26,6 +26,11 @@ const FUZZY_COST: f32 = 3.8;
 /// Frequency dominates the ranking: among words whose letters are all one key
 /// away, the common word is the likely one.
 const AGGRESSIVE_WEIGHT: f32 = 1.5;
+/// A candidate must be at least this frequent before it may replace a word
+/// automatically. This is a quality floor, not an error budget: it only keeps
+/// near-zero-frequency dictionary entries such as `adnet` from winning a
+/// one-key match, while ordinary words such as `franchement` still qualify.
+const MIN_APPLY_LOG_FREQ: f32 = 1.0;
 /// Changing the word length is less likely than pressing a neighbouring key.
 const LENGTH_PENALTY: f32 = 2.0;
 /// A known word is only overridden when a near-key candidate is this much more
@@ -34,6 +39,9 @@ const LENGTH_PENALTY: f32 = 2.0;
 const KNOWN_WORD_MARGIN: f32 = 5.5;
 /// The top candidate must lead the runner-up by this much.
 const AGGRESSIVE_MARGIN: f32 = 0.25;
+/// A lower-tier candidate this much more likely than the best tier-1 candidate
+/// makes the one-key explanation too uncertain to apply. It stays a suggestion.
+const CROSS_TIER_MARGIN: f32 = 0.25;
 /// A substituted letter must be this close to count as a neighbouring key.
 const NEIGHBOUR_COST: f32 = 1.5;
 /// A second ring around the intended key, used when nothing closer exists.
@@ -1556,8 +1564,25 @@ impl Corrector {
 		let Some(best) = list.first() else {
 			return Suggestion::empty();
 		};
+		// A same-length tier-1 candidate is a pure one-key substitution pattern:
+		// on a one-line keyboard that is plausible even when every letter is
+		// off. The absolute score must not veto it, or a long word such as
+		// `franchement` loses to a short word simply because it has more letters
+		// to accumulate distance. Length-changing corrections keep the score
+		// gate, so a rare `mmm` -> `mm` insertion stays a suggestion.
+		// Synthetic contraction and elision surfaces are not always in the
+		// dictionary; they keep their own ambiguity rules and skip this floor.
+		let candidate_freq = if best.text.contains('\'') {
+			f32::INFINITY
+		} else {
+			self
+			. exact(&best.text)
+			. map_or(f32::INFINITY, |word| word.log_freq)
+		};
+		let same_length = best.text.chars().count() == typed.chars().count();
 		let mut apply = match best.tier {
-			1 => best.score >= MIN_SCORE,
+			1 => (same_length || best.score >= MIN_SCORE)
+				&& candidate_freq >= MIN_APPLY_LOG_FREQ,
 			2 => best.score >= TWO_KEY_MIN_SCORE,
 			_ => false,
 		};
@@ -1571,18 +1596,36 @@ impl Corrector {
 					apply = false;
 				}
 			}
+			// A low-confidence one-key candidate must not beat a much stronger
+			// two-key or last-resort candidate just because tier ordering puts it
+			// first in the strip. A one-key candidate that already clears the
+			// ordinary score floor keeps the old behaviour, so a clear
+			// transposition such as `tset` -> `test` still applies.
+			if best.score < MIN_SCORE && (
+				list
+				. iter()
+				. skip(1)
+				. any(|candidate| {
+					candidate.tier > best.tier
+					&& candidate.score > best.score + CROSS_TIER_MARGIN
+				})
+			) {
+				apply = false;
+			}
 		}
 		if (
 			apply
-				&& self.is_contraction_surface(&best.text)
-				&& !self.is_contraction_key(&lower)
-				&& list
+			&& self.is_contraction_surface(&best.text)
+			&& !self.is_contraction_key(&lower)
+			&& (
+				list
 				. iter()
 				. skip(1)
 				. any(|candidate| {
 					self.is_contraction_surface(&candidate.text)
-						&& best.score - candidate.score < CONTRACTION_AMBIGUITY_MARGIN
+					&& best.score - candidate.score < CONTRACTION_AMBIGUITY_MARGIN
 				})
+			)
 		) {
 			// Several apostrophe-restored words are equally plausible; the
 			// typed form is ambiguous, so it is a suggestion only.

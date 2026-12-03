@@ -214,7 +214,9 @@ it workable. Three things compensate:
 - nearest-letter hit testing (the whole strip is one target area),
 - drag-to-correct: press, slide, release on the right letter,
 - autocorrection with layout-aware candidates (`dkre` → `dire`,
-  `ecole` → `école`).
+  `ecole` → `école`), including same-length typos where every letter is one key
+  off (`vcqhdndpdhv` → `franchement`), so long words are not penalised for
+  having more letters to get wrong.
 
 Layout and language are data, not code: `core/src/layout.rs` lists the AZERTY,
 QWERTY and Sebeolsik letters in physical column order with a `row` index (0 top,

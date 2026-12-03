@@ -40,8 +40,8 @@ pipeline entirely.
 In one sentence: every multi-character candidate is a dictionary word or an
 apostrophe-restored form of one; its score is `1.5 × log-frequency` minus a
 layout-aware error cost; candidates are grouped into confidence tiers, and
-auto-apply requires both an absolute confidence threshold and a margin over the
-next-best candidate.
+auto-apply requires a plausible one-key pattern plus, when the candidate is weak
+or changes the word length, a margin over the next-best candidate.
 
 ## 2. Inputs and terminology
 
@@ -776,8 +776,19 @@ The best candidate is not applied if it is identical to the typed token.
 
 Let `best` be the first candidate after ranking.
 
-1. **Tier threshold**:
-   - tier 1: apply only if `best.score >= 0.5`;
+1. **Tier and plausibility**:
+   - tier 1, same length: apply without an absolute score threshold. Every
+     changed unit is within the one-key radius, so `oxz → les` and
+     `vcqhdndpdhv → franchement` both apply even though the latter has eleven
+     changes and a negative score. On a one-line keyboard, one slip per letter
+     is a normal input pattern, not eleven independent unlikely events.
+   - tier 1, length changing: apply only if `best.score >= 0.5`, so a clear
+     insertion such as `bonjor → bonjour` still works while a rare
+     `mmm → mm` stays a suggestion.
+   - tier 1 additionally requires the candidate to be a real word with
+     `log_freq >= 1.0`. Apostrophe surfaces such as `jusqu'à` are exempt and
+     keep their own elision/contraction rules. This floor blocks near-zero
+     dictionary entries such as `adnet`, not ordinary low-frequency words.
    - tier 2: apply only if `best.score >= 2.0`;
    - tier 3: never apply. This includes a far contraction alias recovered
      from a far key or a missing/extra letter.
@@ -793,15 +804,20 @@ Let `best` be the first candidate after ranking.
    neighbour can still replace a rare word such as `pa → la`.
    When the margin is not met, the alternatives remain suggestions: `falk`
    stays `falk` and offers `talk`, while `to` offers `go`.
-3. **Runner-up margin**: if another candidate has the same tier as `best`,
-   require
+3. **Runner-up and stronger lower tier**: if another candidate has the same
+   tier as `best`, require
 
    ```
    best.score - runner_up.score >= 0.25
    ```
 
-   Otherwise the correction is ambiguous and is not applied automatically. A
-   lower-tier candidate does not block the best candidate.
+   Otherwise the correction is ambiguous and is not applied automatically.
+   A lower-tier candidate does not block a confident one, but when
+   `best.score < 0.5` a lower-tier candidate more than `0.25` higher also
+   blocks the correction. This keeps a weak one-key word such as `ahox → hale`
+   from beating a much stronger two-key contraction such as `who's`, while a
+   clear transposition such as `tset → test` has a positive score and is
+   unaffected.
 4. **Personal words**: a typed personal word is never replaced automatically.
    A personal candidate is suggestion-only even when it ranks first.
 

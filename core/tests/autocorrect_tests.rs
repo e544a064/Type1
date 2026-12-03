@@ -163,6 +163,41 @@ fn named_regressions() {
 }
 
 #[test]
+fn all_one_key_typos_apply_regardless_of_word_length() {
+	for (typed, expected) in [("oxz", "les"), ("vcqhdndpdhv", "franchement")] {
+		let suggestion = correction::suggest(typed);
+		assert!(suggestion.apply, "{typed} should auto-apply to {expected}");
+		assert_eq!(
+			suggestion.candidates.first().map(|candidate| candidate.text.as_str()),
+			Some(expected),
+			"{typed}: {:?}",
+			suggestion
+			. candidates
+			. iter()
+			. map(|candidate| (candidate.text.as_str(), candidate.tier, candidate.score))
+			. collect::<Vec<_>>()
+		);
+	}
+}
+
+#[test]
+fn a_fully_retouched_long_word_is_applied_at_the_boundary() {
+	let mut engine = Engine::new();
+	engine.set_input_type(TEXT, 0);
+	for key in "vcqhdndpdhv".chars() {
+		engine.on_key(&key.to_string());
+	}
+	assert_eq!(
+		engine.on_key("space"),
+		vec![
+			Action::DeleteChars(11),
+			Action::Commit("franchement".into()),
+			Action::Commit(" ".into()),
+		]
+	);
+}
+
+#[test]
 fn common_words_are_not_autocorrected() {
 	for word in [
 		"test", "la", "ma", "bonjour", "maison", "personne", "vraiment", "toutes",
