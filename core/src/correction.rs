@@ -707,6 +707,7 @@ fn french_elision_allowed(clitic: &str, word: &dictionary::Word) -> bool {
 		"d" => {
 			word.flags & (dictionary::NOUN | dictionary::ADV) != 0
 			|| (word.flags & dictionary::VERB != 0 && is_infinitive(text))
+			|| matches!(text, "un" | "une")
 			|| matches!(
 				text,
 				"où" | "ici" | "ailleurs" | "abord" | "après" | "avant" | "ores"

@@ -35,6 +35,40 @@ fn short_french_elisions_are_suggested() {
 }
 
 #[test]
+fn d_un_elisions_are_suggested() {
+	let profile = french_profile();
+	for (typed, expected) in [
+		("dun", "d'un"),
+		("din", "d'un"),
+		("dune", "d'une"),
+	] {
+		let texts = candidate_texts(&profile, typed);
+		assert!(
+			texts.iter().any(|text| text == expected),
+			"{typed}: got {texts:?}"
+		);
+	}
+}
+
+#[test]
+fn d_un_restores_at_a_word_boundary() {
+	let mut engine = Engine::new();
+	engine.set_input_type(0x0000_0001, 0);
+	assert!(engine.set_profile_ids("azerty", &["fr"]));
+	for key in ["d", "u", "n"] {
+		engine.on_key(key);
+	}
+	assert_eq!(
+		engine.on_key("space"),
+		vec![
+			Action::DeleteChars(3),
+			Action::Commit("d'un".into()),
+			Action::Commit(" ".into()),
+		]
+	);
+}
+
+#[test]
 fn english_abbreviation_does_not_hide_a_french_elision() {
 	let profile = Profile::from_ids("azerty", &["fr", "en"]).unwrap();
 	let suggestion = profile.suggest("hh");
