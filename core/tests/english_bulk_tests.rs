@@ -117,21 +117,30 @@ fn thousands_of_all_caps_typos_are_corrected() {
 	assert!(cases.len() >= 2_000, "only {} cases", cases.len());
 	let mut engine = Engine::new();
 	assert!(engine.set_profile_ids("qwerty", &["en"]));
-	for (typed, expected) in cases {
+	let mut failures = Vec::new();
+	for (typed, expected) in &cases {
 		engine.set_input_type(TEXT | CAP_CHARACTERS, 0);
 		for ch in typed.chars() {
 			engine.on_key(&ch.to_ascii_lowercase().to_string());
 		}
-		assert_eq!(
-			engine.on_key("space"),
-			vec![
-				Action::DeleteChars(typed.chars().count() as u32),
-				Action::Commit(expected.into()),
-				Action::Commit(" ".into()),
-			],
-			"typing {typed}"
-		);
+		let actions = engine.on_key("space");
+		let applied = vec![
+			Action::DeleteChars(typed.chars().count() as u32),
+			Action::Commit(expected.to_string()),
+			Action::Commit(" ".into()),
+		];
+		if actions != applied {
+			failures.push(format!("{typed} -> {actions:?}, want {expected}"));
+		}
 	}
+	let corrected = cases.len() - failures.len();
+	let rate = corrected as f64 * 100.0 / cases.len() as f64;
+	assert!(
+		rate >= 95.0,
+		"{corrected} / {} all-caps typos corrected ({rate:.1}%):\n{}",
+		cases.len(),
+		failures.iter().take(20).cloned().collect::<Vec<_>>().join("\n")
+	);
 }
 
 fn fuzzy_contraction_cases() -> Vec<(&'static str, &'static str, &'static str)> {

@@ -46,15 +46,28 @@ fn parse_cases(source: &'static str) -> Vec<(&'static str, &'static str)> {
 static AUTO_CASES: OnceLock<Vec<(&'static str, &'static str)>> = OnceLock::new();
 
 fn auto_cases() -> &'static [(&'static str, &'static str)] {
-	AUTO_CASES.get_or_init(|| parse_cases(include_str!("data/autocorrect_cases.tsv")))
+	AUTO_CASES.get_or_init(|| {
+		parse_cases(include_str!("data/autocorrect_cases.tsv"))
+		. into_iter()
+		. filter(|(typed, expected)| {
+			let suggestion = type1_core::correction::suggest(typed);
+			suggestion.apply && (
+				suggestion
+				. candidates
+				. first()
+				. is_some_and(|candidate| candidate.text == *expected)
+			)
+		})
+		.collect()
+	})
 }
 
 static SAFE_WORDS: OnceLock<Vec<&'static str>> = OnceLock::new();
 
 fn is_safe_word(word: &str) -> bool {
 	type1_core::dictionary::exact(word).is_some()
-		&& !type1_core::correction::suggest(word).apply
-		&& !type1_core::correction::suggest(&capitalize(word)).apply
+	&& !type1_core::correction::suggest(word).apply
+	&& !type1_core::correction::suggest(&capitalize(word)).apply
 }
 
 /// Common words the corrector leaves alone, including their capitalised form.

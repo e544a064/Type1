@@ -38,10 +38,9 @@ suggestions. Other plain-text fields honor the no-suggestions flag and skip the
 pipeline entirely.
 
 In one sentence: every multi-character candidate is a dictionary word or an
-apostrophe-restored form of one; its score is `1.5 × log-frequency` minus a
-layout-aware error cost; candidates are grouped into confidence tiers, and
-auto-apply requires a plausible one-key pattern plus, when the candidate is weak
-or changes the word length, a margin over the next-best candidate.
+apostrophe-restored form of one; ranking uses `1.5 × log-frequency` minus a
+layout-aware error cost, while auto-apply uses a separate length-normalized
+posterior that includes the “keep what I typed” hypothesis.
 
 ## 2. Inputs and terminology
 
@@ -280,7 +279,7 @@ If `known` exists, insert it as a candidate:
 - score `1.5 * L(known)`.
 
 The known word's score is also remembered as the baseline for the
-known-word margin in §8.2.
+known-word keep hypothesis in §8.2.
 
 The baseline is not a bias that always wins. A sufficiently more likely
 candidate can displace it.
@@ -469,7 +468,8 @@ applied to Latin tokens when:
 
 It runs for known tokens too, so `hh` in a French+English profile can still
 produce `n'y` even though `hh` is a low-frequency English abbreviation. The
-known-word margin still decides whether `n'y` may replace it automatically.
+known-word keep hypothesis still decides whether `n'y` may replace it
+automatically.
 
 For each clitic and each language:
 
@@ -667,7 +667,7 @@ same channels as Latin on jamo units.
 
 Shift variants (`ㅅ`/`ㅆ`, `ㄱ`/`ㄲ`, `ㅐ`/`ㅒ`, ...) are on the same key and
 therefore cost nothing. A word already in the Korean dictionary is protected by
-the normal known-word margin; it can still show alternatives in the strip.
+the known-word keep hypothesis; it can still show alternatives in the strip.
 
 This is why `댈개` finds `딸기`: the whole-word neighbour rescue sees
 `ㄷㅐㄹㄱㅐ` versus `ㄸㅏㄹㄱㅣ`, where every changed jamo is on a neighbouring
@@ -774,56 +774,52 @@ The best candidate is not applied if it is identical to the typed token.
 
 ### 8.2 Confidence rules
 
-Let `best` be the first candidate after ranking.
+Ranking and applying are deliberately separate. Ranking uses the strip score
+`1.5 × L − cost` and the tier order, so the suggestion list stays frequency-led.
+The auto-apply decision never compares that score to a threshold. It computes a
+separate, length-normalized belief for every candidate:
 
-1. **Tier and plausibility**:
-   - tier 1, same length: apply without an absolute score threshold. Every
-     changed unit is within the one-key radius, so `oxz → les` and
-     `vcqhdndpdhv → franchement` both apply even though the latter has eleven
-     changes and a negative score. On a one-line keyboard, one slip per letter
-     is a normal input pattern, not eleven independent unlikely events.
-   - tier 1, length changing: apply only if `best.score >= 0.5`, so a clear
-     insertion such as `bonjor → bonjour` still works while a rare
-     `mmm → mm` stays a suggestion.
-   - tier 1 additionally requires the candidate to be a real word with
-     `log_freq >= 1.0`. Apostrophe surfaces such as `jusqu'à` are exempt and
-     keep their own elision/contraction rules. This floor blocks near-zero
-     dictionary entries such as `adnet`, not ordinary low-frequency words.
-   - tier 2: apply only if `best.score >= 2.0`;
-   - tier 3: never apply. This includes a far contraction alias recovered
-     from a far key or a missing/extra letter.
-2. **Known-word margin**: if the typed token is a known word with baseline score
-   `1.5 * L(known)`, require
+```
+rate       = cost / span
+far_step   = max(0, max_step − 1.5)
+belief     = 1.5 × L − 5 × rate − 7 × far_step
+```
 
-   ```
-   best.score - 1.5 * L(known) >= 5.5
-   ```
+`span` is the alignment length (characters for Latin, jamo for Hangul), and
+`max_step` is the largest single change in the alignment. The average rate keeps
+a long word from being punished for having more letters; the `far_step` term
+keeps one far-off letter from hiding inside a good average.
 
-   This protects common words and, with a large lexicon, rare but valid words:
-   `la` stays `la`, `radiologie` stays `radiologie`, while a much more likely
-   neighbour can still replace a rare word such as `pa → la`.
-   When the margin is not met, the alternatives remain suggestions: `falk`
-   stays `falk` and offers `talk`, while `to` offers `go`.
-3. **Runner-up and stronger lower tier**: if another candidate has the same
-   tier as `best`, require
+“Keep exactly what I typed” is also a hypothesis. An unknown typed token gets a
+belief of `-2.0`. A known dictionary or personal word gets its real prior plus a
+`+5.5` wordhood bonus. This is a prior, not an edit-cost margin: `ma`, `la` and
+`perche` stay themselves, while a much stronger correction can still win
+(`langauge → language`, `dont → don't`, `pa → la`).
 
-   ```
-   best.score - runner_up.score >= 0.25
-   ```
+The hypotheses are converted to a normalized posterior, including the keep
+hypothesis. The correction is applied only when all of these hold:
 
-   Otherwise the correction is ambiguous and is not applied automatically.
-   A lower-tier candidate does not block a confident one, but when
-   `best.score < 0.5` a lower-tier candidate more than `0.25` higher also
-   blocks the correction. This keeps a weak one-key word such as `ahox → hale`
-   from beating a much stronger two-key contraction such as `who's`, while a
-   clear transposition such as `tset → test` has a positive score and is
-   unaffected.
-4. **Personal words**: a typed personal word is never replaced automatically.
-   A personal candidate is suggestion-only even when it ranks first.
+1. the candidate is not tier 3 (the far-edit fallback is suggestion-only);
+2. `rate <= 1.5`;
+3. `max_step <= 2.3`;
+4. `posterior(best) >= 0.25`;
+5. `posterior(best) / posterior(second) >= 1.25`;
+6. the contraction and personal-word guards below allow it.
 
-The tier thresholds and both margins operate on the same score scale. The
-known-word margin is the likelihood ratio between the typed word and the
-replacement in log-score space.
+This gives the intended behaviour without a same-length or tier-1 special case:
+
+- `oxz → les`: `l'es` may be a cheaper typo, but `les` has the stronger prior
+  and wins the posterior.
+- `vcqhdndpdhv → franchement`: eleven one-key slips average to a plausible
+  rate, and `franchement` wins the posterior even though its strip score is low.
+- `bodjmur → bonjour`: tier 3, so it remains a suggestion.
+- `mmm → mm`: the keep hypothesis wins, so it remains a suggestion.
+- `tset → test`: the transposition is both plausible and common.
+
+Ambiguous curated contractions (`houldnt`, `souldnt`, `wohuldnt`) and a normal
+word competing with a nearby contraction are guard cases: they remain
+suggestions rather than picking one form arbitrarily. A personal candidate is
+never auto-applied.
 
 ### 8.3 Applying the correction
 

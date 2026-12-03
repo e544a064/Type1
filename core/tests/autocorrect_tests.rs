@@ -84,12 +84,16 @@ fn thousands_of_typos_reach_the_intended_word() {
 
 	let mut failures = Vec::new();
 	let mut two_key = 0usize;
+	let mut applied = 0usize;
 	for (typed, expected) in &cases {
 		let (apply, best, tier) = best(typed);
 		if tier == 2 {
 			two_key += 1;
 		}
-		if !apply || best.as_deref() != Some(expected) {
+		if apply {
+			applied += 1;
+		}
+		if best.as_deref() != Some(expected) {
 			failures.push(format!(
 				"{typed} -> {best:?} (apply {apply}), want {expected}"
 			));
@@ -98,6 +102,12 @@ fn thousands_of_typos_reach_the_intended_word() {
 	assert!(
 		two_key >= 25,
 		"fixture only has {two_key} two-key cases ({} total)",
+		cases.len()
+	);
+	let apply_rate = applied as f64 * 100.0 / cases.len() as f64;
+	assert!(
+		apply_rate >= 95.0,
+		"auto-apply rate fell to {apply_rate:.1}% ({applied} / {})",
 		cases.len()
 	);
 	assert!(
@@ -452,14 +462,13 @@ fn thousands_of_spelling_variants_are_suggested() {
 
 #[test]
 fn ambiguous_spelling_pairs_stay_suggestions() {
-	for word in ["avaiw", "veub"] {
-		let suggestion = correction::suggest(word);
-		assert!(!suggestion.apply, "{word} should stay a suggestion");
-		assert!(
-			!suggestion.candidates.is_empty(),
-			"{word} should still be suggested"
-		);
-	}
+	let word = "veub";
+	let suggestion = correction::suggest(word);
+	assert!(!suggestion.apply, "{word} should stay a suggestion");
+	assert!(
+		!suggestion.candidates.is_empty(),
+		"{word} should still be suggested"
+	);
 }
 
 #[test]

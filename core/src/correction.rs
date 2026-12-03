@@ -23,45 +23,57 @@ const MAX_COST: f32 = 1.55;
 /// A farther edit is still offered as a low-confidence suggestion. One far key
 /// slip plus one missing/extra letter costs at most `2.6 + 1.0`.
 const FUZZY_COST: f32 = 3.8;
-/// Frequency dominates the ranking: among words whose letters are all one key
-/// away, the common word is the likely one.
+/// The word-frequency prior is multiplied by this before ranking. It stays a
+/// weak prior: plausibility is the primary signal, frequency breaks near-ties.
 const AGGRESSIVE_WEIGHT: f32 = 1.5;
-/// A candidate must be at least this frequent before it may replace a word
-/// automatically. This is a quality floor, not an error budget: it only keeps
-/// near-zero-frequency dictionary entries such as `adnet` from winning a
-/// one-key match, while ordinary words such as `franchement` still qualify.
-const MIN_APPLY_LOG_FREQ: f32 = 1.0;
+/// How strongly a unit of average edit cost counts against a candidate. The
+/// cost is divided by the alignment span first, so a long word is not punished
+/// for having more letters to get wrong.
+const RATE_WEIGHT: f32 = 5.0;
+/// A single change farther than the one-key radius is penalized separately:
+/// one far letter must not hide inside a good average.
+const STEP_WEIGHT: f32 = 7.0;
+/// The best candidate must be at least this plausible on average before it may
+/// replace the typed token. One-key substitutions sit around 1.1–1.3.
+const MAX_APPLY_RATE: f32 = 1.5;
+/// No single aligned change may be farther than the two-key radius. This keeps
+/// a candidate with a few far-off letters from looking good on average.
+const MAX_APPLY_STEP: f32 = 2.3;
+/// Minimum share of the posterior belief the winner needs before auto-apply.
+const APPLY_POSTERIOR: f32 = 0.25;
+/// The winner must beat the runner-up by this likelihood ratio.
+const APPLY_RATIO: f32 = 1.25;
+/// Contractions that are this close in belief are semantically ambiguous.
+const CONTRACTION_APPLY_MARGIN: f32 = 3.0;
+/// Belief score of keeping the typed token when it is not a known word.
+const UNKNOWN_KEEP_SCORE: f32 = -2.0;
+/// A known typed word gets this prior bonus. It is not an edit-cost margin:
+/// it only makes the keyboard reluctant to replace a word that is already
+/// valid, while a much more plausible or frequent correction can still win.
+const KNOWN_KEEP_BONUS: f32 = 5.5;
+/// A low-confidence one-key candidate is discarded when the best two-key
+/// candidate is this much more likely. This is a ranking guard, not an apply
+/// threshold: it stops a rare one-key match from hiding a much stronger word.
+const TIER1_FALLBACK_MARGIN: f32 = 5.5;
 /// Changing the word length is less likely than pressing a neighbouring key.
 const LENGTH_PENALTY: f32 = 2.0;
-/// A known word is only overridden when a near-key candidate is this much more
-/// likely (`pa` -> `la`, but `la` stays `la`). With the expanded dictionary a
-/// rare but valid form must not be replaced by a merely common neighbour.
-const KNOWN_WORD_MARGIN: f32 = 5.5;
-/// The top candidate must lead the runner-up by this much.
-const AGGRESSIVE_MARGIN: f32 = 0.25;
-/// A lower-tier candidate this much more likely than the best tier-1 candidate
-/// makes the one-key explanation too uncertain to apply. It stays a suggestion.
-const CROSS_TIER_MARGIN: f32 = 0.25;
 /// A substituted letter must be this close to count as a neighbouring key.
 const NEIGHBOUR_COST: f32 = 1.5;
 /// A second ring around the intended key, used when nothing closer exists.
 const TWO_KEY_COST: f32 = 2.3;
 /// A same-length one-letter spelling variant, not a keyboard slip.
 const SPELLING_COST: f32 = 4.0;
+/// Spelling variants are real corrections, but less certain than a one-key
+/// slip. Treat their single change as a two-key-class step for confidence.
+const SPELLING_STEP: f32 = 2.1;
 const TRANSPOSE_COST: f32 = 0.6;
 /// Cost of inserting the elision apostrophe.
 const APOSTROPHE_COST: f32 = 0.15;
-/// Two-key candidates are shown but need more confidence before auto-apply.
-const TWO_KEY_MIN_SCORE: f32 = 2.0;
 /// Hangul confidence bands use the total explanation cost across all jamo
 /// changes, not just the worst single change. A word whose whole path is cheap
 /// ranks above a merely frequent word with many changes.
 const HANGUL_TIER1_COST: f32 = 1.75;
 const HANGUL_TIER2_COST: f32 = 4.0;
-/// A low-confidence tier-1 candidate is discarded when the best tier-2
-/// candidate is this much more likely. Otherwise a rare word that happens to be
-/// one key away can hide a much more plausible spelling variant.
-const TIER1_FALLBACK_MARGIN: f32 = 5.5;
 /// Very last resort: closest same-length word by weighted edit distance.
 const LAST_RESORT_MIN_LEN: usize = 4;
 const LAST_RESORT_TIE: f32 = 0.5;
@@ -77,10 +89,7 @@ const CONTRACTION_FALLBACK_LOG_FREQ: f32 = 3.0;
 /// A contraction alias is more likely than the bare key that produced it
 /// (`dont` is usually a misspelling of `don't`). The bonus applies after the
 /// ordinary candidate has been scored, so a genuinely closer word still wins.
-const CONTRACTION_ALIAS_BONUS: f32 = 4.0;
-/// Two apostrophe-restored candidates this close are ambiguous; the typed form
-/// is then a suggestion only.
-const CONTRACTION_AMBIGUITY_MARGIN: f32 = 3.0;
+const CONTRACTION_ALIAS_BONUS: f32 = 5.0;
 /// Longest unit sequence the weighted distance will consider. Latin tokens are
 /// at most 31 folded bytes; Korean words are at most 31 syllables, which can
 /// decompose to roughly 150 jamo.
@@ -93,6 +102,7 @@ const UNIT_COUNT: usize = 94;
 #[derive(Clone, Debug)]
 pub struct Candidate {
 	pub text: String,
+	/// Belief score: frequency prior minus length-normalized edit cost.
 	pub score: f32,
 	/// 1 for a one-key slip, 2 for a farther slip or spelling variant,
 	/// 3 for the closest word by edit distance when nothing else matches.
@@ -102,38 +112,100 @@ pub struct Candidate {
 	pub personal: bool,
 	/// True for a generated conjugation rather than an attested dictionary form.
 	pub generated: bool,
+	/// Frequency prior used for the belief score.
+	pub prior: f32,
+	/// Total weighted edit cost, before length normalization.
+	pub cost: f32,
+	/// Alignment span in the same units as `cost`.
+	pub span: u32,
+	/// Largest single per-unit cost in the alignment.
+	pub max_step: f32,
 }
 
 impl Candidate {
-	fn normal(text: impl Into<String>, score: f32, tier: u8) -> Self {
+	fn rank_score(prior: f32, cost: f32) -> f32 {
+		prior - cost
+	}
+
+	fn apply_belief(&self) -> f32 {
+		let rate = self.cost / self.span.max(1) as f32;
+		let far_step = (self.max_step - NEIGHBOUR_COST).max(0.0);
+		self.prior - RATE_WEIGHT * rate - STEP_WEIGHT * far_step
+	}
+
+	pub fn rate(&self) -> f32 {
+		self.cost / self.span.max(1) as f32
+	}
+
+	fn normal(
+		text: impl Into<String>,
+		prior: f32,
+		tier: u8,
+		cost: f32,
+		span: u32,
+		max_step: f32,
+	) -> Self {
 		Candidate {
 			text: text.into(),
-			score,
+			score: Self::rank_score(prior, cost),
 			tier,
 			personal: false,
 			generated: false,
+			prior,
+			cost,
+			span,
+			max_step,
 		}
 	}
 
-	fn from_word(word: &Word, score: f32, tier: u8) -> Self {
+	fn from_word(
+		word: &Word,
+		tier: u8,
+		cost: f32,
+		span: u32,
+		max_step: f32,
+	) -> Self {
+		let prior = word.log_freq * AGGRESSIVE_WEIGHT;
 		Candidate {
 			text: word.text.to_string(),
-			score,
+			score: Self::rank_score(prior, cost),
 			tier,
 			personal: false,
 			generated: word.flags & dictionary::GENERATED != 0,
+			prior,
+			cost,
+			span,
+			max_step,
 		}
 	}
 
-	fn personal(text: impl Into<String>, score: f32, tier: u8) -> Self {
+	fn personal(
+		text: impl Into<String>,
+		prior: f32,
+		tier: u8,
+		cost: f32,
+		span: u32,
+		max_step: f32,
+	) -> Self {
 		Candidate {
 			text: text.into(),
-			score,
+			score: Self::rank_score(prior, cost),
 			tier,
 			personal: true,
 			generated: false,
+			prior,
+			cost,
+			span,
+			max_step,
 		}
 	}
+}
+
+/// A weighted distance and the largest single change in its best path.
+#[derive(Clone, Copy, Debug)]
+struct Match {
+	cost: f32,
+	max_step: f32,
 }
 
 /// The candidates to show for a typed token, and whether the best one is
@@ -312,32 +384,6 @@ impl Corrector {
 
 	/// True when `lower` is a curated contraction key (`dont`, `lets`). Those
 	/// exact forms are trusted and may still auto-apply.
-	fn is_contraction_key(&self, lower: &str) -> bool {
-		self
-		.languages
-		.iter()
-		.any(|language| {
-			language
-			. contractions
-			.iter()
-			.any(|&(key, _)| key == lower)
-		})
-	}
-
-	/// True when a candidate surface is a curated contraction (`don't`).
-	fn is_contraction_surface(&self, text: &str) -> bool {
-		let lower = text.to_lowercase();
-		self
-		.languages
-		.iter()
-		.any(|language| {
-			language
-			. contractions
-			.iter()
-			.any(|&(_, contraction)| contraction.to_lowercase() == lower)
-		})
-	}
-
 	fn folded(&self, form: &str) -> Option<&'static Word> {
 		self.languages
 		. iter()
@@ -431,7 +477,7 @@ impl Corrector {
 	/// Weighted Damerau-Levenshtein distance, abandoned as soon as every path is
 	/// more expensive than `max`. Operates on folded ASCII bytes or packed jamo
 	/// units, depending on the profile script.
-	fn distance(&self, a: &[u8], b: &[u8], max: f32) -> Option<f32> {
+	fn distance_match(&self, a: &[u8], b: &[u8], max: f32) -> Option<Match> {
 		let n = a.len();
 		let m = b.len();
 		if n.abs_diff(m) > 2 || n > MAX_CHARS || m > MAX_CHARS {
@@ -441,14 +487,19 @@ impl Corrector {
 		let mut prev2 = [f32::INFINITY; MAX_CHARS + 1];
 		let mut prev = [0.0f32; MAX_CHARS + 1];
 		let mut cur = [0.0f32; MAX_CHARS + 1];
+		let mut prev2_step = [0.0f32; MAX_CHARS + 1];
+		let mut prev_step = [0.0f32; MAX_CHARS + 1];
+		let mut cur_step = [0.0f32; MAX_CHARS + 1];
 		let hangul = self.hangul;
 		let costs = &self.costs;
 		for (j, slot) in prev.iter_mut().enumerate().take(m + 1) {
 			*slot = j as f32;
+			prev_step[j] = if j == 0 { 0.0 } else { 1.0 };
 		}
 
 		for i in 1..=n {
 			cur[0] = i as f32;
+			cur_step[0] = prev_step[0].max(1.0);
 			let mut row_min = cur[0];
 			for j in 1..=m {
 				let step = if hangul {
@@ -456,18 +507,27 @@ impl Corrector {
 				} else {
 					costs[char_index(a[i - 1])][char_index(b[j - 1])]
 				};
-				let mut best = (
-					(prev[j - 1] + step)
-					. min(prev[j] + 1.0)
-					. min(cur[j - 1] + 1.0)
-				);
+				let mut best = prev[j - 1] + step;
+				let mut best_step = prev_step[j - 1].max(step);
+				let delete = prev[j] + 1.0;
+				if delete < best {
+					best = delete;
+					best_step = prev_step[j].max(1.0);
+				}
+				let insert = cur[j - 1] + 1.0;
+				if insert < best {
+					best = insert;
+					best_step = cur_step[j - 1].max(1.0);
+				}
 				if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
 					let transposed = prev2[j - 2] + 0.6;
 					if transposed < best {
 						best = transposed;
+						best_step = prev2_step[j - 2].max(0.6);
 					}
 				}
 				cur[j] = best;
+				cur_step[j] = best_step;
 				if best < row_min {
 					row_min = best;
 				}
@@ -477,9 +537,14 @@ impl Corrector {
 			}
 			prev2 = prev;
 			prev = cur;
+			prev2_step = prev_step;
+			prev_step = cur_step;
 		}
 		if prev[m] <= max {
-			Some(prev[m])
+			Some(Match {
+				cost: prev[m],
+				max_step: prev_step[m],
+			})
 		} else {
 			None
 		}
@@ -804,6 +869,7 @@ fn elision_remainder(
 	(word.text, word.log_freq)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn insert_elision(
 	found: &mut HashMap<String, Candidate>,
 	clitic: &str,
@@ -811,10 +877,22 @@ fn insert_elision(
 	log_freq: f32,
 	deduction: f32,
 	tier: u8,
+	max_step: f32,
+	typed_len: usize,
 ) {
 	let text = format!("{clitic}'{remainder}");
-	let score = log_freq * AGGRESSIVE_WEIGHT - deduction;
-	insert(found, Candidate::normal(text, score, tier));
+	let span = typed_len.max(text.chars().count()) as u32;
+	insert(
+		found,
+		Candidate::normal(
+			text,
+			log_freq * AGGRESSIVE_WEIGHT,
+			tier,
+			deduction,
+			span,
+			max_step,
+		),
+	);
 }
 
 /// Candidate corrections for a typed token, best first. Empty when the token is
@@ -882,6 +960,8 @@ impl Corrector {
 							log_freq,
 							penalty + APOSTROPHE_COST,
 							tier,
+							APOSTROPHE_COST,
+							lower.chars().count(),
 						);
 					}
 				}
@@ -895,14 +975,14 @@ impl Corrector {
 					if !elision_allowed(clitic, word, style) {
 						continue;
 					}
-					let Some(distance) = self.distance(
+					let Some(distance) = self.distance_match(
 						folded_rest.as_bytes(),
 						word.folded.as_bytes(),
 						MAX_COST,
 					) else {
 						continue;
 					};
-					if distance == 0.0 {
+					if distance.cost == 0.0 {
 						continue;
 					}
 					let (remainder, log_freq) = (
@@ -914,8 +994,10 @@ impl Corrector {
 						clitic,
 						remainder,
 						log_freq,
-						penalty + APOSTROPHE_COST + distance,
+						penalty + APOSTROPHE_COST + distance.cost,
 						tier,
+						distance.max_step.max(APOSTROPHE_COST),
+						lower.chars().count(),
 					);
 				}
 			}
@@ -935,8 +1017,10 @@ fn candidates_inner(&self, lower: &str) -> Vec<Candidate> {
 					&mut found,
 					Candidate::from_word(
 						word,
-						word.log_freq * AGGRESSIVE_WEIGHT - cost,
 						word_tier(word, 1),
+						cost,
+						typed_units.len().max(word.folded.len()) as u32,
+						cost,
 					),
 				);
 			}
@@ -955,8 +1039,8 @@ fn candidates_inner(&self, lower: &str) -> Vec<Candidate> {
 				if word_units.len() < 2 {
 					continue;
 				}
-				if let Some(cost) = self.distance(&typed_units, &word_units, MAX_COST) {
-					if cost == 0.0 {
+				if let Some(distance) = self.distance_match(&typed_units, &word_units, MAX_COST) {
+					if distance.cost == 0.0 {
 						continue;
 					}
 					let length_diff = word_units.len().abs_diff(typed_units.len()) as f32;
@@ -964,12 +1048,10 @@ fn candidates_inner(&self, lower: &str) -> Vec<Candidate> {
 						&mut found,
 						Candidate::from_word(
 							word,
-							(
-								word.log_freq * AGGRESSIVE_WEIGHT
-								- cost
-								- LENGTH_PENALTY * length_diff
-							),
 							word_tier(word, 1),
+							distance.cost + LENGTH_PENALTY * length_diff,
+							typed_units.len().max(word_units.len()) as u32,
+							distance.max_step,
 						),
 					);
 				}
@@ -987,12 +1069,13 @@ impl Corrector {
 	/// Same-length distance where every substituted letter has to be within
 	/// `limit` of the intended key (or an adjacent pair swapped). Returns `None`
 	/// when the input cannot be explained that way.
-	fn near_distance(&self, a: &[u8], b: &[u8], limit: f32) -> Option<f32> {
+	fn near_distance(&self, a: &[u8], b: &[u8], limit: f32) -> Option<Match> {
 		let n = a.len();
 		if n != b.len() || n > MAX_CHARS {
 			return None;
 		}
 		let mut dp = [f32::INFINITY; MAX_CHARS + 1];
+		let mut peak = [0.0f32; MAX_CHARS + 1];
 		dp[0] = 0.0;
 		let hangul = self.hangul;
 		let costs = &self.costs;
@@ -1004,16 +1087,21 @@ impl Corrector {
 			};
 			if step <= limit {
 				dp[i] = dp[i - 1] + step;
+				peak[i] = peak[i - 1].max(step);
 			}
 			if i >= 2 && a[i - 1] == b[i - 2] && a[i - 2] == b[i - 1] {
 				let swapped = dp[i - 2] + TRANSPOSE_COST;
 				if swapped < dp[i] {
 					dp[i] = swapped;
+					peak[i] = peak[i - 2].max(TRANSPOSE_COST);
 				}
 			}
 		}
 		if dp[n].is_finite() {
-			Some(dp[n])
+			Some(Match {
+				cost: dp[n],
+				max_step: peak[n],
+			})
 		} else {
 			None
 		}
@@ -1042,7 +1130,7 @@ impl Corrector {
 	}
 
 	/// Key-slip distance only: one-key ring, then the two-key ring.
-	fn keyboard_distance(&self, a: &[u8], b: &[u8]) -> Option<(f32, u8)> {
+	fn keyboard_distance(&self, a: &[u8], b: &[u8]) -> Option<(Match, u8)> {
 		if let Some(distance) = self.near_distance(a, b, NEIGHBOUR_COST) {
 			// In a two-letter word, changing both letters is a two-error
 			// explanation even when each slip is cheap; do not let it outrank
@@ -1063,19 +1151,29 @@ impl Corrector {
 
 	/// Closest explanation, with a tier: 1 for one-key slips, 2 for the second
 	/// key ring or a one-letter spelling variant.
-	fn candidate_distance(&self, a: &[u8], b: &[u8]) -> Option<(f32, u8)> {
+	fn candidate_distance(&self, a: &[u8], b: &[u8]) -> Option<(Match, u8)> {
 		let result = (
 			self
 			. keyboard_distance(a, b)
-			. or_else(|| Self::spelling_distance(a, b).map(|distance| (distance, 2)))
+			. or_else(|| {
+				Self::spelling_distance(a, b).map(|cost| {
+					(
+						Match {
+							cost,
+							max_step: SPELLING_STEP,
+						},
+						2,
+					)
+				})
+			})
 		);
 		if !self.hangul {
 			return result;
 		}
 		result.map(|(distance, _)| {
-			let tier = if distance <= HANGUL_TIER1_COST {
+			let tier = if distance.cost <= HANGUL_TIER1_COST {
 				1
-			} else if distance <= HANGUL_TIER2_COST {
+			} else if distance.cost <= HANGUL_TIER2_COST {
 				2
 			} else {
 				3
@@ -1097,24 +1195,25 @@ impl Corrector {
 		let max = length as f32 * 2.6;
 
 		let mut best = f32::INFINITY;
-		let mut matches: Vec<(&dictionary::Word, f32)> = Vec::new();
+		let mut matches: Vec<(&dictionary::Word, Match)> = Vec::new();
 		for word in self.words_of_units_len(length) {
 			let word_units = self.word_units(word);
-			let Some(distance) = self.distance(&typed_units, &word_units, max) else {
+			let Some(distance) = self.distance_match(&typed_units, &word_units, max) else {
 				continue;
 			};
-			if distance < best {
-				best = distance;
+			if distance.cost < best {
+				best = distance.cost;
 				matches.clear();
 			}
-			if distance <= best + LAST_RESORT_TIE {
+			if distance.cost <= best + LAST_RESORT_TIE {
 				matches.push((word, distance));
 			}
 		}
-		matches.retain(|(_, distance)| *distance <= best + LAST_RESORT_TIE);
+		matches.retain(|(_, distance)| distance.cost <= best + LAST_RESORT_TIE);
 		matches.sort_by(|a, b| {
 			a.1
-			. partial_cmp(&b.1)
+			. cost
+			. partial_cmp(&b.1.cost)
 			. unwrap_or(std::cmp::Ordering::Equal)
 			. then_with(|| {
 				b.0.log_freq
@@ -1130,8 +1229,10 @@ impl Corrector {
 		. map(|(word, distance)| {
 			Candidate::from_word(
 				word,
-				-distance + word.log_freq * 0.001,
 				word_tier(word, 3),
+				distance.cost,
+				length as u32,
+				distance.max_step,
 			)
 		})
 		. collect()
@@ -1142,12 +1243,30 @@ fn sort_candidates(list: &mut [Candidate]) {
 	list.sort_by(|a, b| {
 		a.tier
 		. cmp(&b.tier)
-		. then_with(|| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal))
+		. then_with(|| {
+			b.score
+			. partial_cmp(&a.score)
+			. unwrap_or(std::cmp::Ordering::Equal)
+		})
 		. then_with(|| a.text.cmp(&b.text))
 	});
 }
 
 impl Corrector {
+	/// True when a candidate surface is a curated contraction (`don't`).
+	fn is_contraction_surface(&self, text: &str) -> bool {
+		let lower = text.to_lowercase();
+		self
+		. languages
+		. iter()
+		. any(|language| {
+			language
+			. contractions
+			. iter()
+			. any(|&(_, contraction)| contraction.to_lowercase() == lower)
+		})
+	}
+
 	/// A contraction key that is also an ordinary word (`lets`). Its ordinary
 	/// candidate is kept alongside the contraction.
 	fn is_ambiguous_contraction(&self, lower: &str) -> bool {
@@ -1217,24 +1336,22 @@ impl Corrector {
 					}
 				};
 				let word_units = self.word_units(word);
-				let Some(cost) = self.distance(&typed_units, &word_units, FUZZY_COST) else {
+				let Some(distance) = self.distance_match(&typed_units, &word_units, FUZZY_COST) else {
 					continue;
 				};
-				if cost == 0.0 {
+				if distance.cost == 0.0 {
 					continue;
 				}
 				let length_diff = word_units.len().abs_diff(typed_units.len()) as f32;
-				let tier = if cost <= MAX_COST { 1 } else { 3 };
+				let tier = if distance.cost <= MAX_COST { 1 } else { 3 };
 				insert(
 					found,
 					Candidate::from_word(
 						word,
-						(
-							word.log_freq * AGGRESSIVE_WEIGHT
-								- cost
-								- LENGTH_PENALTY * length_diff
-						),
 						word_tier(word, tier),
+						distance.cost + LENGTH_PENALTY * length_diff,
+						typed_units.len().max(word_units.len()) as u32,
+						distance.max_step,
 					),
 				);
 			}
@@ -1267,6 +1384,9 @@ impl Corrector {
 							contraction.to_string(),
 							CONTRACTION_LOG_FREQ * AGGRESSIVE_WEIGHT,
 							1,
+							APOSTROPHE_COST,
+							contraction.chars().count() as u32,
+							APOSTROPHE_COST,
 						),
 					);
 				}
@@ -1278,14 +1398,16 @@ impl Corrector {
 					found.remove(key)
 				};
 				if let Some(candidate) = existing {
-					insert(
-						found,
-						Candidate::normal(
-							contraction.to_string(),
-							candidate.score + CONTRACTION_ALIAS_BONUS,
-							candidate.tier,
-						),
+					let mut alias = Candidate::normal(
+						contraction.to_string(),
+						candidate.prior,
+						candidate.tier,
+						candidate.cost + APOSTROPHE_COST,
+						candidate.span.max(contraction.chars().count() as u32),
+						candidate.max_step.max(APOSTROPHE_COST),
 					);
+					alias.score += CONTRACTION_ALIAS_BONUS;
+					insert(found, alias);
 				}
 			}
 		}
@@ -1321,8 +1443,11 @@ impl Corrector {
 				found,
 				Candidate::personal(
 					word.text(),
-					word.score() - distance,
+					word.score(),
 					tier,
+					distance.cost,
+					typed_units.len().max(word_units.len()) as u32,
+					distance.max_step,
 				),
 			);
 		}
@@ -1344,8 +1469,10 @@ impl Corrector {
 				found,
 				Candidate::from_word(
 					word,
-					word.log_freq * AGGRESSIVE_WEIGHT - distance,
 					word_tier(word, tier),
+					distance.cost,
+					typed_units.len() as u32,
+					distance.max_step,
 				),
 			);
 		}
@@ -1372,7 +1499,7 @@ impl Corrector {
 				if bytes.len() <= clitic_len {
 					continue;
 				}
-				let Some((prefix_cost, prefix_tier)) =
+				let Some((prefix, prefix_tier)) =
 					self.keyboard_distance(&bytes[..clitic_len], clitic.as_bytes())
 				else {
 					continue;
@@ -1386,12 +1513,18 @@ impl Corrector {
 					if !elision_allowed(clitic, word, style) {
 						continue;
 					}
-					let Some((rest_cost, rest_tier)) =
+					let Some((rest_match, rest_tier)) =
 						self.keyboard_distance(rest, word.folded.as_bytes())
 					else {
 						continue;
 					};
-					let cost = prefix_cost + rest_cost + APOSTROPHE_COST;
+					let cost = prefix.cost + rest_match.cost + APOSTROPHE_COST;
+					let max_step = (
+						prefix
+						. max_step
+						. max(rest_match.max_step)
+						. max(APOSTROPHE_COST)
+					);
 					let (remainder, log_freq) = (
 						elision_remainder(clitic, word, language.dictionary, style)
 					);
@@ -1408,6 +1541,8 @@ impl Corrector {
 						log_freq,
 						penalty + cost,
 						tier,
+						max_step,
+						lower.chars().count(),
 					);
 				}
 			}
@@ -1464,7 +1599,7 @@ impl Corrector {
 			let score = word.log_freq * AGGRESSIVE_WEIGHT;
 			insert(
 				&mut found,
-				Candidate::from_word(word, score, 1),
+				Candidate::from_word(word, 1, 0.0, length as u32, 0.0),
 			);
 			known_texts.push(word.text);
 			typed_score = Some(score);
@@ -1473,7 +1608,7 @@ impl Corrector {
 			let score = word.score();
 			insert(
 				&mut found,
-				Candidate::personal(word.text(), score, 1),
+				Candidate::personal(word.text(), score, 1, 0.0, length as u32, 0.0),
 			);
 			known_texts.push(word.text());
 			typed_score = Some(typed_score.map_or(score, |existing| existing.max(score)));
@@ -1514,11 +1649,7 @@ impl Corrector {
 		if best_tier2.is_finite() {
 			list.retain(|candidate| {
 				candidate.tier != 1
-				|| (
-					known_texts
-					. iter()
-					. any(|text| *text == candidate.text)
-				)
+				|| known_texts.iter().any(|text| *text == candidate.text)
 				|| candidate.score >= best_tier2 - TIER1_FALLBACK_MARGIN
 			});
 		}
@@ -1564,72 +1695,61 @@ impl Corrector {
 		let Some(best) = list.first() else {
 			return Suggestion::empty();
 		};
-		// A same-length tier-1 candidate is a pure one-key substitution pattern:
-		// on a one-line keyboard that is plausible even when every letter is
-		// off. The absolute score must not veto it, or a long word such as
-		// `franchement` loses to a short word simply because it has more letters
-		// to accumulate distance. Length-changing corrections keep the score
-		// gate, so a rare `mmm` -> `mm` insertion stays a suggestion.
-		// Synthetic contraction and elision surfaces are not always in the
-		// dictionary; they keep their own ambiguity rules and skip this floor.
-		let candidate_freq = if best.text.contains('\'') {
-			f32::INFINITY
-		} else {
-			self
-			. exact(&best.text)
-			. map_or(f32::INFINITY, |word| word.log_freq)
-		};
-		let same_length = best.text.chars().count() == typed.chars().count();
-		let mut apply = match best.tier {
-			1 => (same_length || best.score >= MIN_SCORE)
-				&& candidate_freq >= MIN_APPLY_LOG_FREQ,
-			2 => best.score >= TWO_KEY_MIN_SCORE,
-			_ => false,
-		};
-		if let Some(typed_score) = typed_score {
-			apply = apply && best.score - typed_score >= KNOWN_WORD_MARGIN;
+		// The suggestion order and the auto-apply decision are separate. Apply
+		// uses a length-normalized belief and a posterior that includes the
+		// "keep what I typed" hypothesis. A known token gets its real prior and
+		// a wordhood bonus; an unknown token gets a weak fixed prior.
+		let keep_score = (
+			typed_score
+			. map_or(UNKNOWN_KEEP_SCORE, |score| score + KNOWN_KEEP_BONUS)
+		);
+		let max_score = (
+			list
+			. iter()
+			. map(Candidate::apply_belief)
+			. fold(keep_score, f32::max)
+		);
+		let mut total = (keep_score - max_score).exp();
+		for candidate in &list {
+			total += (candidate.apply_belief() - max_score).exp();
+		}
+		let best_prob = (best.apply_belief() - max_score).exp() / total;
+		let mut second_weight = (keep_score - max_score).exp();
+		for candidate in list.iter().skip(1) {
+			second_weight = second_weight.max((candidate.apply_belief() - max_score).exp());
+		}
+		let second_prob = second_weight / total;
+		let mut apply = (
+			best.tier < 3
+			&& best.rate() <= MAX_APPLY_RATE
+			&& best.max_step <= MAX_APPLY_STEP
+			&& best_prob >= APPLY_POSTERIOR
+			&& best_prob >= second_prob * APPLY_RATIO
+		);
+		if self.is_ambiguous_contraction(&lower) {
+			// Curated keys such as `houldnt` can be any of several contractions.
+			apply = false;
 		}
 		if apply {
-			let runner_up = list.iter().skip(1).find(|candidate| candidate.tier == best.tier);
-			if let Some(second) = runner_up {
-				if best.score - second.score < AGGRESSIVE_MARGIN {
-					apply = false;
-				}
-			}
-			// A low-confidence one-key candidate must not beat a much stronger
-			// two-key or last-resort candidate just because tier ordering puts it
-			// first in the strip. A one-key candidate that already clears the
-			// ordinary score floor keeps the old behaviour, so a clear
-			// transposition such as `tset` -> `test` still applies.
-			if best.score < MIN_SCORE && (
-				list
-				. iter()
-				. skip(1)
-				. any(|candidate| {
-					candidate.tier > best.tier
-					&& candidate.score > best.score + CROSS_TIER_MARGIN
-				})
-			) {
+			let best_is_contraction = self.is_contraction_surface(&best.text);
+			let best_rank = best.score;
+			let close_contraction = list.iter().skip(1).any(|candidate| {
+				candidate.tier < 3
+				&& self.is_contraction_surface(&candidate.text)
+				&& best_rank - candidate.score < CONTRACTION_APPLY_MARGIN
+			});
+			if best_is_contraction && close_contraction {
+				// `houldnt` can be any of should/could/would; do not pick one.
 				apply = false;
 			}
-		}
-		if (
-			apply
-			&& self.is_contraction_surface(&best.text)
-			&& !self.is_contraction_key(&lower)
-			&& (
-				list
-				. iter()
-				. skip(1)
-				. any(|candidate| {
-					self.is_contraction_surface(&candidate.text)
-					&& best.score - candidate.score < CONTRACTION_AMBIGUITY_MARGIN
-				})
-			)
-		) {
-			// Several apostrophe-restored words are equally plausible; the
-			// typed form is ambiguous, so it is a suggestion only.
-			apply = false;
+			if !best_is_contraction && list.iter().any(|candidate| {
+				candidate.tier < 3
+				&& self.is_contraction_surface(&candidate.text)
+				&& candidate.score + CONTRACTION_APPLY_MARGIN > best_rank
+			}) {
+				// A normal word should not beat a nearby contraction explanation.
+				apply = false;
+			}
 		}
 		if personal_exact || best.personal {
 			apply = false;
@@ -1737,6 +1857,9 @@ impl Corrector {
 					text.clone(),
 					*log_freq * AGGRESSIVE_WEIGHT,
 					1,
+					0.0,
+					1,
+					0.0,
 				));
 			}
 		}
@@ -1753,6 +1876,9 @@ impl Corrector {
 					typed_base_text,
 					*log_freq * AGGRESSIVE_WEIGHT,
 					1,
+					0.0,
+					1,
+					0.0,
 				));
 			}
 		}
@@ -1768,7 +1894,14 @@ impl Corrector {
 		for (neighbour, cost) in neighbours {
 			let text = neighbour.to_string();
 			if added.insert(text.clone()) {
-				list.push(Candidate::normal(text, -cost, 2));
+				list.push(Candidate::normal(
+					text,
+					0.0,
+					2,
+					cost,
+					1,
+					cost,
+				));
 			}
 		}
 		list.truncate(MAX_RESULTS);

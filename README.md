@@ -135,7 +135,7 @@ strip and release on the letter you want.
   never auto-corrected.
 - A word that is already a dictionary word still gets nearby alternatives in
   the strip (`falk` → `talk`, `to` → `go`); it is replaced automatically only
-  when the known-word margin is exceeded.
+  when the normalized belief clearly beats the known-word keep hypothesis.
 - Android's personal dictionary is loaded while the keyboard is enabled. Exact
   entries are protected from autocorrection, close typos are offered as
   suggestions, and entries follow their language. Only single-token entries are
@@ -214,9 +214,10 @@ it workable. Three things compensate:
 - nearest-letter hit testing (the whole strip is one target area),
 - drag-to-correct: press, slide, release on the right letter,
 - autocorrection with layout-aware candidates (`dkre` → `dire`,
-  `ecole` → `école`), including same-length typos where every letter is one key
-  off (`vcqhdndpdhv` → `franchement`), so long words are not penalised for
-  having more letters to get wrong.
+  `ecole` → `école`). The apply decision uses a length-normalized typo belief,
+  so a long word is not penalised for having more letters to get wrong:
+  `vcqhdndpdhv` → `franchement` applies, while `bodjmur` → `bonjour` remains a
+  suggestion.
 
 Layout and language are data, not code: `core/src/layout.rs` lists the AZERTY,
 QWERTY and Sebeolsik letters in physical column order with a `row` index (0 top,
@@ -238,8 +239,9 @@ plus 3 dp gaps: **154 dp** total by default. On a 411 dp-wide phone a letter is
 - the `rowOffset` values (±7 dp) in `KeyboardView.kt`,
 - letter order, row indices and utility weights in `core/src/layout.rs`,
 - the active languages and layout in `core/src/profile.rs`,
-- `MIN_SCORE`, `TWO_KEY_MIN_SCORE`, `AGGRESSIVE_WEIGHT`, `LENGTH_PENALTY`,
-  `KNOWN_WORD_MARGIN` and `TIER1_FALLBACK_MARGIN` in `core/src/correction.rs`,
+- `MIN_SCORE`, `RATE_WEIGHT`, `STEP_WEIGHT`, `KNOWN_KEEP_BONUS`,
+  `APPLY_POSTERIOR`, `APPLY_RATIO` and `TIER1_FALLBACK_MARGIN` in
+  `core/src/correction.rs`,
 - the dictionaries in `core/data/` (see `core/data/NOTICE.md`).
 
 ## Repository layout
