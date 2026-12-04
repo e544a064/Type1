@@ -5,7 +5,6 @@ import android.view.View
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Spinner
-import android.widget.Switch
 
 /** Behaviour settings: spacebar drag, backspace hold and swipe sensitivity. */
 class BehaviourActivity : SettingsPageActivity() {
@@ -16,7 +15,7 @@ class BehaviourActivity : SettingsPageActivity() {
 	override fun onCreate(savedInstanceState: Bundle?) {
 		super.onCreate(savedInstanceState)
 
-		val spaceCursor = findViewById<Switch>(R.id.spaceCursorSwitch)
+		val spaceCursor = findViewById<Type1Switch>(R.id.spaceCursorSwitch)
 		spaceCursor.isChecked = Prefs.spaceCursor(this)
 		spaceCursor.setOnCheckedChangeListener { _, enabled ->
 			Prefs.setSpaceCursor(this, enabled)

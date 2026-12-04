@@ -18,7 +18,6 @@ import android.widget.EditText
 import android.widget.ImageView
 import android.widget.RadioButton
 import android.widget.SeekBar
-import android.widget.Switch
 import android.widget.TextView
 import java.util.concurrent.ConcurrentHashMap
 
@@ -519,11 +518,7 @@ object ThemeManager {
 				view.setTextColor(palette.text)
 				view.buttonTintList = ColorStateList.valueOf(palette.primary)
 			}
-			is Switch -> {
-				view.setTextColor(palette.text)
-				view.thumbTintList = ColorStateList.valueOf(palette.primary)
-				view.trackTintList = ColorStateList.valueOf(palette.surfaceVariant)
-			}
+			is Type1Switch -> view.applyPalette(palette)
 			is Button -> {
 				view.backgroundTintList = ColorStateList.valueOf(palette.primary)
 				view.setTextColor(palette.onPrimary)

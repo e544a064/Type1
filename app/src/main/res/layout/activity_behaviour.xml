@@ -18,7 +18,7 @@
 			android:orientation="vertical"
 			android:padding="24dp">
 
-			<Switch
+			<fr.type1.keyboard.Type1Switch
 				android:id="@+id/spaceCursorSwitch"
 				android:layout_width="match_parent"
 				android:layout_height="wrap_content"

@@ -10,7 +10,6 @@ import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.Spinner
-import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import fr.type1.keyboard.core.KeyboardController
@@ -139,12 +138,11 @@ class ProfilesActivity : SettingsPageActivity() {
 		languageTitle.setPadding(0, dp(16), 0, 0)
 		container.addView(languageTitle)
 
-		val toggles = LinkedHashMap<String, Switch>()
+		val toggles = LinkedHashMap<String, Type1Switch>()
 		for (language in languages) {
-			val toggle = Switch(this)
+			val toggle = Type1Switch(this)
 			toggle.text = language.label
-			toggle.textSize = 16f
-			toggle.setTextColor(palette.text)
+			toggle.applyPalette(palette)
 			toggle.isChecked = existing?.languageIds?.contains(language.id)
 				?: (language.id == languages.first().id)
 			toggles[language.id] = toggle
@@ -171,7 +169,7 @@ class ProfilesActivity : SettingsPageActivity() {
 	private fun save(
 		existing: KeyboardProfile?,
 		spinner: Spinner,
-		toggles: Map<String, Switch>,
+		toggles: Map<String, Type1Switch>,
 		dialog: AlertDialog,
 	) {
 		val languageIds = toggles.filterValues { it.isChecked }.keys.toList()

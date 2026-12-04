@@ -4,7 +4,6 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.view.View
 import android.widget.RadioGroup
-import android.widget.Switch
 import android.widget.TextView
 
 /** Appearance settings: colours and the suggestion, letter and space heights. */
@@ -85,11 +84,17 @@ class AppearanceActivity : SettingsPageActivity() {
 			}
 		}
 
-		val follow = findViewById<Switch>(R.id.followHostSwitch)
+		val follow = findViewById<Type1Switch>(R.id.followHostSwitch)
 		follow.isChecked = Prefs.followHostApp(this)
+		val applyTheme = Runnable {
+			if (!isFinishing && !isDestroyed) recreate()
+		}
 		follow.setOnCheckedChangeListener { _, checked ->
 			Prefs.setFollowHostApp(this, checked)
-			recreate()
+			// Let the switch finish its 200 ms thumb/colour animation before
+			// rebuilding the activity with the new palette.
+			follow.removeCallbacks(applyTheme)
+			follow.postDelayed(applyTheme, 220L)
 		}
 
 		updateThemeControls()
