@@ -17,8 +17,6 @@ import android.view.View
 import android.view.WindowInsets
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
-import android.window.OnBackInvokedCallback
-import android.window.OnBackInvokedDispatcher
 import fr.type1.keyboard.core.KeyboardController
 import fr.type1.keyboard.core.PersonalDictionary
 import fr.type1.keyboard.model.KeyAction
@@ -36,7 +34,6 @@ class Type1Ime : InputMethodService(), KeyboardView.Listener {
 	private var personalDictionaryObserver: ContentObserver? = null
 	private var keyboardView: KeyboardView? = null
 	private var currentPackage: String? = null
-	private var backCallback: Any? = null
 	private var selectAnchor = -1
 	private var selectWidth = 0
 	private var lastActionAt = 0L
@@ -80,13 +77,6 @@ class Type1Ime : InputMethodService(), KeyboardView.Listener {
 	}
 
 	override fun onDestroy() {
-		if (Build.VERSION.SDK_INT >= 33) {
-			val dialog = window
-			(backCallback as? OnBackInvokedCallback)?.let {
-				dialog?.onBackInvokedDispatcher?.unregisterOnBackInvokedCallback(it)
-			}
-		}
-		backCallback = null
 		Prefs.preferences(this).unregisterOnSharedPreferenceChangeListener(profileListener)
 		personalDictionaryObserver?.let {
 			contentResolver.unregisterContentObserver(it)
@@ -109,7 +99,6 @@ class Type1Ime : InputMethodService(), KeyboardView.Listener {
 		val view = KeyboardView(this, controller)
 		view.listener = this
 		view.applyPalette(ThemeManager.palette(this, currentPackage))
-		registerBackCallback()
 		applyPreferences(view)
 		applyProfile()
 		view.setOnApplyWindowInsetsListener { _, insets ->
@@ -130,26 +119,6 @@ class Type1Ime : InputMethodService(), KeyboardView.Listener {
 		view.setSuggestionRowHeight(Prefs.suggestionRowHeight(this))
 		view.setLetterRowHeight(Prefs.letterRowHeight(this))
 		view.setUtilityRowHeight(Prefs.utilityRowHeight(this))
-	}
-
-	private fun registerBackCallback() {
-		if (Build.VERSION.SDK_INT < 33 || backCallback != null) return
-		val dialog = window ?: return
-		val callback = OnBackInvokedCallback {
-			if (keyboardView?.dismissEmojiPicker() != true) hideWindow()
-		}
-		backCallback = callback
-		dialog.onBackInvokedDispatcher.registerOnBackInvokedCallback(
-			OnBackInvokedDispatcher.PRIORITY_DEFAULT,
-			callback,
-		)
-	}
-
-	override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
-		if (keyCode == KeyEvent.KEYCODE_BACK && keyboardView?.dismissEmojiPicker() == true) {
-			return true
-		}
-		return super.onKeyDown(keyCode, event)
 	}
 
 	override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
