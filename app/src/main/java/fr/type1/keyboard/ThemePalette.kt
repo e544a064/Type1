@@ -59,7 +59,7 @@ data class ThemePalette(
  * API 31+; host-app mode supplies them from the foreground app when possible.
  */
 object ThemeManager {
-	private data class Seeds(val primary: Int, val secondary: Int, val neutral: Int)
+	private data class Seeds(val primary: Int, val secondary: Int)
 	private data class HostSeeds(val primary: Int, val secondary: Int?)
 
 	private val hostHits = ConcurrentHashMap<String, HostSeeds>()
@@ -101,7 +101,6 @@ object ThemeManager {
 			host != null -> Seeds(
 				host.primary,
 				host.secondary ?: deriveAccent(host.primary),
-				host.primary,
 			)
 			mode == ThemeMode.MATERIAL_YOU && Build.VERSION.SDK_INT >= 31 -> {
 				systemSeeds(context)
@@ -109,7 +108,6 @@ object ThemeManager {
 			else -> Seeds(
 				Prefs.themePrimary(context),
 				Prefs.themeAccent(context),
-				Prefs.themePrimary(context),
 			)
 		}
 		return build(seeds, dark)
@@ -120,9 +118,7 @@ object ThemeManager {
 			?: Prefs.DEFAULT_THEME_PRIMARY
 		val secondary = systemColor(context, android.R.color.system_accent3_500)
 			?: Prefs.DEFAULT_THEME_ACCENT
-		val neutral = systemColor(context, android.R.color.system_neutral1_500)
-			?: primary
-		return Seeds(primary, secondary, neutral)
+		return Seeds(primary, secondary)
 	}
 
 	private fun systemColor(context: Context, id: Int): Int? {
@@ -151,17 +147,47 @@ object ThemeManager {
 				val resources = manager.getResourcesForApplication(info)
 				val theme = resources.newTheme()
 				theme.applyStyle(info.theme, true)
-				val attrs = theme.obtainStyledAttributes(
+
+				val primaryAttrs = theme.obtainStyledAttributes(
 					intArrayOf(
 						android.R.attr.colorPrimary,
 						android.R.attr.colorAccent,
 					),
 				)
-				val primary = attrs.getColor(0, 0)
-				val accent = attrs.getColor(1, 0)
-				attrs.recycle()
-				if (usable(primary)) {
-					HostSeeds(primary, if (usable(accent) && accent != primary) accent else null)
+				val primary = primaryAttrs.getColor(0, 0)
+				val accent = primaryAttrs.getColor(1, 0)
+				primaryAttrs.recycle()
+
+				var secondary = if (usable(accent)) accent else 0
+				val extraAttrs = if (Build.VERSION.SDK_INT >= 26) {
+					intArrayOf(
+						android.R.attr.colorSecondary,
+						android.R.attr.colorPrimaryDark,
+					)
+				} else {
+					intArrayOf(android.R.attr.colorPrimaryDark)
+				}
+				val extra = theme.obtainStyledAttributes(extraAttrs)
+				for (index in extraAttrs.indices) {
+					if (usable(secondary)) break
+					val candidate = extra.getColor(index, 0)
+					if (usable(candidate)) secondary = candidate
+				}
+				extra.recycle()
+
+				// Prefer colorPrimary, but fall back to the accent family when an
+				// app leaves it unset. Grey is a valid intent and is kept as-is.
+				val chosen = when {
+					usable(primary) -> primary
+					usable(accent) -> accent
+					usable(secondary) -> secondary
+					else -> 0
+				}
+				if (usable(chosen)) {
+					HostSeeds(
+						chosen,
+						if (usable(secondary) && secondary != chosen) secondary else null,
+					)
 				} else {
 					null
 				}
@@ -184,116 +210,230 @@ object ThemeManager {
 	}
 
 	private fun deriveAccent(primary: Int): Int {
-		val hsv = FloatArray(3)
-		Color.colorToHSV(primary, hsv)
-		hsv[0] = (hsv[0] + 55f) % 360f
-		hsv[1] = hsv[1].coerceAtLeast(0.55f)
-		hsv[2] = hsv[2].coerceAtLeast(0.75f)
-		return Color.HSVToColor(hsv)
+		val tone = ThemeColor.of(primary)
+		if (tone.c < GREY_CHROMA) return primary
+		val hue = (tone.h + 50f) % 360f
+		val chroma = tone.c.coerceIn(0.08f, 0.14f)
+		return ThemeColor.toColor(0.60f, chroma, hue)
 	}
 
 	private fun build(seeds: Seeds, isDark: Boolean): ThemePalette {
-		val primary = Ramp(seeds.primary)
-		val secondary = Ramp(seeds.secondary)
-		val neutral = Ramp(seeds.neutral).neutral()
-		val surfaceChroma = when {
-			primary.saturation <= 0.03f -> 0f
-			isDark -> (primary.saturation * 1.02f).coerceIn(0.55f, 0.82f)
-			else -> (primary.saturation * 0.35f).coerceIn(0.10f, 0.25f)
-		}
-		val utilityChroma = when {
-			secondary.saturation <= 0.03f -> 0f
-			isDark -> (secondary.saturation * 0.90f).coerceIn(0.40f, 0.75f)
-			else -> (secondary.saturation * 0.30f).coerceIn(0.08f, 0.20f)
+		val primary = seedTone(seeds.primary, isDark)
+		val secondary = seedTone(seeds.secondary, isDark)
+		val text = if (isDark) ThemeColor.WHITE else ThemeColor.BLACK
+
+		// The settings window stays close to black/white; only the keyboard is
+		// boldly tinted.
+		val background = ThemeColor.toColor(
+			if (isDark) DARK_SETTINGS_BG else LIGHT_SETTINGS_BG,
+			minOf(0.004f, primary.c * 0.05f),
+			primary.h,
+		)
+
+		// In dark mode the letter key is the brightest tone whose white label
+		// still clears the contrast target. Everything else steps down from it.
+		val keyCeiling = if (isDark) {
+			ThemeColor.maxLightnessForContrast(primary.h, primary.c, TEXT_CONTRAST)
+		} else {
+			LIGHT_KEY_L
 		}
 
-		// The keyboard is boldly tinted and softened; the settings app keeps a
-		// near-black (or near-white) window behind it.
-		val background = neutral.tone(if (isDark) 8 else 98)
-		val keyboardBackground = pastel(
-			primary.tone(if (isDark) 57.6f else 97f, surfaceChroma),
-			isDark,
-			0f,
-		)
-		val surface = pastel(
-			primary.tone(if (isDark) 61f else 99f, surfaceChroma * 0.92f),
-			isDark,
-			if (isDark) 0.03f else 0.02f,
-		)
-		val surfaceVariant = neutral.tone(if (isDark) 14 else 93)
-		val key = pastel(
-			primary.tone(if (isDark) 66f else 90f, surfaceChroma * 0.96f),
-			isDark,
-			if (isDark) 0.06f else -0.04f,
-		)
-		val utility = pastel(
-			primary.tone(if (isDark) 74f else 86f, surfaceChroma * 0.80f),
-			isDark,
-			if (isDark) 0.10f else -0.06f,
-		)
-		val suggestionStrip = pastel(
-			primary.tone(if (isDark) 60f else 94f, surfaceChroma * 0.94f),
-			isDark,
-			if (isDark) 0.02f else -0.02f,
-		)
-		val onBackground = contrast(background)
-		val text = if (onBackground == Color.WHITE) {
-			neutral.tone(97)
+		val key = if (isDark) {
+			ThemeColor.toColor(keyCeiling, primary.c, primary.h)
 		} else {
-			neutral.tone(10)
+			ThemeColor.toColor(LIGHT_KEY_L, primary.c, primary.h)
 		}
-		val muted = if (onBackground == Color.WHITE) {
-			neutral.tone(80)
+		val keyPressed = if (isDark) {
+			ThemeColor.toColor((keyCeiling - 0.06f).coerceAtLeast(0.24f), primary.c, primary.h)
 		} else {
-			neutral.tone(36)
+			ThemeColor.toColor(LIGHT_KEY_PRESSED_L, primary.c, primary.h)
 		}
-		val outline = neutral.tone(if (isDark) 70 else 62)
-		val keyboardText = contrast(key)
-		val keyboardMuted = if (keyboardText == Color.WHITE) {
-			neutral.tone(80)
-		} else {
-			neutral.tone(36)
-		}
-		val primaryTone = primary.tone(if (isDark) 82 else 40)
-		val secondaryTone = secondary.tone(if (isDark) 82 else 40)
-		val keyPressed = primary.tone(if (isDark) 82 else 40)
-		val utilityPressed = ensureContrast(
-			secondary.tone(if (isDark) 78 else 40, utilityChroma),
-			keyboardBackground,
-			MIN_ENTER_CONTRAST,
+
+		val utilityChroma = (primary.c * 1.04f).coerceAtMost(
+			if (isDark) DARK_MAX_CHROMA else LIGHT_MAX_CHROMA,
 		)
-		val onPrimary = contrast(primaryTone)
-		val onSecondary = contrast(secondaryTone)
-		val onUtility = contrast(utility)
-		val onUtilityPressed = contrast(utilityPressed)
+		val utility = if (isDark) {
+			val ceiling = ThemeColor.maxLightnessForContrast(
+				primary.h,
+				utilityChroma,
+				TEXT_CONTRAST,
+			)
+			ThemeColor.toColor(
+				minOf(keyCeiling - 0.03f, ceiling),
+				utilityChroma,
+				primary.h,
+			)
+		} else {
+			ThemeColor.toColor(LIGHT_UTILITY_L, utilityChroma, primary.h)
+		}
+
+		val stripChroma = primary.c * 0.80f
+		val suggestionStrip = if (isDark) {
+			val ceiling = ThemeColor.maxLightnessForContrast(
+				primary.h,
+				stripChroma,
+				TEXT_CONTRAST,
+			)
+			ThemeColor.toColor(
+				minOf(keyCeiling - 0.15f, ceiling),
+				stripChroma,
+				primary.h,
+			)
+		} else {
+			ThemeColor.toColor(LIGHT_STRIP_L, stripChroma, primary.h)
+		}
+
+		val surfaceChroma = primary.c * 0.70f
+		val surface = if (isDark) {
+			val ceiling = ThemeColor.maxLightnessForContrast(
+				primary.h,
+				surfaceChroma,
+				TEXT_CONTRAST,
+			)
+			ThemeColor.toColor(
+				minOf(keyCeiling - 0.10f, ceiling),
+				surfaceChroma,
+				primary.h,
+			)
+		} else {
+			ThemeColor.toColor(LIGHT_SURFACE_L, surfaceChroma, primary.h)
+		}
+
+		val keyboardBackground = if (isDark) {
+			ThemeColor.toColor(
+				minOf(0.32f, keyCeiling - 0.18f).coerceAtLeast(0.23f),
+				primary.c * 0.35f,
+				primary.h,
+			)
+		} else {
+			ThemeColor.toColor(LIGHT_KEYBOARD_BG, primary.c * 0.35f, primary.h)
+		}
+		val surfaceVariant = if (isDark) {
+			ThemeColor.toColor(0.24f, primary.c * 0.20f, primary.h)
+		} else {
+			ThemeColor.toColor(0.91f, primary.c * 0.20f, primary.h)
+		}
+
+		// Bright accents for controls, dots and selection indicators. They are
+		// not used as text-bearing key fills; pressed keys use keyPressed.
+		val primaryAccent = ThemeColor.toColor(
+			if (isDark) DARK_ACCENT_L else LIGHT_ACCENT_L,
+			primary.c,
+			primary.h,
+		)
+		val secondaryAccent = ThemeColor.toColor(
+			if (isDark) DARK_ACCENT_L else LIGHT_ACCENT_L,
+			secondary.c,
+			secondary.h,
+		)
+
+		// Enter is the one key whose text follows the inverse of the mode.
+		val enterChroma = secondary.c.coerceAtMost(
+			if (isDark) DARK_ENTER_MAX_CHROMA else LIGHT_ENTER_MAX_CHROMA,
+		)
+		val enter = if (isDark) {
+			fitText(
+				ThemeColor.toColor(DARK_ENTER_L, enterChroma, secondary.h),
+				ThemeColor.BLACK,
+				TEXT_CONTRAST,
+			)
+		} else {
+			ThemeColor.toColor(
+				ThemeColor.maxLightnessForContrast(
+					secondary.h,
+					enterChroma,
+					TEXT_CONTRAST,
+				),
+				enterChroma,
+				secondary.h,
+			)
+		}
+
+		val muted = mutedOn(background, text)
+		val keyboardMuted = mutedOn(key, text)
+		val outline = ThemeColor.toColor(
+			if (isDark) 0.66f else 0.62f,
+			primary.c * 0.15f,
+			primary.h,
+		)
+		val settingsIconStroke = ThemeColor.toColor(
+			if (isDark) 0.72f else 0.50f,
+			secondary.c * 0.80f,
+			secondary.h,
+		)
+
 		return ThemePalette(
 			isDark = isDark,
 			background = background,
 			keyboardBackground = keyboardBackground,
 			surface = surface,
 			surfaceVariant = surfaceVariant,
-			primary = primaryTone,
-			onPrimary = onPrimary,
-			secondary = secondaryTone,
-			onSecondary = onSecondary,
+			primary = primaryAccent,
+			onPrimary = ThemeColor.bestTextOn(primaryAccent),
+			secondary = secondaryAccent,
+			onSecondary = ThemeColor.bestTextOn(secondaryAccent),
 			key = key,
 			keyPressed = keyPressed,
 			utility = utility,
-			utilityPressed = utilityPressed,
-			onUtility = onUtility,
-			onUtilityPressed = onUtilityPressed,
+			utilityPressed = enter,
+			onUtility = text,
+			onUtilityPressed = if (isDark) ThemeColor.BLACK else ThemeColor.WHITE,
 			suggestionStrip = suggestionStrip,
 			text = text,
 			muted = muted,
-			keyboardText = keyboardText,
+			keyboardText = text,
 			keyboardMuted = keyboardMuted,
 			outline = outline,
 			divider = withAlpha(text, 0.12f),
-			settingsIconBackground = withAlpha(primaryTone, if (isDark) 0.22f else 0.10f),
-			settingsIconStroke = secondary.tone(if (isDark) 70 else 50),
+			settingsIconBackground = withAlpha(primaryAccent, if (isDark) 0.22f else 0.10f),
+			settingsIconStroke = settingsIconStroke,
 			chevron = muted,
 		)
 	}
+
+	private fun seedTone(color: Int, isDark: Boolean): SeedTone {
+		val tone = ThemeColor.of(color)
+		if (tone.c < GREY_CHROMA) {
+			// The caller explicitly wants grey (or the host has no real colour):
+			// keep it neutral instead of inventing a hue.
+			return SeedTone(tone.h, 0f)
+		}
+		val minimum = if (isDark) DARK_MIN_CHROMA else LIGHT_MIN_CHROMA
+		val maximum = if (isDark) DARK_MAX_CHROMA else LIGHT_MAX_CHROMA
+		return SeedTone(tone.h, tone.c.coerceIn(minimum, maximum))
+	}
+
+	/** Blend the fixed label colour toward the surface only as far as 3:1 allows. */
+	private fun mutedOn(surface: Int, text: Int): Int {
+		var weight = 0.72f
+		while (weight < 1f) {
+			val candidate = ThemeColor.blend(surface, text, weight)
+			if (ThemeColor.contrast(candidate, surface) >= MUTED_CONTRAST) {
+				return candidate
+			}
+			weight += 0.02f
+		}
+		return text
+	}
+
+	/**
+	 * Move [color]'s lightness until [text] clears [minimum]. Used for Enter,
+	 * whose text is deliberately the inverse of the mode.
+	 */
+	private fun fitText(color: Int, text: Int, minimum: Float): Int {
+		if (ThemeColor.contrast(color, text) >= minimum) return color
+		val tone = ThemeColor.of(color)
+		val direction = if (text == ThemeColor.WHITE) -1f else 1f
+		var lightness = tone.l
+		repeat(100) {
+			lightness = (lightness + direction * 0.01f).coerceIn(0f, 1f)
+			val candidate = ThemeColor.toColor(lightness, tone.c, tone.h)
+			if (ThemeColor.contrast(candidate, text) >= minimum) return candidate
+		}
+		return text
+	}
+
+	private data class SeedTone(val h: Float, val c: Float)
 
 	private fun withAlpha(color: Int, alpha: Float): Int {
 		return Color.argb(
@@ -304,145 +444,26 @@ object ThemeManager {
 		)
 	}
 
-	/**
-	 * A hue-preserving pastel transform. Cool hues keep a lower lightness in
-	 * dark mode; warm hues get a controlled lift so they still read as orange
-	 * or gold rather than brown.
-	 */
-	private fun pastel(color: Int, isDark: Boolean, lift: Float): Int {
-		val hsv = FloatArray(3).also { Color.colorToHSV(color, it) }
-		val hue = hsv[0]
-		val red = Color.red(color) / 255f
-		val green = Color.green(color) / 255f
-		val blue = Color.blue(color) / 255f
-		val maximum = maxOf(red, green, blue)
-		val minimum = minOf(red, green, blue)
-		val lightness = (maximum + minimum) / 2f
-		val saturation = if (maximum == minimum) {
-			0f
-		} else {
-			(maximum - minimum) / (1f - kotlin.math.abs(2f * lightness - 1f))
-		}
-		val warm = (1f - kotlin.math.abs(hue - 40f) / 40f).coerceAtLeast(0f)
-		val redBoost = (1f - kotlin.math.abs(hue - 5f) / 25f).coerceAtLeast(0f)
-		val blueBoost = (1f - kotlin.math.abs(hue - 220f) / 55f).coerceAtLeast(0f)
-		val targetLightness = if (isDark) {
-			(0.36f + 0.40f * warm + 0.08f * redBoost + 0.05f * blueBoost + lift)
-		} else {
-			(0.90f + lift + 0.02f * redBoost)
-		}
-		val targetSaturation = if (isDark) {
-			(saturation * 0.9f + 0.12f * warm + 0.04f * redBoost + 0.05f * blueBoost)
-			. coerceIn(0.30f, 0.65f)
-		} else {
-			(saturation * 0.65f + 0.08f * blueBoost).coerceIn(0.20f, 0.48f)
-		}
-		return hsl(
-			hue,
-			targetSaturation,
-			targetLightness.coerceIn(0.18f, 0.96f),
-		)
-	}
-
-	private fun hsl(hue: Float, saturation: Float, lightness: Float): Int {
-		val chroma = (1f - kotlin.math.abs(2f * lightness - 1f)) * saturation
-		val x = chroma * (1f - kotlin.math.abs((hue / 60f) % 2f - 1f))
-		val (r, g, b) = when {
-			hue < 60f -> Triple(chroma, x, 0f)
-			hue < 120f -> Triple(x, chroma, 0f)
-			hue < 180f -> Triple(0f, chroma, x)
-			hue < 240f -> Triple(0f, x, chroma)
-			hue < 300f -> Triple(x, 0f, chroma)
-			else -> Triple(chroma, 0f, x)
-		}
-		val m = lightness - chroma / 2f
-		return Color.rgb(
-			((r + m) * 255f).toInt().coerceIn(0, 255),
-			((g + m) * 255f).toInt().coerceIn(0, 255),
-			((b + m) * 255f).toInt().coerceIn(0, 255),
-		)
-	}
-
-	private const val MIN_ENTER_CONTRAST = 3.0f
-
-	private fun contrast(color: Int): Int {
-		return if (luminance(color) > 0.179f) Color.BLACK else Color.WHITE
-	}
-
-	private fun luminance(color: Int): Float {
-		return (
-			0.2126f * linear(Color.red(color) / 255f)
-			+ 0.7152f * linear(Color.green(color) / 255f)
-			+ 0.0722f * linear(Color.blue(color) / 255f)
-		)
-	}
-
-	private fun contrastRatio(a: Int, b: Int): Float {
-		val first = luminance(a)
-		val second = luminance(b)
-		val lighter = maxOf(first, second)
-		val darker = minOf(first, second)
-		return (lighter + 0.05f) / (darker + 0.05f)
-	}
-
-	/** Keep the Enter key's hue, but move its value until it is visible. */
-	private fun ensureContrast(color: Int, background: Int, minimum: Float): Int {
-		if (contrastRatio(color, background) >= minimum) return color
-		val hsv = FloatArray(3).also { Color.colorToHSV(color, it) }
-		var best = color
-		var bestDelta = Float.MAX_VALUE
-		for (step in 0..100) {
-			val value = step / 100f
-			val candidate = Color.HSVToColor(floatArrayOf(hsv[0], hsv[1], value))
-			if (contrastRatio(candidate, background) < minimum) continue
-			val delta = kotlin.math.abs(value - hsv[2])
-			if (delta < bestDelta) {
-				best = candidate
-				bestDelta = delta
-			}
-		}
-		if (bestDelta < Float.MAX_VALUE) return best
-		return if (
-			contrastRatio(Color.BLACK, background)
-			>= contrastRatio(Color.WHITE, background)
-		) {
-			Color.BLACK
-		} else {
-			Color.WHITE
-		}
-	}
-
-	private fun linear(channel: Float): Float {
-		return if (channel <= 0.04045f) {
-			channel / 12.92f
-		} else {
-			Math.pow(((channel + 0.055f) / 1.055f).toDouble(), 2.4).toFloat()
-		}
-	}
-
-	private class Ramp(seed: Int) {
-		private val hsv = FloatArray(3).also { Color.colorToHSV(seed, it) }
-
-		val saturation: Float get() = hsv[1]
-
-		fun tone(lightness: Int, saturation: Float = hsv[1]): Int {
-			return tone(lightness.toFloat(), saturation)
-		}
-
-		fun tone(lightness: Float, saturation: Float = hsv[1]): Int {
-			return Color.HSVToColor(
-				floatArrayOf(
-					hsv[0],
-					saturation.coerceIn(0f, 1f),
-					(lightness.coerceIn(0f, 100f)) / 100f,
-				),
-			)
-		}
-
-		fun neutral(): Ramp {
-			return Ramp(Color.HSVToColor(floatArrayOf(hsv[0], hsv[1].coerceAtMost(0.06f), 0.5f)))
-		}
-	}
+	private const val GREY_CHROMA = 0.02f
+	private const val DARK_MIN_CHROMA = 0.075f
+	private const val DARK_MAX_CHROMA = 0.14f
+	private const val LIGHT_MIN_CHROMA = 0.045f
+	private const val LIGHT_MAX_CHROMA = 0.095f
+	private const val DARK_ENTER_MAX_CHROMA = 0.16f
+	private const val LIGHT_ENTER_MAX_CHROMA = 0.13f
+	private const val TEXT_CONTRAST = 4.55f
+	private const val MUTED_CONTRAST = 3.0f
+	private const val DARK_SETTINGS_BG = 0.18f
+	private const val LIGHT_SETTINGS_BG = 0.98f
+	private const val LIGHT_KEY_L = 0.88f
+	private const val LIGHT_KEY_PRESSED_L = 0.82f
+	private const val LIGHT_UTILITY_L = 0.84f
+	private const val LIGHT_STRIP_L = 0.92f
+	private const val LIGHT_SURFACE_L = 0.97f
+	private const val LIGHT_KEYBOARD_BG = 0.95f
+	private const val DARK_ACCENT_L = 0.80f
+	private const val LIGHT_ACCENT_L = 0.50f
+	private const val DARK_ENTER_L = 0.80f
 
 	/** Apply the settings palette to an activity's window and view tree. */
 	fun applyToActivity(activity: Activity) {

@@ -1,7 +1,6 @@
 package fr.type1.keyboard
 
 import android.content.Context
-import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
@@ -33,8 +32,7 @@ internal class SuggestionPopup(
 
 	private val panelBackground = palette.surface
 	private val cellBackground = palette.key
-	private val accent = palette.primary
-	private val onAccent = palette.onPrimary
+	private val cellPressed = palette.keyPressed
 	private val textColor = palette.keyboardText
 	private val mutedColor = palette.keyboardMuted
 
@@ -146,15 +144,7 @@ internal class SuggestionPopup(
 			for (index in rowStart until rowEnd) {
 				val cell = TextView(context).apply {
 					text = suggestions[index]
-					setTextColor(
-						ColorStateList(
-							arrayOf(
-								intArrayOf(android.R.attr.state_pressed),
-								intArrayOf(),
-							),
-							intArrayOf(onAccent, textColor),
-						),
-					)
+					setTextColor(textColor)
 					setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
 					gravity = Gravity.CENTER
 					setPadding(dp(6f).toInt(), 0, dp(6f).toInt(), 0)
@@ -215,7 +205,7 @@ internal class SuggestionPopup(
 			cornerRadius = radius
 		}
 		val pressed = GradientDrawable().apply {
-			setColor(accent)
+			setColor(cellPressed)
 			cornerRadius = radius
 		}
 		return StateListDrawable().apply {

@@ -66,13 +66,7 @@ internal class EmojiPickerPopup(
 		}
 	}
 
-	private val accent = palette.primary
-	private val selectedTabBackground = Color.argb(
-		72,
-		Color.red(palette.secondary),
-		Color.green(palette.secondary),
-		Color.blue(palette.secondary),
-	)
+	private val selectedTabBackground = palette.keyPressed
 	private val textColor = palette.keyboardText
 	private val mutedColor = palette.keyboardMuted
 	private val panelBackground = palette.surface

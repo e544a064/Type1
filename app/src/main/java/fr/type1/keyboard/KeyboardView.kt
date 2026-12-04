@@ -179,7 +179,6 @@ class KeyboardView(
 	private data class Colors(
 		val key: Int,
 		val pressed: Int,
-		val accent: Int,
 		val secondary: Int,
 		val utility: Int,
 		val utilityPressed: Int,
@@ -188,15 +187,12 @@ class KeyboardView(
 		val text: Int,
 		val muted: Int,
 		val strip: Int,
-		val onPrimary: Int,
-		val onSecondary: Int,
 	)
 
 	private fun colorsFor(palette: ThemePalette): Colors {
 		return Colors(
 			key = palette.key,
 			pressed = palette.keyPressed,
-			accent = palette.primary,
 			secondary = palette.secondary,
 			utility = palette.utility,
 			utilityPressed = palette.utilityPressed,
@@ -205,8 +201,6 @@ class KeyboardView(
 			text = palette.keyboardText,
 			muted = palette.keyboardMuted,
 			strip = palette.suggestionStrip,
-			onPrimary = palette.onPrimary,
-			onSecondary = palette.onSecondary,
 		)
 	}
 
@@ -510,10 +504,10 @@ class KeyboardView(
 			val rect = suggestionRects.getOrNull(i) ?: continue
 			val pressed = pressedSuggestion == i
 			if (pressed) {
-				keyPaint.color = colors.accent
+				keyPaint.color = colors.pressed
 				canvas.drawRoundRect(rect, corner, corner, keyPaint)
 			}
-			labelPaint.color = if (pressed) colors.onPrimary else colors.text
+			labelPaint.color = colors.text
 			labelPaint.textSize = fitText(
 				row.suggestions[i],
 				rect.width() - dp(8f),
@@ -665,13 +659,13 @@ class KeyboardView(
 		val highlighted = pressed || key.active
 		keyPaint.color = when {
 			pressed -> colors.pressed
-			key.active -> colors.accent
+			key.active -> colors.pressed
 			else -> colors.key
 		}
 		canvas.drawRoundRect(rect, corner, corner, keyPaint)
 		// Shift once highlights the arrow; caps lock adds a bar under it.
 		val icon = if (key.icon == "shift" && shift == SHIFT_LOCKED) "shift-locked" else key.icon
-		val tint = if (highlighted) colors.onPrimary else colors.muted
+		val tint = if (highlighted) colors.text else colors.muted
 		if (icon.isNotEmpty()) {
 			drawIcon(canvas, rect, icon, tint, 20f)
 			return
@@ -693,7 +687,7 @@ class KeyboardView(
 			val dy = rowOffset(letter)
 			val pressed = pressedLetter == i
 			if (pressed) {
-				keyPaint.color = colors.accent
+				keyPaint.color = colors.pressed
 				val half = dp(19f)
 				val center = rect.centerY() + dy
 				canvas.drawRoundRect(
@@ -703,7 +697,7 @@ class KeyboardView(
 					keyPaint,
 				)
 			}
-			labelPaint.color = if (pressed) colors.onPrimary else colors.text
+			labelPaint.color = colors.text
 			labelPaint.textSize = letterTextSize
 			val label = displayLabel(letter, row.caps)
 			canvas.drawText(label, rect.centerX(), baseline(rect) + dy, labelPaint)
@@ -739,11 +733,7 @@ class KeyboardView(
 			canvas.drawRoundRect(rect, corner, corner, keyPaint)
 
 			if (key.icon.isNotEmpty()) {
-				val tint = when {
-					enter -> colors.onUtilityPressed
-					pressed || key.active -> colors.onPrimary
-					else -> colors.onUtility
-				}
+				val tint = if (enter) colors.onUtilityPressed else colors.onUtility
 				drawIcon(canvas, rect, key.icon, tint, 22f)
 				continue
 			}
@@ -756,18 +746,14 @@ class KeyboardView(
 				} else {
 					"…"
 				}
-				labelPaint.color = colors.onUtility
+				labelPaint.color = if (enter) colors.onUtilityPressed else colors.onUtility
 				labelPaint.textAlign = Paint.Align.RIGHT
 				labelPaint.textSize = fitText(hint, rect.width() - dp(4f), dp(10f), dp(7f))
 				canvas.drawText(hint, rect.right - dp(3f), rect.top + labelPaint.textSize, labelPaint)
 				labelPaint.textAlign = Paint.Align.CENTER
 			}
 
-			labelPaint.color = when {
-				enter -> colors.onUtilityPressed
-				pressed || key.active -> colors.onPrimary
-				else -> colors.onUtility
-			}
+			labelPaint.color = if (enter) colors.onUtilityPressed else colors.onUtility
 			labelPaint.textSize = fitText(key.label, rect.width() - dp(6f), dp(16f), dp(9f))
 			canvas.drawText(key.label, rect.centerX(), baseline(rect), labelPaint)
 		}
@@ -961,7 +947,7 @@ class KeyboardView(
 			for (i in entries.indices) {
 				val left = i * cell
 				if (i == selected) {
-					bubblePaint.color = colors.accent
+					bubblePaint.color = colors.pressed
 					canvas.drawRoundRect(
 						left + dp(2f),
 						dp(2f),
@@ -973,7 +959,7 @@ class KeyboardView(
 					)
 				}
 				val entry = entries[i]
-				popupTextPaint.color = if (i == selected) colors.onPrimary else colors.text
+				popupTextPaint.color = colors.text
 				if (entry.icon.isNotEmpty()) {
 					val iconSize = min(cell, height.toFloat()) * 0.56f
 					val iconLeft = left + (cell - iconSize) / 2f
