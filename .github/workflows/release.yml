@@ -16,7 +16,7 @@ jobs:
   release:
     name: Build and publish
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 75
 
     steps:
       - name: Check out
@@ -40,7 +40,7 @@ jobs:
           workspaces: core -> target
 
       - name: Run core tests
-        run: cargo test --quiet --manifest-path core/Cargo.toml
+        run: cargo test --release --quiet --manifest-path core/Cargo.toml
 
       - name: Run Korean daily-life fault smoke test
         run: >-
