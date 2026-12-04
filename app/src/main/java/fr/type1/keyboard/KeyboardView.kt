@@ -328,10 +328,12 @@ class KeyboardView(
 		if (picker.show(this)) emojiPicker = picker
 	}
 
-	/** Hide the emoji panel, for example when the IME window goes away. */
-	fun dismissEmojiPicker() {
-		emojiPicker?.dismiss()
+	/** Hide the emoji panel. Returns true when a panel was open. */
+	fun dismissEmojiPicker(): Boolean {
+		val picker = emojiPicker ?: return false
+		picker.dismiss()
 		emojiPicker = null
+		return true
 	}
 
 	/** Show the suggestions that did not fit in the strip. */

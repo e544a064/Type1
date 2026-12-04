@@ -74,6 +74,8 @@
 	<string name="emoji_flags">Drapeaux</string>
 	<string name="emoji_text">Texte</string>
 	<string name="emoji_empty_recent">Aucun emoji récent.</string>
+	<string name="emoji_panel">Sélecteur d\'emoji</string>
+	<string name="emoji_dismiss">Fermer le sélecteur d\'emoji</string>
 	<plurals name="more_suggestions">
 		<item quantity="one">%1$d suggestion supplémentaire</item>
 		<item quantity="other">%1$d suggestions supplémentaires</item>

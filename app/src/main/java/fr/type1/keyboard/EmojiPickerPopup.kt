@@ -8,8 +8,11 @@ import android.graphics.drawable.GradientDrawable
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
+import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.AbsListView
 import android.widget.BaseAdapter
 import android.widget.FrameLayout
@@ -18,6 +21,8 @@ import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.PopupWindow
 import android.widget.TextView
+import kotlin.math.abs
+import kotlin.math.max
 import kotlin.math.min
 
 /**
@@ -126,6 +131,8 @@ internal class EmojiPickerPopup(
 		popup = null
 	}
 
+	fun isShowing(): Boolean = popup?.isShowing == true
+
 	private fun buildView(widthPx: Int, heightPx: Int): View {
 		val columns = (widthPx / dp(38f)).toInt().coerceIn(7, 9)
 		val root = LinearLayout(context).apply {
@@ -135,10 +142,39 @@ internal class EmojiPickerPopup(
 				cornerRadius = dp(14f)
 			}
 			layoutParams = ViewGroup.LayoutParams(widthPx, heightPx)
+			contentDescription = context.getString(R.string.emoji_panel)
+			importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+			isFocusable = true
+			accessibilityDelegate = object : View.AccessibilityDelegate() {
+				override fun onInitializeAccessibilityNodeInfo(
+					host: View,
+					info: AccessibilityNodeInfo,
+				) {
+					super.onInitializeAccessibilityNodeInfo(host, info)
+					info.addAction(
+						AccessibilityNodeInfo.AccessibilityAction(
+							AccessibilityNodeInfo.ACTION_DISMISS,
+							context.getString(R.string.emoji_dismiss),
+						),
+					)
+				}
+
+				override fun performAccessibilityAction(
+					host: View,
+					action: Int,
+					args: android.os.Bundle?,
+				): Boolean {
+					if (action == AccessibilityNodeInfo.ACTION_DISMISS) {
+						dismiss()
+						return true
+					}
+					return super.performAccessibilityAction(host, action, args)
+				}
+			}
 		}
 
 		root.addView(
-			buildCategoryStrip(widthPx),
+			buildHeader(widthPx, root),
 			LinearLayout.LayoutParams(
 				ViewGroup.LayoutParams.MATCH_PARENT,
 				dp(HEADER_HEIGHT_DP).toInt(),
@@ -196,6 +232,44 @@ internal class EmojiPickerPopup(
 
 		select(0, scrollToTop = true)
 		return root
+	}
+
+	private fun buildHeader(availableWidth: Int, root: View): View {
+		val strip = buildCategoryStrip(availableWidth)
+		val indicator = View(context).apply {
+			background = GradientDrawable().apply {
+				setColor(palette.primary)
+				cornerRadius = dp(2f)
+			}
+			importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+		}
+		return DragHandleLayout(
+			context,
+			strip,
+			indicator,
+			onDrag = { dy ->
+				root.translationY = dy
+				root.alpha = (
+					(1f - dy / root.height.coerceAtLeast(1) * 0.5f)
+					. coerceAtLeast(0.65f)
+				)
+			},
+			onReset = {
+				root.animate()
+				. translationY(0f)
+				. alpha(1f)
+				. setDuration(120)
+				. start()
+			},
+			onDismiss = {
+				root.animate()
+				. translationY(root.height.toFloat())
+				. alpha(0f)
+				. setDuration(140)
+				. withEndAction { dismiss() }
+				. start()
+			},
+		)
 	}
 
 	private fun buildCategoryStrip(availableWidth: Int): View {
@@ -289,6 +363,83 @@ internal class EmojiPickerPopup(
 
 	private fun dp(value: Float): Float = value * context.resources.displayMetrics.density
 
+	private inner class DragHandleLayout(
+		context: Context,
+		content: View,
+		indicator: View,
+		private val onDrag: (Float) -> Unit,
+		private val onReset: () -> Unit,
+		private val onDismiss: () -> Unit,
+	) : FrameLayout(context) {
+
+		private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+		private val dismissDistance = dp(48f)
+		private var downX = 0f
+		private var downY = 0f
+		private var dragging = false
+
+		init {
+			addView(
+				content,
+				LayoutParams(
+					ViewGroup.LayoutParams.MATCH_PARENT,
+					ViewGroup.LayoutParams.MATCH_PARENT,
+				),
+			)
+			addView(
+				indicator,
+				LayoutParams(
+					dp(36f).toInt(),
+					dp(3f).toInt(),
+					Gravity.TOP or Gravity.CENTER_HORIZONTAL,
+				).apply {
+					topMargin = dp(3f).toInt()
+				},
+			)
+		}
+
+		override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
+			when (event.actionMasked) {
+				MotionEvent.ACTION_DOWN -> {
+					downX = event.rawX
+					downY = event.rawY
+					dragging = false
+				}
+				MotionEvent.ACTION_MOVE -> if (!dragging) {
+					val dy = event.rawY - downY
+					val dx = event.rawX - downX
+					if (dy > touchSlop && dy > abs(dx) * 1.2f) {
+						dragging = true
+						parent?.requestDisallowInterceptTouchEvent(true)
+						return true
+					}
+				}
+			}
+			return false
+		}
+
+		override fun onTouchEvent(event: MotionEvent): Boolean {
+			when (event.actionMasked) {
+				MotionEvent.ACTION_MOVE -> if (dragging) {
+					onDrag(max(0f, event.rawY - downY))
+					return true
+				}
+				MotionEvent.ACTION_UP -> if (dragging) {
+					val dy = max(0f, event.rawY - downY)
+					if (dy >= dismissDistance) onDismiss() else onReset()
+					dragging = false
+					return true
+				}
+				MotionEvent.ACTION_CANCEL -> if (dragging) {
+					onReset()
+					dragging = false
+					return true
+				}
+			}
+			return super.onTouchEvent(event)
+		}
+	}
+
 	private inner class EmojiAdapter : BaseAdapter() {
 
 		var items: List<String> = emptyList()
@@ -332,7 +483,7 @@ internal class EmojiPickerPopup(
 
 	private companion object {
 		const val RECENT_ICON = "🕘"
-		const val HEADER_HEIGHT_DP = 50f
+		const val HEADER_HEIGHT_DP = 56f
 		const val TAB_MAX_DP = 40f
 		const val TAB_MIN_DP = 26f
 		const val TAB_SIZE_DP = 38f

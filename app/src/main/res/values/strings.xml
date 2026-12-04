@@ -74,6 +74,8 @@
 	<string name="emoji_flags">Flags</string>
 	<string name="emoji_text">Text</string>
 	<string name="emoji_empty_recent">No recent emoji.</string>
+	<string name="emoji_panel">Emoji picker</string>
+	<string name="emoji_dismiss">Dismiss emoji picker</string>
 	<plurals name="more_suggestions">
 		<item quantity="one">%1$d more suggestion</item>
 		<item quantity="other">%1$d more suggestions</item>
