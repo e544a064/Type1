@@ -126,11 +126,46 @@ fn shift_resets_when_changing_page() {
 	let mut engine = plain();
 	engine.on_key("shift");
 	engine.on_key("page");
-	assert_eq!(engine.page(), Page::Numbers);
-	engine.on_key("page");
+	assert_eq!(engine.page(), Page::Symbols);
 	engine.on_key("page");
 	assert_eq!(engine.page(), Page::Letters);
 	assert_eq!(commits(&engine.on_key("a")), vec!["a"]);
+}
+
+#[test]
+fn symbols_page_exposes_digits_in_strip() {
+	let mut engine = plain();
+	engine.on_key("page");
+	let json: serde_json::Value = serde_json::from_str(&engine.render_json()).unwrap();
+	assert_eq!(json["page"], "symbols");
+	assert!(json["suggestions"].as_array().unwrap().is_empty());
+	let digits = json["stripChars"].as_array().unwrap();
+	assert_eq!(digits.len(), 10);
+	assert_eq!(digits[0], "1");
+	assert_eq!(digits[9], "0");
+}
+
+#[test]
+fn symbols_page_commits_currency_and_brackets() {
+	let mut engine = plain();
+	engine.on_key("page");
+	for (id, text) in [
+		("eur", "€"),
+		("dollar", "$"),
+		("pound", "£"),
+		("yen", "¥"),
+		("won", "₩"),
+		("lbracket", "["),
+		("rbracket", "]"),
+		("lbrace", "{"),
+		("rbrace", "}"),
+		("lt", "<"),
+		("gt", ">"),
+		("equal", "="),
+		("star", "*"),
+	] {
+		assert_eq!(commits(&engine.on_key(id)), vec![text], "{id}");
+	}
 }
 
 #[test]
@@ -570,7 +605,6 @@ fn auto_capitalises_sentences() {
 	engine.on_key("page");
 	assert_eq!(commits(&engine.on_key("dot")), vec!["."]);
 	engine.on_key("page");
-	engine.on_key("page");
 	assert_eq!(engine.page(), Page::Letters);
 	assert_eq!(commits(&engine.on_key("z")), vec![" ", "Z"]);
 }
@@ -638,10 +672,7 @@ fn context_sync_capitalises_behind_a_closing_quote() {
 fn auto_spaces_after_punctuation() {
 	let mut engine = plain();
 	engine.on_key("a");
-	engine.on_key("page");
 	engine.on_key("dot");
-	engine.on_key("page");
-	engine.on_key("page");
 	let actions = engine.on_key("z");
 	assert_eq!(commits(&actions), vec![" ", "z"]);
 }
@@ -651,9 +682,8 @@ fn french_space_before_high_punctuation() {
 	let mut engine = plain();
 	engine.on_key("a");
 	engine.on_key("page");
-	engine.on_key("page");
 	assert_eq!(engine.page(), Page::Symbols);
-	assert_eq!(commits(&engine.on_key("excl")), vec![" ", "!"]);
+	assert_eq!(commits(&engine.on_key("sym:!")), vec![" ", "!"]);
 	engine.on_key("page");
 	assert_eq!(engine.page(), Page::Letters);
 	assert_eq!(commits(&engine.on_key("z")), vec![" ", "z"]);
@@ -663,8 +693,7 @@ fn french_space_before_high_punctuation() {
 fn no_space_before_punctuation_at_start() {
 	let mut engine = plain();
 	engine.on_key("page");
-	engine.on_key("page");
-	assert_eq!(commits(&engine.on_key("question")), vec!["?"]);
+	assert_eq!(commits(&engine.on_key("sym:?")), vec!["?"]);
 }
 
 #[test]
@@ -672,18 +701,18 @@ fn page_key_cycles() {
 	let mut engine = plain();
 	assert_eq!(engine.page(), Page::Letters);
 	engine.on_key("page");
-	assert_eq!(engine.page(), Page::Numbers);
-	engine.on_key("page");
 	assert_eq!(engine.page(), Page::Symbols);
 	engine.on_key("page");
 	assert_eq!(engine.page(), Page::Letters);
 }
 
 #[test]
-fn numeric_fields_start_on_digits() {
+fn numeric_fields_start_on_symbols_page() {
 	let mut engine = Engine::new();
 	engine.set_input_type(0x0000_0002, 0);
-	assert_eq!(engine.page(), Page::Numbers);
+	assert_eq!(engine.page(), Page::Symbols);
+	let json: serde_json::Value = serde_json::from_str(&engine.render_json()).unwrap();
+	assert_eq!(json["stripChars"].as_array().unwrap().len(), 10);
 }
 
 #[test]
@@ -1315,10 +1344,7 @@ fn password_fields_are_not_corrected() {
 fn typed_apostrophe_is_not_doubled() {
 	let mut engine = plain();
 	engine.on_key("j");
-	engine.on_key("page");
-	engine.on_key("page");
-	engine.on_key("apos");
-	engine.on_key("page");
+	engine.on_key("sym:'");
 	engine.on_key("a");
 	engine.on_key("i");
 	assert_eq!(engine.on_key("space"), vec![Action::Commit(" ".into())]);
@@ -1985,8 +2011,8 @@ fn moving_back_into_a_known_word_without_alternatives_keeps_the_strip_empty() {
 }
 
 #[test]
-fn symbol_row_is_valid_json_with_quotes() {	let mut engine = plain();
-	engine.on_key("page");
+fn symbol_row_is_valid_json_with_quotes() {
+	let mut engine = plain();
 	engine.on_key("page");
 	let json: serde_json::Value = serde_json::from_str(&engine.render_json()).unwrap();
 	let labels: Vec<&str> = (
@@ -1997,6 +2023,17 @@ fn symbol_row_is_valid_json_with_quotes() {	let mut engine = plain();
 		. map(|letter| letter["label"].as_str().unwrap())
 		. collect()
 	);
-	assert!(labels.contains(&"\""));
+	assert!(labels.contains(&"["));
 	assert_eq!(json["suggestions"].as_array().unwrap().len(), 0);
+	let keys = json["keys"].as_array().unwrap();
+	let dot = keys.iter().find(|key| key["id"] == "dot").unwrap();
+	let alts: Vec<&str> = (
+		dot["alts"]
+		. as_array()
+		. unwrap()
+		. iter()
+		. map(|alt| alt.as_str().unwrap())
+		. collect()
+	);
+	assert!(alts.contains(&"\""));
 }

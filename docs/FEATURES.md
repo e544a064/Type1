@@ -13,7 +13,7 @@ Baseline of what mainstream Android keyboards offer, and where Type1 stands.
 - [x] Alternates via long-press (accents, the period's symbol set, `0`–`9` on the page key)
 - [x] Period key opens `& % + " - : ' @ ; / ( ) # ! ?`; a `…` hint marks the long list
 - [x] Page key long-press popup for a single digit without leaving the page
-- [x] Symbols / numbers replace the letter line
+- [x] Symbols replace the letter line; digits `0`–`9` live in the suggestion strip on the symbols page
 - [x] Contextual enter key (`⏎`, `→`, `✓`, `🔍`, `➤`); an explicit action
       wins over multiline, newline only without an action or with
       `IME_FLAG_NO_ENTER_ACTION`
@@ -25,8 +25,8 @@ Baseline of what mainstream Android keyboards offer, and where Type1 stands.
 - [ ] Landscape-specific tuning
 
 ## 2. Modes & switching (critical for a one-row keyboard)
-- [x] Page key: letters → numbers → symbols → letters
-- [x] Shift and backspace occupy the suggestion strip's ends; the bottom row is page, comma, space, period, enter
+- [x] Page key: letters → symbols → letters, with `0`–`9` in the symbols page's strip
+- [x] Shift and backspace occupy the suggestion strip's ends (shift is hidden on the symbols page); the bottom row is page, comma, space, period, enter
 - [x] Profiles page: create, edit, delete and select profiles from a layout
       dropdown and language toggles
 - [x] Long-press comma opens the emoji picker (recents, categories, scrollable

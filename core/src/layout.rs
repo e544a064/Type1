@@ -200,32 +200,23 @@ pub static SEBEOLSIK_LETTERS: &[Letter] = &[
 	ja("ko_p", "ㅔ", "ㅔ", 0, "ㅖ", "ㅖ", &["ㅖ"]),
 ];
 
-pub static NUMBERS: &[Letter] = &[
-	c("1", "1", 1),
-	c("2", "2", 1),
-	c("3", "3", 1),
-	c("4", "4", 1),
-	c("5", "5", 1),
-	c("6", "6", 1),
-	c("7", "7", 1),
-	c("8", "8", 1),
-	c("9", "9", 1),
-	c("0", "0", 1),
-	c("dot", ".", 1),
-];
+/// Digits shown in the suggestion strip on the symbols page.
+pub static STRIP_DIGITS: &[&str] = &["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"];
 
 pub static SYMBOLS: &[Letter] = &[
-	c("dot", ".", 1),
-	c("comma", ",", 1),
-	c("question", "?", 1),
-	c("excl", "!", 1),
-	c("apos", "'", 1),
-	c("dquote", "\"", 1),
-	c("dash", "-", 1),
-	c("colon", ":", 1),
-	c("semicolon", ";", 1),
-	c("at", "@", 1),
-	c("slash", "/", 1),
+	c("eur", "€", 1),
+	c("dollar", "$", 1),
+	c("pound", "£", 1),
+	c("yen", "¥", 1),
+	c("won", "₩", 1),
+	c("lbracket", "[", 1),
+	c("rbracket", "]", 1),
+	c("lbrace", "{", 1),
+	c("rbrace", "}", 1),
+	c("lt", "<", 1),
+	c("gt", ">", 1),
+	c("equal", "=", 1),
+	c("star", "*", 1),
 ];
 
 /// Fixed key of the bottom band.
@@ -269,7 +260,7 @@ pub static STRIP: &[UtilityKey] = &[
 pub static UTILITIES: &[UtilityKey] = &[
 	UtilityKey {
 		id: "page",
-		label: "123",
+		label: "*123",
 		kind: KeyKind::Page,
 		weight: 1.00,
 		commit: "",
@@ -320,15 +311,13 @@ pub static UTILITIES: &[UtilityKey] = &[
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Page {
 	Letters,
-	Numbers,
 	Symbols,
 }
 
 impl Page {
 	pub fn next(self) -> Self {
 		match self {
-			Page::Letters => Page::Numbers,
-			Page::Numbers => Page::Symbols,
+			Page::Letters => Page::Symbols,
 			Page::Symbols => Page::Letters,
 		}
 	}
@@ -336,7 +325,6 @@ impl Page {
 	pub fn id(self) -> &'static str {
 		match self {
 			Page::Letters => "letters",
-			Page::Numbers => "numbers",
 			Page::Symbols => "symbols",
 		}
 	}
@@ -344,8 +332,7 @@ impl Page {
 	/// Label of the page key: what a tap will show next.
 	pub fn switch_label(self) -> &'static str {
 		match self {
-			Page::Letters => "123",
-			Page::Numbers => "#+=",
+			Page::Letters => "*123",
 			Page::Symbols => "ABC",
 		}
 	}
@@ -359,7 +346,6 @@ pub struct Layout {
 	/// Whether a long-press popup also offers the neighbouring keys' alts.
 	pub merge_letter_alts: bool,
 	pub letters: &'static [Letter],
-	pub numbers: &'static [Letter],
 	pub symbols: &'static [Letter],
 	pub strip: &'static [UtilityKey],
 	pub utilities: &'static [UtilityKey],
@@ -369,7 +355,6 @@ impl Layout {
 	pub fn chars(&self, page: Page) -> &'static [Letter] {
 		match page {
 			Page::Letters => self.letters,
-			Page::Numbers => self.numbers,
 			Page::Symbols => self.symbols,
 		}
 	}
@@ -382,7 +367,6 @@ pub static AZERTY: Layout = Layout {
 	script: Script::Latin,
 	merge_letter_alts: true,
 	letters: LETTERS,
-	numbers: NUMBERS,
 	symbols: SYMBOLS,
 	strip: STRIP,
 	utilities: UTILITIES,
@@ -395,7 +379,6 @@ pub static QWERTY: Layout = Layout {
 	script: Script::Latin,
 	merge_letter_alts: true,
 	letters: QWERTY_LETTERS,
-	numbers: NUMBERS,
 	symbols: SYMBOLS,
 	strip: STRIP,
 	utilities: UTILITIES,
@@ -408,7 +391,6 @@ pub static SEBEOLSIK: Layout = Layout {
 	script: Script::Hangul,
 	merge_letter_alts: false,
 	letters: SEBEOLSIK_LETTERS,
-	numbers: NUMBERS,
 	symbols: SYMBOLS,
 	strip: STRIP,
 	utilities: UTILITIES,
@@ -566,6 +548,31 @@ mod tests {
 		ids.sort_unstable();
 		ids.dedup();
 		assert_eq!(ids.len(), LAYOUTS.len());
+	}
+
+	#[test]
+	fn symbols_page_has_currency_and_extra_symbols() {
+		for symbol in ["€", "$", "£", "¥", "₩", "[", "]", "{", "}", "<", ">", "=", "*"] {
+			assert!(
+				SYMBOLS.iter().any(|key| key.commit == symbol),
+				"missing {symbol}"
+			);
+		}
+		assert_eq!(STRIP_DIGITS.len(), 10);
+		assert_eq!(Page::Letters.next(), Page::Symbols);
+		assert_eq!(Page::Symbols.next(), Page::Letters);
+		assert_eq!(Page::Letters.switch_label(), "*123");
+	}
+
+	#[test]
+	fn symbols_page_does_not_duplicate_the_dot_popup() {
+		let dot = UTILITIES.iter().find(|key| key.id == "dot").unwrap();
+		for symbol in dot.alts {
+			assert!(
+				!SYMBOLS.iter().any(|key| key.commit == *symbol),
+				"{symbol} is already available from the dot popup"
+			);
+		}
 	}
 
 	#[test]

@@ -43,11 +43,19 @@ data class RowModel(
 	val suggestions: List<String>,
 	/** Full ranked list behind the strip; used by the long-press popup. */
 	val allSuggestions: List<String>,
+	/** Literal characters shown in the strip instead of suggestions (digits). */
+	val stripChars: List<String>,
 	val letters: List<LetterKey>,
 	/** Shift (left) and backspace (right) pinned to the suggestion strip. */
 	val strip: List<UtilityKey>,
 	val keys: List<UtilityKey>,
 ) {
+	/** What the suggestion strip should display for this page. */
+	val stripItems: List<String> get() = if (stripChars.isNotEmpty()) stripChars else suggestions
+
+	/** True when the strip holds literal keys rather than word suggestions. */
+	val stripIsLiteral: Boolean get() = stripChars.isNotEmpty()
+
 	companion object {
 		fun parse(json: String): RowModel {
 			val root = JSONObject(json)
@@ -78,6 +86,7 @@ data class RowModel(
 				loading = root.optBoolean("loading", false),
 				suggestions = suggestions,
 				allSuggestions = allSuggestions,
+				stripChars = root.stringList("stripChars"),
 				letters = letters,
 				strip = root.utilityList("strip"),
 				keys = root.utilityList("keys"),

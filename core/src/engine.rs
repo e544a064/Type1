@@ -7,7 +7,7 @@ use crate::action::{Action, ImeActionKind};
 use crate::correction::Suggestion;
 use crate::hangul;
 use crate::json;
-use crate::layout::{Letter, Page, ShiftState};
+use crate::layout::{Letter, Page, ShiftState, STRIP_DIGITS};
 use crate::lexicon::fold;
 use crate::personal::{PersonalLexicon, PersonalWord};
 use crate::profile::Profile;
@@ -348,7 +348,7 @@ impl Engine {
 		self.apply_ime_options(ime_options);
 
 		self.page = if numeric {
-			Page::Numbers
+			Page::Symbols
 		} else {
 			Page::Letters
 		};
@@ -453,6 +453,9 @@ impl Engine {
 			self.context = None;
 		}
 		if let Some(symbol) = id.strip_prefix("sym:") {
+			if symbol == "'" {
+				return self.commit_apostrophe();
+			}
 			let space_before = self.profile.spacing.space_before(symbol);
 			return self.finish_word(symbol, space_before);
 		}
@@ -482,6 +485,7 @@ impl Engine {
 			"space" => self.finish_word(" ", false),
 			"comma" => self.finish_word(",", false),
 			"dot" => self.finish_word(".", false),
+			"apos" => self.commit_apostrophe(),
 			"backspace" => self.backspace(),
 			"cursor_left" => {
 				self.drop_word();
@@ -509,7 +513,6 @@ impl Engine {
 			}
 			"enter" => self.enter(),
 			_ => match self.page_letters().iter().find(|letter| letter.id == id) {
-				Some(letter) if letter.id == "apos" => self.commit_apostrophe(),
 				Some(letter) if !letter.letter && self.page == Page::Symbols => {
 					let space_before = self.profile.spacing.space_before(letter.commit);
 					self.finish_word(letter.commit, space_before)
@@ -1223,8 +1226,17 @@ impl Engine {
 	pub fn render_json(&mut self) -> String {
 		self.profile.start_loading();
 		let loading = self.profile.is_loading();
-		let suggestions = self.current_suggestions();
-		let displayed = self.current_suggestion_limit().min(suggestions.len());
+		let literal_strip = self.page == Page::Symbols;
+		let suggestions = if literal_strip {
+			Vec::new()
+		} else {
+			self.current_suggestions()
+		};
+		let displayed = if literal_strip {
+			0
+		} else {
+			self.current_suggestion_limit().min(suggestions.len())
+		};
 		let language_label = self.language_label();
 
 		let mut out = String::with_capacity(1800);
@@ -1249,6 +1261,15 @@ impl Engine {
 				out.push(',');
 			}
 			json::string_into(&mut out, suggestion);
+		}
+		out.push_str("],\"stripChars\":[");
+		if literal_strip {
+			for (i, digit) in STRIP_DIGITS.iter().enumerate() {
+				if i > 0 {
+					out.push(',');
+				}
+				json::string_into(&mut out, digit);
+			}
 		}
 		out.push_str("],\"loading\":");
 		json::bool_into(&mut out, loading);

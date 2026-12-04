@@ -331,6 +331,7 @@ class KeyboardView(
 	/** Show the suggestions that did not fit in the strip. */
 	private fun openSuggestionPopup(): Boolean {
 		val row = model ?: return false
+		if (row.stripIsLiteral) return false
 		val offset = row.suggestions.size
 		val extras = row.allSuggestions.drop(offset)
 		if (extras.isEmpty()) return false
@@ -412,12 +413,18 @@ class KeyboardView(
 		)
 
 		suggestionRects.clear()
-		val suggestionsLeft = stripLeft.right + dp(4f)
+		val literal = row.stripIsLiteral
+		val suggestionsLeft = if (literal) {
+			padding + dp(4f)
+		} else {
+			stripLeft.right + dp(4f)
+		}
 		val suggestionsRight = stripRight.left - dp(4f)
-		if (row.suggestions.isNotEmpty() && suggestionsRight > suggestionsLeft) {
-			val each = (suggestionsRight - suggestionsLeft) / row.suggestions.size
+		val items = row.stripItems
+		if (items.isNotEmpty() && suggestionsRight > suggestionsLeft) {
+			val each = (suggestionsRight - suggestionsLeft) / items.size
 			var x = suggestionsLeft
-			for (i in row.suggestions.indices) {
+			for (i in items.indices) {
 				suggestionRects += RectF(x, suggestionTop, x + each, suggestionTop + suggestionHeight)
 				x += each
 			}
@@ -489,18 +496,23 @@ class KeyboardView(
 
 		labelPaint.color = colors.muted
 		labelPaint.textSize = suggestionHeight * 0.40f
-		drawStripKey(canvas, stripLeft, row.strip.getOrNull(0), 0, row.shift)
+		if (!row.stripIsLiteral) {
+			drawStripKey(canvas, stripLeft, row.strip.getOrNull(0), 0, row.shift)
+		}
 		drawStripKey(canvas, stripRight, row.strip.getOrNull(1), 1, row.shift)
 
-		if (row.loading) {
+		if (row.loading && !row.stripIsLiteral) {
 			drawLoadingDots(canvas)
 			postInvalidateDelayed(LOADING_ANIMATION_MS)
 			return
 		}
 
-		drawMoreDots(canvas, row)
+		if (!row.stripIsLiteral) {
+			drawMoreDots(canvas, row)
+		}
 
-		for (i in row.suggestions.indices) {
+		val items = row.stripItems
+		for (i in items.indices) {
 			val rect = suggestionRects.getOrNull(i) ?: continue
 			val pressed = pressedSuggestion == i
 			if (pressed) {
@@ -509,12 +521,12 @@ class KeyboardView(
 			}
 			labelPaint.color = colors.text
 			labelPaint.textSize = fitText(
-				row.suggestions[i],
+				items[i],
 				rect.width() - dp(8f),
 				dp(16f),
 				dp(10f),
 			)
-			canvas.drawText(row.suggestions[i], rect.centerX(), baseline(rect), labelPaint)
+			canvas.drawText(items[i], rect.centerX(), baseline(rect), labelPaint)
 		}
 	}
 
@@ -562,6 +574,7 @@ class KeyboardView(
 
 	private fun moreCount(row: RowModel? = model): Int {
 		row ?: return 0
+		if (row.stripIsLiteral) return 0
 		return (row.allSuggestions.size - row.suggestions.size).coerceAtLeast(0)
 	}
 
@@ -1014,8 +1027,9 @@ class KeyboardView(
 		band = bandAt(y)
 		when (band) {
 			Band.Suggestions -> {
+				val literal = model?.stripIsLiteral == true
 				pressedStrip = when {
-					stripLeft.contains(x, y) -> 0
+					!literal && stripLeft.contains(x, y) -> 0
 					stripRight.contains(x, y) -> 1
 					else -> -1
 				}
@@ -1103,7 +1117,16 @@ class KeyboardView(
 		when (band) {
 			Band.Suggestions -> when {
 				pressedStrip >= 0 && !longPressFired -> model?.strip?.getOrNull(pressedStrip)?.let { emit(controller.press(it.id)) }
-				pressedSuggestion >= 0 && !longPressFired -> emit(controller.press("$SUGGESTION_PREFIX$pressedSuggestion"))
+				pressedSuggestion >= 0 && !longPressFired -> {
+					val row = model
+					if (row != null && row.stripIsLiteral) {
+						row.stripChars.getOrNull(pressedSuggestion)?.let {
+							emit(controller.press("sym:$it"))
+						}
+					} else {
+						emit(controller.press("$SUGGESTION_PREFIX$pressedSuggestion"))
+					}
+				}
 			}
 			Band.Letters -> if (!longPressFired && pressedLetter >= 0) {
 				model?.letters?.getOrNull(pressedLetter)?.let { emit(controller.press(it.id)) }
@@ -1194,8 +1217,9 @@ class KeyboardView(
 					}
 					Band.Suggestions -> {
 						if (pressedStrip >= 0) {
+							val literal = model?.stripIsLiteral == true
 							val next = when {
-								stripLeft.contains(x, y) -> 0
+								!literal && stripLeft.contains(x, y) -> 0
 								stripRight.contains(x, y) -> 1
 								else -> -1
 							}

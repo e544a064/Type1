@@ -57,7 +57,8 @@ strip and release on the letter you want.
   instead of the word “espace”. The layout itself is visible on the keys.
 - Predictive back gestures are enabled for the settings pages (Android 13+),
   including the system cross-activity animation.
-- Numbers and symbols take over the letter line (`123`, `#+=`).
+- The symbols page replaces the letter line with currency, brackets and extra
+  symbols; its suggestion strip holds `0`–`9` and hides the unused shift key.
 - Dictionaries are indexed lazily. The keyboard starts loading the active
   profile's dictionaries in the background when it appears and when the profile
   changes; until they are ready the strip shows an animated loading indicator,
@@ -196,10 +197,11 @@ strip and release on the letter you want.
   tinted from the primary colour, the utility row picks up the secondary, and
   both keyboard and settings can follow system light/dark or be forced.
 - Shift and backspace sit at the ends of the suggestion strip; the bottom row is
-  page, comma, space, period and enter. Long-press the period for the full
-  symbol set (`& % + " - : ' @ ; / ( ) # ! ?`); a `…` hint marks the long
-  alternate list. Long-press the page key for a popup with `0`–`9` and slide to
-  type one digit without switching page.
+  page, comma, space, period and enter. The symbols page moves `0`–`9` into the
+  strip, hides the unused shift key, and keeps backspace. Long-press the period
+  for the common symbol set (`& % + " - : ' @ ; / ( ) # ! ?`); the symbols page
+  holds currency, brackets, `=` and `*`. Long-press the page key for a popup
+  with `0`–`9` and slide to type one digit without switching page.
 - Vector icons for shift, backspace and enter (the enter icon follows the editor
   action: return, arrow, search, send, check).
 - Sounds, haptics, pressed-letter highlight.
@@ -419,11 +421,12 @@ personal words use primitive JNI values and string arrays.
 { "page": "letters", "shift": 0, "caps": false,
   "suggestions": ["Écouter", "Écrire", "École"],
   "allSuggestions": ["Écouter", "Écrire", "École", "Écossais"],
+  "stripChars": [],
   "letters": [ { "id": "a", "label": "A", "letter": true,
                  "row": 0, "alts": ["à","â","ä"] }, ... ],
   "strip":   [ { "id": "shift", "label": "⇧", "kind": "shift", "on": false },
                { "id": "backspace", "label": "⌫", "kind": "backspace", "on": false } ],
-  "keys":    [ { "id": "page", "label": "123", "kind": "page",
+  "keys":    [ { "id": "page", "label": "*123", "kind": "page",
                  "w": 1.0, "on": false }, ... ] }
 
 // key(handle, "a") -> actions to apply
@@ -646,7 +649,7 @@ untested.
 | Tap a suggestion | Replace the typed or corrected word with the candidate |
 | ⌫ right after a correction | Undo the correction, restore the typed word and keep the space or punctuation |
 | Hold ⌫ | Depends on the setting: repeat delete, swipe left to size a selection then delete, or nothing. In Select mode a clear leftward swipe starts selecting immediately. |
-| Page key (`123` / `#+=` / `ABC`) | Letters → numbers → symbols → letters |
+| Page key (`*123` / `ABC`) | Letters → symbols → letters; digits live in the strip on the symbols page |
 | Tap ⇧ once / twice | One capital / caps lock |
 
 ## Roadmap

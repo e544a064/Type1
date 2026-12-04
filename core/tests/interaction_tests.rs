@@ -119,7 +119,7 @@ enum Step<'a> {
 	Word { typed: &'a str, expected: &'a str },
 	Space,
 	Punct(char),
-	/// Keys from the numbers page, inserted directly.
+	/// Digits shown in the suggestion strip on the symbols page.
 	Digits(&'a str),
 }
 
@@ -461,7 +461,7 @@ fn simulate_steps(engine: &mut Engine, editor: &mut Editor, steps: &[Step<'_>]) 
 			Step::Punct(c) => press(engine, editor, punct_key(c)),
 			Step::Digits(text) => {
 				for ch in text.chars() {
-					press(engine, editor, &ch.to_string());
+					press(engine, editor, &format!("sym:{ch}"));
 				}
 			}
 		}
@@ -989,25 +989,14 @@ enum PageStep<'a> {
 	Comma,
 	Dot,
 	Page,
+	/// Digits shown in the suggestion strip, inserted as `sym:<digit>`.
 	Digits(&'a str),
-	Symbol(char),
+	/// A symbol from the period long-press popup.
 	Sym(char),
 }
 
 const DIGIT_RUNS: &[&str] = &["1", "2", "3", "7", "0", "12", "42", "007", "2026", "5"];
-const PAGE_SYMBOLS: &[char] = &['!', '?', ':', ';', ',', '.'];
-
-fn symbol_key(c: char) -> &'static str {
-	match c {
-		'!' => "excl",
-		'?' => "question",
-		':' => "colon",
-		';' => "semicolon",
-		',' => "comma",
-		'.' => "dot",
-		_ => unreachable!("unsupported page symbol {c}"),
-	}
-}
+const POPUP_SYMBOLS: &[char] = &['!', '?', ':', ';'];
 
 fn simulate_page_steps(engine: &mut Engine, editor: &mut Editor, steps: &[PageStep<'_>]) {
 	for step in steps {
@@ -1019,10 +1008,9 @@ fn simulate_page_steps(engine: &mut Engine, editor: &mut Editor, steps: &[PageSt
 			PageStep::Page => press(engine, editor, "page"),
 			PageStep::Digits(text) => {
 				for ch in text.chars() {
-					press(engine, editor, &ch.to_string());
+					press(engine, editor, &format!("sym:{ch}"));
 				}
 			}
-			PageStep::Symbol(c) => press(engine, editor, symbol_key(c)),
 			PageStep::Sym(c) => press(engine, editor, punct_key(c)),
 		}
 	}
@@ -1051,51 +1039,33 @@ fn page_case(rng: &mut Rng) -> (Vec<PageStep<'static>>, Vec<Step<'static>>) {
 	}
 
 	let digits = DIGIT_RUNS[rng.below(DIGIT_RUNS.len())];
-	let symbol = PAGE_SYMBOLS[rng.below(PAGE_SYMBOLS.len())];
-	let symbol2 = PAGE_SYMBOLS[rng.below(PAGE_SYMBOLS.len())];
-	match rng.below(5) {
-		// Letters -> numbers -> symbols -> letters, one symbol.
+	let symbol = POPUP_SYMBOLS[rng.below(POPUP_SYMBOLS.len())];
+	match rng.below(4) {
+		// Letters -> symbols, digits from the strip, then back to letters.
 		0 => {
 			sim.push(PageStep::Page);
 			sim.push(PageStep::Digits(digits));
 			exp.push(Step::Digits(digits));
 			sim.push(PageStep::Page);
-			sim.push(PageStep::Symbol(symbol));
-			exp.push(Step::Punct(symbol));
-			sim.push(PageStep::Page);
 		}
-		// Letters -> numbers -> symbols -> letters, digits only.
+		// Empty two-page round trip.
 		1 => {
 			sim.push(PageStep::Page);
-			sim.push(PageStep::Digits(digits));
-			exp.push(Step::Digits(digits));
-			sim.push(PageStep::Page);
-			sim.push(PageStep::Page);
-		}
-		// Letters -> numbers -> symbols -> letters, one symbol, no digits.
-		2 => {
-			sim.push(PageStep::Page);
-			sim.push(PageStep::Page);
-			sim.push(PageStep::Symbol(symbol));
-			exp.push(Step::Punct(symbol));
 			sim.push(PageStep::Page);
 		}
 		// Long-press shortcut: a symbol without changing page.
-		3 => {
+		2 => {
 			sim.push(PageStep::Sym(symbol));
 			exp.push(Step::Punct(symbol));
 		}
-		// Two symbols after digits.
+		// Digits on the symbols page, then back and a popup symbol.
 		_ => {
 			sim.push(PageStep::Page);
 			sim.push(PageStep::Digits(digits));
 			exp.push(Step::Digits(digits));
 			sim.push(PageStep::Page);
-			sim.push(PageStep::Symbol(symbol));
+			sim.push(PageStep::Sym(symbol));
 			exp.push(Step::Punct(symbol));
-			sim.push(PageStep::Symbol(symbol2));
-			exp.push(Step::Punct(symbol2));
-			sim.push(PageStep::Page);
 		}
 	}
 
