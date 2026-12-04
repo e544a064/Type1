@@ -1,5 +1,8 @@
 package fr.type1.keyboard
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Color
 import android.graphics.Typeface
@@ -80,6 +83,13 @@ internal class EmojiPickerPopup(
 	private var grid: GridView? = null
 	private var emptyView: TextView? = null
 	private var popup: PopupWindow? = null
+	private var rootView: View? = null
+	private var windowX = 0
+	private var windowY = 0
+	private var windowWidth = 0
+	private var windowHeight = 0
+	private var currentDrag = 0f
+	private var dragAnimator: ValueAnimator? = null
 	private var selectedTab = -1
 
 	fun show(anchor: View): Boolean {
@@ -117,6 +127,12 @@ internal class EmojiPickerPopup(
 		anchor.getLocationInWindow(location)
 		val x = (location[0] + margin).toInt()
 		val y = (location[1] - heightPx - margin).toInt()
+		windowX = x
+		windowY = y
+		windowWidth = widthPx
+		windowHeight = heightPx
+		rootView = view
+		currentDrag = 0f
 		return try {
 			window.showAtLocation(anchor, Gravity.NO_GRAVITY, x, y)
 			popup = window
@@ -127,6 +143,8 @@ internal class EmojiPickerPopup(
 	}
 
 	fun dismiss() {
+		dragAnimator?.cancel()
+		dragAnimator = null
 		popup?.dismiss()
 		popup = null
 	}
@@ -174,7 +192,7 @@ internal class EmojiPickerPopup(
 		}
 
 		root.addView(
-			buildHeader(widthPx, root),
+			buildHeader(widthPx),
 			LinearLayout.LayoutParams(
 				ViewGroup.LayoutParams.MATCH_PARENT,
 				dp(HEADER_HEIGHT_DP).toInt(),
@@ -234,7 +252,7 @@ internal class EmojiPickerPopup(
 		return root
 	}
 
-	private fun buildHeader(availableWidth: Int, root: View): View {
+	private fun buildHeader(availableWidth: Int): View {
 		val strip = buildCategoryStrip(availableWidth)
 		val indicator = View(context).apply {
 			background = GradientDrawable().apply {
@@ -248,28 +266,61 @@ internal class EmojiPickerPopup(
 			strip,
 			indicator,
 			onDrag = { dy ->
-				root.translationY = dy
-				root.alpha = (
-					(1f - dy / root.height.coerceAtLeast(1) * 0.5f)
-					. coerceAtLeast(0.65f)
-				)
+				dragAnimator?.cancel()
+				dragAnimator = null
+				moveWindow(dy)
 			},
-			onReset = {
-				root.animate()
-				. translationY(0f)
-				. alpha(1f)
-				. setDuration(120)
-				. start()
-			},
+			onReset = { animateWindow(0f, 120, dismissAtEnd = false) },
 			onDismiss = {
-				root.animate()
-				. translationY(root.height.toFloat())
-				. alpha(0f)
-				. setDuration(140)
-				. withEndAction { dismiss() }
-				. start()
+				animateWindow(windowHeight.toFloat(), 150, dismissAtEnd = true)
 			},
 		)
+	}
+
+	private fun moveWindow(dy: Float) {
+		val window = popup ?: return
+		val root = rootView ?: return
+		val maxDrag = windowHeight.toFloat()
+		val drag = dy.coerceIn(0f, maxDrag)
+		currentDrag = drag
+		val height = (windowHeight - drag).toInt().coerceAtLeast(1)
+		// Reflow the content to the shrunken window. Mutate the existing params
+		// rather than replacing them: the popup's decor supplies FrameLayout
+		// params, and a generic ViewGroup.LayoutParams would break its measure.
+		root.layoutParams?.let {
+			it.height = height
+			root.layoutParams = it
+		}
+		root.requestLayout()
+		window.update(
+			windowX,
+			windowY + windowHeight - height,
+			windowWidth,
+			height,
+			true,
+		)
+	}
+
+	private fun animateWindow(target: Float, duration: Long, dismissAtEnd: Boolean) {
+		dragAnimator?.cancel()
+		val start = currentDrag
+		var cancelled = false
+		val animator = ValueAnimator.ofFloat(start, target).apply {
+			this.duration = duration
+			addUpdateListener { moveWindow(it.animatedValue as Float) }
+			addListener(object : AnimatorListenerAdapter() {
+				override fun onAnimationCancel(animation: Animator) {
+					cancelled = true
+				}
+
+				override fun onAnimationEnd(animation: Animator) {
+					dragAnimator = null
+					if (dismissAtEnd && !cancelled) dismiss()
+				}
+			})
+			start()
+		}
+		dragAnimator = animator
 	}
 
 	private fun buildCategoryStrip(availableWidth: Int): View {
