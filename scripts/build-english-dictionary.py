@@ -8,7 +8,9 @@ The full wordfreq list is exported by ``scripts/export-wordfreq.py``:
 
 The list is converted to British spellings: common American variants are
 dropped in favour of their British form, while words that are valid in both
-varieties (meter/metre, program/programme, ...) are kept.
+varieties (meter/metre, program/programme, ...) are kept. The American -or
+families are handled by an explicit base/suffix table, never by a substring
+rule, so words such as more, morning, doctor and error are left alone.
 """
 
 import json
@@ -144,6 +146,88 @@ CURATED = [
 	("rigor", "rigour"),
 ]
 
+# American -or spellings that become British -our. The base must be listed
+# explicitly: a substring check would also rewrite doctor, error, motor, more,
+# morning, horse and born.
+OR_BASES = {
+	"color": "colour",
+	"favor": "favour",
+	"honor": "honour",
+	"labor": "labour",
+	"neighbor": "neighbour",
+	"behavior": "behaviour",
+	"flavor": "flavour",
+	"harbor": "harbour",
+	"armor": "armour",
+	"rumor": "rumour",
+	"vapor": "vapour",
+	"vigor": "vigour",
+	"odor": "odour",
+	"humor": "humour",
+	"savior": "saviour",
+	"savor": "savour",
+	"tumor": "tumour",
+	"valor": "valour",
+	"candor": "candour",
+	"ardor": "ardour",
+	"clamor": "clamour",
+	"demeanor": "demeanour",
+	"fervor": "fervour",
+	"rancor": "rancour",
+	"splendor": "splendour",
+	"succor": "succour",
+	"endeavor": "endeavour",
+	"parlor": "parlour",
+	"glamor": "glamour",
+	"rigor": "rigour",
+}
+
+# Only suffixes that produce correct British forms across the bases above.
+# In particular, keep humorous, vigorous, glamorous, honorary, laboratory,
+# laborious and honorific out of this table.
+OR_SUFFIXES = (
+	"",
+	"s",
+	"ed",
+	"ing",
+	"ings",
+	"er",
+	"ers",
+	"ant",
+	"ants",
+	"ful",
+	"fully",
+	"fulness",
+	"less",
+	"lessly",
+	"lessness",
+	"ite",
+	"ites",
+	"itism",
+	"itisms",
+	"able",
+	"ably",
+	"ability",
+	"abilities",
+	"ation",
+	"ations",
+	"ative",
+	"atively",
+	"hood",
+	"hoods",
+	"ly",
+	"liness",
+	"al",
+	"ally",
+	"ism",
+	"isms",
+	"ist",
+	"ists",
+	"istic",
+	"y",
+	"ies",
+)
+
 IZE_SUFFIXES = (
 	"izations",
 	"ization",
@@ -191,11 +275,13 @@ def build(freq: dict[str, float]) -> dict[str, float]:
 		if american not in KEEP_BOTH:
 			drop.add(american)
 
+	for american, british in OR_BASES.items():
+		promote(american, british, add=True)
+		for suffix in OR_SUFFIXES:
+			if suffix:
+				promote(american + suffix, british + suffix)
+
 	for word in list(freq):
-		if len(word) >= 4:
-			index = word.rfind("or")
-			if index >= 0:
-				promote(word, word[:index] + "our" + word[index + 2:])
 		for suffix in IZE_SUFFIXES:
 			if word.endswith(suffix) and len(word) >= len(suffix) + 3:
 				stem = word[: -len(suffix)]

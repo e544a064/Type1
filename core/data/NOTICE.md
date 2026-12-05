@@ -22,11 +22,14 @@
 - Licence: Creative Commons Attribution-ShareAlike 4.0 International
   (CC BY-SA 4.0) — <https://creativecommons.org/licenses/by-sa/4.0/>
 - Derivation: every single alphabetic token up to 31 characters with a positive
-  wordfreq probability (about 287,000 forms, 3.6 MB), including names, places,
+  wordfreq probability (about 287,600 forms, 3.6 MB), including names, places,
   brands and modern terms; common American spellings are replaced by their
   British variants (`colour`, `centre`, `organise`, `favourite`), while words
   valid in both varieties (`meter`/`metre`, `program`/`programme`,
-  `tire`/`tyre`) are kept. The pronoun `I` is kept capitalised. Each line is
+  `tire`/`tyre`) are kept. American `-or` forms are converted through an
+  explicit base and suffix table rather than a substring rule, so words such as
+  `more`, `morning`, `doctor` and `error` are not rewritten. The pronoun `I` is
+  kept capitalised. Each line is
   `word<TAB>ln(frequency per million + 1) × 100<TAB>0`.
 - This derived data is distributed with the GPL-3.0 application under the same
   CC BY-SA 4.0 terms for the data itself.

@@ -327,6 +327,7 @@ app/                      Android app (Kotlin, no AndroidX needed)
 scripts/build-rust.ps1    cross-compile the core into jniLibs
 scripts/build-dictionary.ps1  regenerate core/data/fr.tsv from Lexique 3.83
 scripts/build-english-dictionary.py  regenerate core/data/en.tsv from wordfreq
+scripts/test-build-english-dictionary.py  check the -or/-our spelling table
 scripts/build-spanish-dictionary.py  regenerate core/data/es.tsv from wordfreq
 scripts/build-italian-dictionary.py  regenerate core/data/it.tsv from wordfreq
 scripts/build-korean-dictionary.py  regenerate core/data/ko.tsv from wordfreq
@@ -366,12 +367,15 @@ a positive wordfreq probability, including names, places, brands and modern
 terms such as `nike`, `covid` and `sncf`. Common American spellings are
 converted to British ones (`colour`, `centre`, `organise`, `favourite`) while
 words valid in both varieties (`meter`/`metre`, `program`/`programme`,
-`tire`/`tyre`) are kept. The pronoun `I` is kept capitalised. The resulting list
-has about 287,000 forms (3.6 MB). Scores use the same hundredths of
+`tire`/`tyre`) are kept. The `-or`/`-our` families use an explicit base and
+suffix table, so words such as `more`, `morning`, `doctor` and `error` are never
+rewritten. The pronoun `I` is kept capitalised. The resulting list has about
+287,600 forms (3.6 MB). Scores use the same hundredths of
 `ln(frequency per million + 1)` scale as French.
 `scripts/export-wordfreq.py` exports the full package list (it requires the
 `wordfreq` Python package) and `scripts/build-english-dictionary.py` regenerates
-`en.tsv`.
+`en.tsv`; `scripts/test-build-english-dictionary.py` checks the spelling
+conversion table.
 
 `core/data/es.tsv` is also derived from [wordfreq](https://github.com/rspeer/wordfreq)
 (CC BY-SA 4.0). It keeps every single Spanish token up to 31 characters made of

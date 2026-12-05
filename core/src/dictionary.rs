@@ -486,6 +486,60 @@ mod tests {
 		assert!(english.exact("nike").is_some());
 		assert!(english.exact("covid").is_some());
 		assert_eq!(english.folded("i").map(|word| word.text), Some("I"));
+
+		for word in [
+			"more", "morning", "horse", "born", "form", "sore", "lord", "doctor", "error",
+			"motor", "major", "minor", "senior", "junior", "actor", "author", "editor",
+			"monitor", "visitor", "professor", "director", "factor", "sensor", "cursor",
+			"anchor", "tutor", "vendor", "tenor", "sailor", "tailor", "razor", "humorous",
+			"honorary", "vigorous", "glamorous", "laboratory", "laborious", "honorific",
+		] {
+			assert!(english.exact(word).is_some(), "missing {word}");
+		}
+		for word in [
+			"colour",
+			"favourite",
+			"behaviour",
+			"neighbourhood",
+			"honourable",
+			"humour",
+			"rumour",
+			"armour",
+			"vapour",
+			"vigour",
+			"odour",
+			"saviour",
+			"tumour",
+			"valour",
+			"candour",
+			"ardour",
+			"clamour",
+			"demeanour",
+			"fervour",
+			"rancour",
+			"splendour",
+			"succour",
+			"endeavour",
+			"harbour",
+			"labourer",
+			"parlour",
+			"savoury",
+			"armoury",
+		] {
+			assert!(english.exact(word).is_some(), "missing {word}");
+		}
+		for word in [
+			"favorite",
+			"behavior",
+			"neighborhood",
+			"honorable",
+			"armory",
+			"savory",
+		] {
+			assert!(english.exact(word).is_none(), "{word} should be British");
+		}
+		assert!(english.exact("rigor").is_some());
+		assert!(english.exact("rigour").is_some());
 	}
 
 	#[test]
