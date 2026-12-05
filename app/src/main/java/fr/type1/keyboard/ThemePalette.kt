@@ -229,83 +229,54 @@ object ThemeManager {
 			primary.h,
 		)
 
-		// In dark mode the letter key is the brightest tone whose white label
-		// still clears the contrast target. Everything else steps down from it.
-		val keyCeiling = if (isDark) {
-			ThemeColor.maxLightnessForContrast(primary.h, primary.c, TEXT_CONTRAST)
-		} else {
-			LIGHT_KEY_L
-		}
+		// Dark mode pushes every key surface as bright as white text allows;
+		// light mode mirrors it, pushing each surface as dark as black text
+		// allows. `direction` is the step away from that label-contrast edge.
+		val direction = if (isDark) -1f else 1f
+		val keyEdge = edgeLightness(primary.h, primary.c, isDark)
 
-		val key = if (isDark) {
-			ThemeColor.toColor(keyCeiling, primary.c, primary.h)
-		} else {
-			ThemeColor.toColor(LIGHT_KEY_L, primary.c, primary.h)
-		}
-		val keyPressed = if (isDark) {
-			ThemeColor.toColor((keyCeiling - 0.06f).coerceAtLeast(0.24f), primary.c, primary.h)
-		} else {
-			ThemeColor.toColor(LIGHT_KEY_PRESSED_L, primary.c, primary.h)
-		}
+		val key = ThemeColor.toColor(keyEdge, primary.c, primary.h)
+		val keyPressed = ThemeColor.toColor(
+			(keyEdge + direction * 0.06f).coerceIn(0f, 1f),
+			primary.c,
+			primary.h,
+		)
 
 		val utilityChroma = (primary.c * 1.04f).coerceAtMost(
 			if (isDark) DARK_MAX_CHROMA else LIGHT_MAX_CHROMA,
 		)
-		val utility = if (isDark) {
-			val ceiling = ThemeColor.maxLightnessForContrast(
-				primary.h,
-				utilityChroma,
-				TEXT_CONTRAST,
-			)
-			ThemeColor.toColor(
-				minOf(keyCeiling - 0.03f, ceiling),
-				utilityChroma,
-				primary.h,
-			)
-		} else {
-			ThemeColor.toColor(LIGHT_UTILITY_L, utilityChroma, primary.h)
-		}
+		val utility = ThemeColor.toColor(
+			tierLightness(keyEdge, direction * 0.03f, primary.h, utilityChroma, isDark),
+			utilityChroma,
+			primary.h,
+		)
 
 		val stripChroma = primary.c * 0.80f
-		val suggestionStrip = if (isDark) {
-			val ceiling = ThemeColor.maxLightnessForContrast(
-				primary.h,
-				stripChroma,
-				TEXT_CONTRAST,
-			)
-			ThemeColor.toColor(
-				minOf(keyCeiling - 0.15f, ceiling),
-				stripChroma,
-				primary.h,
-			)
-		} else {
-			ThemeColor.toColor(LIGHT_STRIP_L, stripChroma, primary.h)
-		}
+		val suggestionStrip = ThemeColor.toColor(
+			tierLightness(keyEdge, direction * 0.15f, primary.h, stripChroma, isDark),
+			stripChroma,
+			primary.h,
+		)
 
 		val surfaceChroma = primary.c * 0.70f
-		val surface = if (isDark) {
-			val ceiling = ThemeColor.maxLightnessForContrast(
-				primary.h,
-				surfaceChroma,
-				TEXT_CONTRAST,
-			)
-			ThemeColor.toColor(
-				minOf(keyCeiling - 0.10f, ceiling),
-				surfaceChroma,
-				primary.h,
-			)
-		} else {
-			ThemeColor.toColor(LIGHT_SURFACE_L, surfaceChroma, primary.h)
-		}
+		val surface = ThemeColor.toColor(
+			tierLightness(keyEdge, direction * 0.10f, primary.h, surfaceChroma, isDark),
+			surfaceChroma,
+			primary.h,
+		)
 
 		val keyboardBackground = if (isDark) {
 			ThemeColor.toColor(
-				minOf(0.32f, keyCeiling - 0.18f).coerceAtLeast(0.23f),
+				minOf(0.32f, keyEdge - 0.18f).coerceAtLeast(0.23f),
 				primary.c * 0.35f,
 				primary.h,
 			)
 		} else {
-			ThemeColor.toColor(LIGHT_KEYBOARD_BG, primary.c * 0.35f, primary.h)
+			ThemeColor.toColor(
+				maxOf(0.68f, keyEdge + 0.18f).coerceAtMost(0.77f),
+				primary.c * 0.35f,
+				primary.h,
+			)
 		}
 		val surfaceVariant = if (isDark) {
 			ThemeColor.toColor(0.24f, primary.c * 0.20f, primary.h)
@@ -337,14 +308,10 @@ object ThemeManager {
 				TEXT_CONTRAST,
 			)
 		} else {
-			ThemeColor.toColor(
-				ThemeColor.maxLightnessForContrast(
-					secondary.h,
-					enterChroma,
-					TEXT_CONTRAST,
-				),
-				enterChroma,
-				secondary.h,
+			fitText(
+				ThemeColor.toColor(LIGHT_ENTER_L, enterChroma, secondary.h),
+				ThemeColor.WHITE,
+				TEXT_CONTRAST,
 			)
 		}
 
@@ -402,6 +369,33 @@ object ThemeManager {
 		return SeedTone(tone.h, tone.c.coerceIn(minimum, maximum))
 	}
 
+	/**
+	 * The label-contrast edge: the brightest tone white text still reads on,
+	 * or the darkest tone black text still reads on.
+	 */
+	private fun edgeLightness(h: Float, c: Float, isDark: Boolean): Float {
+		return if (isDark) {
+			ThemeColor.maxLightnessForContrast(h, c, TEXT_CONTRAST)
+		} else {
+			ThemeColor.minLightnessForContrast(h, c, TEXT_CONTRAST)
+		}
+	}
+
+	/**
+	 * One step from the key edge toward the background. The step never crosses
+	 * [chroma]'s own contrast edge, which can be tighter than the key's.
+	 */
+	private fun tierLightness(
+		keyEdge: Float,
+		offset: Float,
+		h: Float,
+		c: Float,
+		isDark: Boolean,
+	): Float {
+		val own = edgeLightness(h, c, isDark)
+		return if (isDark) minOf(keyEdge + offset, own) else maxOf(keyEdge + offset, own)
+	}
+
 	/** Blend the fixed label colour toward the surface only as far as 3:1 allows. */
 	private fun mutedOn(surface: Int, text: Int): Int {
 		var weight = 0.72f
@@ -447,22 +441,17 @@ object ThemeManager {
 	private const val DARK_MIN_CHROMA = 0.075f
 	private const val DARK_MAX_CHROMA = 0.14f
 	private const val LIGHT_MIN_CHROMA = 0.045f
-	private const val LIGHT_MAX_CHROMA = 0.095f
+	private const val LIGHT_MAX_CHROMA = 0.13f
 	private const val DARK_ENTER_MAX_CHROMA = 0.16f
 	private const val LIGHT_ENTER_MAX_CHROMA = 0.13f
 	private const val TEXT_CONTRAST = 4.55f
 	private const val MUTED_CONTRAST = 3.0f
 	private const val DARK_SETTINGS_BG = 0.18f
 	private const val LIGHT_SETTINGS_BG = 0.98f
-	private const val LIGHT_KEY_L = 0.88f
-	private const val LIGHT_KEY_PRESSED_L = 0.82f
-	private const val LIGHT_UTILITY_L = 0.84f
-	private const val LIGHT_STRIP_L = 0.92f
-	private const val LIGHT_SURFACE_L = 0.97f
-	private const val LIGHT_KEYBOARD_BG = 0.95f
 	private const val DARK_ACCENT_L = 0.80f
 	private const val LIGHT_ACCENT_L = 0.50f
 	private const val DARK_ENTER_L = 0.80f
+	private const val LIGHT_ENTER_L = 0.30f
 
 	/** Apply the settings palette to an activity's window and view tree. */
 	fun applyToActivity(activity: Activity) {

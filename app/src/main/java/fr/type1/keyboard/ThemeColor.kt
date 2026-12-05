@@ -107,6 +107,24 @@ internal object ThemeColor {
 		return low
 	}
 
+	/**
+	 * Lowest lightness whose contrast with [text] is still at least [ratio].
+	 * [text] must be black: contrast then increases monotonically as L rises.
+	 */
+	fun minLightnessForContrast(h: Float, c: Float, ratio: Float): Float {
+		var low = 0f
+		var high = 1f
+		repeat(28) {
+			val middle = (low + high) / 2f
+			if (contrast(toColor(middle, c, h), BLACK) >= ratio) {
+				high = middle
+			} else {
+				low = middle
+			}
+		}
+		return high
+	}
+
 	fun blend(from: Int, to: Int, toWeight: Float): Int {
 		val weight = toWeight.coerceIn(0f, 1f)
 		return Color.rgb(
