@@ -1,8 +1,18 @@
 //! Korean daily-life fault-injection tests.
 //!
 //! The corpus is a set of cleaned dialogue turns from the Basic Korean
-//! Dictionary (see `data/NOTICE.md`). Every testable word is decomposed into
-//! its jamo, and faults are applied on the actual Sebeolsik key geometry.
+//! Dictionary (see `data/NOTICE.md`). Every corpus word is decomposed into its
+//! jamo; words that are known to the dictionary and typeable on the layout go
+//! through fault injection on the actual Sebeolsik key geometry.
+//!
+//! Words are deliberately not filtered against the dictionary or the layout.
+//! Unknown words and untypeable words stay in the corpus data and are reported
+//! by `word_failure_report`, alongside known words whose typos were not brought
+//! back into the suggestion window:
+//!
+//! ```text
+//! cargo test --release --test korean_daily_faults -- --ignored --exact word_failure_report --nocapture
+//! ```
 //!
 //! The exhaustive layers are intentionally `#[ignore]`d. Run the fast smoke
 //! test with:
@@ -34,12 +44,151 @@ const DOUBLE_WORDS: usize = 300;
 const TRIPLE_WORDS: usize = 200;
 const OTHER_WORDS: usize = 100;
 
+/// Words printed per section by `word_failure_report`.
+const REPORT_WORDS: usize = 200;
+/// Known words sampled for the correction-miss part of the report.
+const REPORT_KNOWN_WORDS: usize = 1_000;
+/// Maximum sentence context stored per corpus word.
+const REPORT_SAMPLE_CHARS: usize = 140;
+
 #[derive(Debug)]
 struct WordCase {
 	text: String,
 	jamo: Vec<char>,
 	log_freq: f32,
 	generated: bool,
+	/// The word has an entry in the shipped dictionary.
+	known: bool,
+	/// Every jamo can be produced on the Sebeolsik layout.
+	typeable: bool,
+	/// Jamo with no key on the layout, sorted and deduplicated.
+	missing_jamo: Vec<char>,
+	/// Number of occurrences in the corpus.
+	count: usize,
+	/// First corpus line containing the word, truncated for the report.
+	sample: String,
+}
+
+#[derive(Default)]
+struct CorpusSummary {
+	lines: usize,
+	tokens: usize,
+	hangul_tokens: usize,
+	non_hangul_tokens: usize,
+	distinct_words: usize,
+	known: usize,
+	unknown: usize,
+	typeable: usize,
+	untypeable: usize,
+	short: usize,
+	fault_cases: usize,
+}
+
+struct CorpusData {
+	cases: Vec<WordCase>,
+	summary: CorpusSummary,
+}
+
+static CORPUS_DATA: OnceLock<CorpusData> = OnceLock::new();
+
+fn corpus_data() -> &'static CorpusData {
+	CORPUS_DATA.get_or_init(|| {
+		let mut summary = CorpusSummary::default();
+		let mut words: BTreeMap<String, (usize, String)> = BTreeMap::new();
+
+		for line in CORPUS.lines() {
+			summary.lines += 1;
+			let sample: String = line.trim().chars().take(REPORT_SAMPLE_CHARS).collect();
+			for token in line.split_whitespace() {
+				summary.tokens += 1;
+				match clean_token(token) {
+					Some(word) => {
+						summary.hangul_tokens += 1;
+						let entry = (
+							words
+							. entry(word.to_string())
+							. or_insert_with(|| (0, sample.clone()))
+						);
+						entry.0 += 1;
+					}
+					None => summary.non_hangul_tokens += 1,
+				}
+			}
+		}
+
+		let layout = layout_model();
+		let mut cases = Vec::with_capacity(words.len());
+		for (word, (count, sample)) in words {
+			let entry = dictionary::KOREAN.exact(&word);
+			let jamo = hangul::decompose_keystrokes(&word);
+			let mut missing_jamo: Vec<char> = (
+				jamo
+				. iter()
+				. copied()
+				. filter(|jamo| !layout.by_jamo.contains_key(jamo))
+				. collect()
+			);
+			missing_jamo.sort_unstable();
+			missing_jamo.dedup();
+			let typeable = !jamo.is_empty() && missing_jamo.is_empty();
+			let known = entry.is_some();
+			let log_freq = entry.map(|entry| entry.log_freq).unwrap_or(0.0);
+			let generated = (
+				entry
+				. is_some_and(|entry| entry.flags & dictionary::GENERATED != 0)
+			);
+
+			summary.distinct_words += 1;
+			if known {
+				summary.known += 1;
+			} else {
+				summary.unknown += 1;
+			}
+			if typeable {
+				summary.typeable += 1;
+			} else {
+				summary.untypeable += 1;
+			}
+			if word.chars().count() < 2 {
+				summary.short += 1;
+			}
+
+			cases.push(WordCase {
+				text: word,
+				jamo,
+				log_freq,
+				generated,
+				known,
+				typeable,
+				missing_jamo,
+				count,
+				sample,
+			});
+		}
+		summary.fault_cases = (
+			cases
+			. iter()
+			. filter(|case| case.known && case.typeable && case.text.chars().count() >= 2)
+			. count()
+		);
+
+		CorpusData { cases, summary }
+	})
+}
+
+fn all_cases() -> &'static [WordCase] {
+	&corpus_data().cases
+}
+
+fn corpus_summary() -> &'static CorpusSummary {
+	&corpus_data().summary
+}
+
+fn fault_cases() -> Vec<&'static WordCase> {
+	all_cases()
+	. iter()
+	. filter(|case| case.known && case.typeable && case.text.chars().count() >= 2)
+	. collect()
 }
 
 fn is_hangul_word(text: &str) -> bool {
@@ -48,78 +197,23 @@ fn is_hangul_word(text: &str) -> bool {
 
 fn is_typed_text(text: &str) -> bool {
 	text.chars()
-		.all(|c| hangul::is_syllable(c) || hangul::is_jamo(c))
+	. all(|c| hangul::is_syllable(c) || hangul::is_jamo(c))
 }
 
 fn clean_token(token: &str) -> Option<&str> {
 	let token = token.trim_matches(|c: char| {
 		matches!(
 			c,
-			'.' | ','
-				| '!'
-				| '?'
-				| '~'
-				| '…'
-				| '·'
-				| '"'
-				| '\''
-				| '('
-				| ')'
-				| '['
-				| ']'
-				| '{'
-				| '}'
-				| '<'
-				| '>'
-				| ':'
-				| ';'
-				| '“'
-				| '”'
-				| '‘'
-				| '’'
+			| '.' | ',' | '!' | '?' | ':' | ';'
+			| '~' | '…' | '·'
+			| '"' | '“' | '”' | '‘' | '’' | '\''
+			| '(' | ')' | '[' | ']' | '{' | '}' | '<' | '>'
 		)
 	});
 	if token.is_empty() {
 		return None;
 	}
 	is_hangul_word(token).then_some(token)
-}
-
-fn all_cases() -> &'static [WordCase] {
-	static CASES: OnceLock<Vec<WordCase>> = OnceLock::new();
-	CASES.get_or_init(|| {
-		let mut words = BTreeSet::new();
-		for line in CORPUS.lines() {
-			for token in line.split_whitespace() {
-				if let Some(word) = clean_token(token) {
-					if word.chars().count() >= 2 {
-						words.insert(word.to_string());
-					}
-				}
-			}
-		}
-
-		let layout = layout_model();
-		let mut cases = Vec::new();
-		for word in words {
-			let Some(entry) = dictionary::KOREAN.exact(&word) else {
-				continue;
-			};
-			let log_freq = entry.log_freq;
-			let generated = entry.flags & dictionary::GENERATED != 0;
-			let jamo = hangul::decompose_keystrokes(&word);
-			if jamo.is_empty() || jamo.iter().any(|jamo| !layout.by_jamo.contains_key(jamo)) {
-				continue;
-			}
-			cases.push(WordCase {
-				text: word,
-				jamo,
-				log_freq,
-				generated,
-			});
-		}
-		cases
-	})
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -185,7 +279,13 @@ fn sample_in_band_form(
 ) -> Vec<&'static WordCase> {
 	let mut cases: Vec<&WordCase> = all_cases()
 		. iter()
-		. filter(|case| Band::of(case.log_freq) == band && case.generated == generated)
+		. filter(|case| {
+			case.known
+			&& case.typeable
+			&& case.text.chars().count() >= 2
+			&& Band::of(case.log_freq) == band
+			&& case.generated == generated
+		})
 		. collect();
 	cases.sort_by(|a, b| {
 		a.jamo
@@ -198,8 +298,8 @@ fn sample_in_band_form(
 	}
 	let step = cases.len() as f64 / count as f64;
 	(0..count)
-		. map(|index| cases[(index as f64 * step) as usize])
-		. collect()
+	. map(|index| cases[(index as f64 * step) as usize])
+	. collect()
 }
 
 fn sample_by_band(total: usize) -> Vec<&'static WordCase> {
@@ -674,10 +774,12 @@ fn check_variant(profile: &Profile, case: &WordCase, typed: String, stats: &mut 
 
 	let suggestion = profile.suggest(&typed);
 	let limit = suggestion_limit(&case.text);
-	let rank = suggestion
+	let rank = (
+		suggestion
 		. candidates
 		. iter()
-		. position(|candidate| candidate.text == case.text);
+		. position(|candidate| candidate.text == case.text)
+	);
 	stats.total += 1;
 	let band = Band::of(case.log_freq);
 	let form = Form::of(case.generated);
@@ -739,15 +841,45 @@ fn run_random(
 
 #[test]
 fn corpus_and_fault_model_are_complete() {
+	let summary = corpus_summary();
 	let cases = all_cases();
+	let fault_cases = fault_cases();
 	assert!(
 		CORPUS.lines().count() >= 19_000,
 		"corpus has only {} lines",
 		CORPUS.lines().count()
 	);
-	assert!(cases.len() >= 10_000, "only {} dictionary words", cases.len());
-	let jamo: usize = cases.iter().map(|case| case.jamo.len()).sum();
+	assert_eq!(summary.distinct_words, cases.len());
+	assert_eq!(summary.known + summary.unknown, summary.distinct_words);
+	assert_eq!(summary.typeable + summary.untypeable, summary.distinct_words);
+	assert_eq!(
+		summary.hangul_tokens + summary.non_hangul_tokens,
+		summary.tokens,
+		"corpus tokens must be either Hangul words or counted as non-Hangul"
+	);
+	assert!(
+		fault_cases.len() >= 10_000,
+		"only {} known, typeable words",
+		fault_cases.len()
+	);
+	assert_eq!(summary.fault_cases, fault_cases.len());
+	assert!(cases.len() >= fault_cases.len());
+	let jamo: usize = fault_cases.iter().map(|case| case.jamo.len()).sum();
 	assert!(jamo >= 75_000, "only {jamo} jamo");
+
+	println!(
+		"corpus: {} lines, {} tokens ({} Hangul, {} non-Hangul), {} distinct words ({} known, {} unknown), {} typeable, {} untypeable, {} fault cases",
+		summary.lines,
+		summary.tokens,
+		summary.hangul_tokens,
+		summary.non_hangul_tokens,
+		summary.distinct_words,
+		summary.known,
+		summary.unknown,
+		summary.typeable,
+		summary.untypeable,
+		summary.fault_cases
+	);
 
 	let layout = layout_model();
 	assert_eq!(layout.ring_a.len(), layout.by_jamo.len());
@@ -756,7 +888,7 @@ fn corpus_and_fault_model_are_complete() {
 	for (jamo, neighbors) in &layout.ring_a {
 		assert!(!neighbors.is_empty(), "{jamo:?} has no adjacent key");
 	}
-	for case in cases.iter().take(1_000) {
+	for case in fault_cases.iter().take(1_000) {
 		for jamo in &case.jamo {
 			assert!(
 				layout.by_jamo.contains_key(jamo),
@@ -825,9 +957,9 @@ fn daily_fault_smoke() {
 
 fn sample_matrix_words() -> usize {
 	std::env::var("KOREAN_FAULT_SAMPLE")
-		. ok()
-		. and_then(|value| value.parse().ok())
-		. unwrap_or(SAMPLE_WORDS)
+	. ok()
+	. and_then(|value| value.parse().ok())
+	. unwrap_or(SAMPLE_WORDS)
 }
 
 #[test]
@@ -934,7 +1066,7 @@ fn sample_matrix() {
 #[ignore = "hours: exhaustive single-key matrix, ring A"]
 fn exhaustive_single_ring_a() {
 	let profile = Profile::from_ids("sebeolsik", &["ko"]).unwrap();
-	let cases: Vec<&WordCase> = all_cases().iter().collect();
+	let cases = fault_cases();
 	let stats = run(&profile, &cases, |case| single_faults(case, Ring::A));
 	stats.report("exhaustive single-key ring A");
 	// Report-only: the full sweep sets the baseline for a future gate.
@@ -945,7 +1077,7 @@ fn exhaustive_single_ring_a() {
 #[ignore = "hours: exhaustive single-key matrix, ring B"]
 fn exhaustive_single_ring_b() {
 	let profile = Profile::from_ids("sebeolsik", &["ko"]).unwrap();
-	let cases: Vec<&WordCase> = all_cases().iter().collect();
+	let cases = fault_cases();
 	let stats = run(&profile, &cases, |case| single_faults(case, Ring::B));
 	stats.report("exhaustive single-key ring B");
 	// Report-only: the full sweep sets the baseline for a future gate.
@@ -956,7 +1088,7 @@ fn exhaustive_single_ring_b() {
 #[ignore = "hours: exhaustive uniform drift"]
 fn exhaustive_drift() {
 	let profile = Profile::from_ids("sebeolsik", &["ko"]).unwrap();
-	let cases: Vec<&WordCase> = all_cases().iter().collect();
+	let cases = fault_cases();
 	let stats = run(&profile, &cases, |case| layout_model().drift(case));
 	stats.report("exhaustive uniform drift");
 	// Report-only: uniform drift is a stress test, not a gate.
@@ -967,7 +1099,7 @@ fn exhaustive_drift() {
 #[ignore = "hours: exhaustive random multi-fault sweep"]
 fn exhaustive_random() {
 	let profile = Profile::from_ids("sebeolsik", &["ko"]).unwrap();
-	let cases: Vec<&WordCase> = all_cases().iter().collect();
+	let cases = fault_cases();
 	for (index, probability) in RANDOM_PROBABILITIES.iter().enumerate() {
 		let stats = run_random(&profile, &cases, *probability, 200 + index as u64);
 		stats.report(&format!("exhaustive random p={probability:.1}"));
@@ -1010,5 +1142,152 @@ fn exhaustive_other_faults() {
 		stats.report(label);
 		// Report-only: these channels set the baseline for a future gate.
 		stats.assert_rate(label, 0.0);
+	}
+}
+
+fn report_known_words() -> usize {
+	std::env::var("KOREAN_REPORT_KNOWN")
+	. ok()
+	. and_then(|value| value.parse().ok())
+	. unwrap_or(REPORT_KNOWN_WORDS)
+}
+
+/// Print the words behind the pass/fail statistics: unknown dictionary
+/// candidates, untypeable words, and known words whose single-key typos never
+/// reached the suggestion window.
+#[test]
+#[ignore = "report: prints corpus words the keyboard fails to correct or suggest"]
+fn word_failure_report() {
+	let profile = Profile::from_ids("sebeolsik", &["ko"]).unwrap();
+	let summary = corpus_summary();
+	let cases = all_cases();
+
+	println!("corpus lines: {}", summary.lines);
+	println!(
+		"tokens: {} ({} Hangul, {} non-Hangul)",
+		summary.tokens, summary.hangul_tokens, summary.non_hangul_tokens
+	);
+	println!(
+		"distinct words: {} ({} known, {} unknown)",
+		summary.distinct_words, summary.known, summary.unknown
+	);
+	println!(
+		"typeable: {} ({} untypeable), one syllable: {}",
+		summary.typeable, summary.untypeable, summary.short
+	);
+	println!(
+		"fault cases (known, typeable, at least two syllables): {}",
+		summary.fault_cases
+	);
+
+	let mut unknown: Vec<&WordCase> = (
+		cases
+		. iter()
+		. filter(|case| !case.known && case.typeable)
+		. collect()
+	);
+	unknown.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.text.cmp(&b.text)));
+	println!("\n== unknown typeable words: {} ==", unknown.len());
+	for case in unknown.iter().take(REPORT_WORDS) {
+		let suggestion = profile.suggest(&case.text);
+		let top = (
+			suggestion
+			. candidates
+			. first()
+			. map(|candidate| candidate.text.as_str())
+			. unwrap_or("-")
+		);
+		let false_correction = suggestion.apply && top != case.text.as_str();
+		println!(
+			"UNKNOWN\t{}\tcount={}\tapply={}\ttop={}\tfalse_correction={}\tsample={}",
+			case.text, case.count, suggestion.apply, top, false_correction, case.sample
+		);
+	}
+
+	let mut untypeable: Vec<&WordCase> = (
+		cases
+		. iter()
+		. filter(|case| !case.typeable)
+		. collect()
+	);
+	untypeable.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.text.cmp(&b.text)));
+	println!("\n== untypeable words: {} ==", untypeable.len());
+	for case in untypeable.iter().take(REPORT_WORDS) {
+		let suggestion = profile.suggest(&case.text);
+		let top = (
+			suggestion
+			. candidates
+			. first()
+			. map(|candidate| candidate.text.as_str())
+			. unwrap_or("-")
+		);
+		println!(
+			"UNTYPEABLE\t{}\tcount={}\tknown={}\tmissing={:?}\tapply={}\ttop={}\tsample={}",
+			case.text, case.count, case.known, case.missing_jamo, suggestion.apply, top, case.sample
+		);
+	}
+
+	let mut known = sample_by_band(report_known_words());
+	let short_known: Vec<&WordCase> = (
+		cases
+		. iter()
+		. filter(|case| {
+			case.known && case.typeable && case.text.chars().count() < 2
+		})
+		. collect()
+	);
+	if !short_known.is_empty() {
+		println!(
+			"\nknown one-syllable words added to the correction sample: {}",
+			short_known.len()
+		);
+		known.extend(short_known);
+	}
+	println!(
+		"known words in correction sample: {} (set KOREAN_REPORT_KNOWN to change the banded sample)",
+		known.len()
+	);
+	let mut misses = Vec::new();
+	for case in known {
+		let mut attempts = 0usize;
+		let mut hits = 0usize;
+		let mut best_rank: Option<usize> = None;
+		for typed in single_faults(case, Ring::A) {
+			if typed == case.text || !is_typed_text(&typed) || typed.chars().count() < 2 {
+				continue;
+			}
+			if dictionary::KOREAN.exact(&typed).is_some() {
+				continue;
+			}
+			attempts += 1;
+			let suggestion = profile.suggest(&typed);
+			let limit = suggestion_limit(&case.text);
+			let rank = (
+				suggestion
+				. candidates
+				. iter()
+				. position(|candidate| candidate.text == case.text)
+			);
+			if rank.is_some_and(|rank| rank < limit) {
+				hits += 1;
+			}
+			if let Some(rank) = rank {
+				best_rank = Some(best_rank.map_or(rank, |best| best.min(rank)));
+			}
+		}
+		if attempts > 0 && hits < attempts {
+			misses.push((case, attempts, hits, best_rank));
+		}
+	}
+	misses.sort_by(|a, b| b.0.count.cmp(&a.0.count).then_with(|| a.0.text.cmp(&b.0.text)));
+	println!(
+		"\n== known words with missed single-key typos: {} ==",
+		misses.len()
+	);
+	for (case, attempts, hits, best_rank) in misses.iter().take(REPORT_WORDS) {
+		println!(
+			"KNOWN_MISS\t{}\tcount={}\tattempts={}\thits={}\tbest_rank={:?}\tsample={}",
+			case.text, case.count, attempts, hits, best_rank, case.sample
+		);
 	}
 }
