@@ -9,7 +9,7 @@
 	<string name="setup_subtitle">Un clavier qui tient sur une seule ligne</string>
 	<string name="setup_step_enable">1. Activer Type1 dans les paramètres</string>
 	<string name="setup_step_select">2. Choisir Type1 comme clavier</string>
-	<string name="behaviour_hint">Appuyez longuement sur une lettre pour les accents. Appuyez longuement sur une suggestion pour en voir davantage. Glissez le long de la ligne de lettres pour corriger avant de relâcher.</string>
+	<string name="behaviour_hint">Appuyez longuement sur une lettre pour les accents. Appuyez longuement sur une suggestion pour en voir davantage. Glissez le long de la ligne de lettres pour corriger avant de relâcher. Faites glisser la poignée à côté de Maj vers le haut ou le bas pour déployer ou compacter la bande de lettres.</string>
 	<string name="setup_demo_hint">Essayez le clavier ici…</string>
 	<string name="setup_space_cursor">Glisser sur l\'espace pour déplacer le curseur</string>
 	<string name="setup_backspace_hold">Appui long sur ⌫</string>
@@ -20,9 +20,12 @@
 	<string name="setup_swipe_value">%1$d dp par caractère</string>
 	<string name="setup_swipe_hint">Plus la valeur est petite, plus le curseur avance vite. S\'applique au glissement sur l\'espace et à la sélection avec ⌫.</string>
 	<string name="setup_suggestion_height">Hauteur de la rangée de suggestions</string>
-	<string name="setup_letter_height">Hauteur de la rangée de lettres</string>
+	<string name="setup_letter_height_compact">Hauteur des lettres (mode compact)</string>
+	<string name="setup_letter_height_expanded">Hauteur des lettres (mode étendu)</string>
 	<string name="setup_utility_height">Hauteur de la rangée d\'espace</string>
 	<string name="setup_height_value">%1$d dp</string>
+	<string name="keyboard_expand">Déployer le clavier</string>
+	<string name="keyboard_compact">Compacter le clavier</string>
 	<string name="dictionary_credit">Dictionnaires : Lexique 3.83 (CC BY-SA 4.0) — lexique.org · wordfreq (CC BY-SA 4.0) — github.com/rspeer/wordfreq</string>
 
 	<string name="settings_behaviour">Comportement</string>
@@ -31,11 +34,11 @@
 	<string name="settings_setup_summary">Activez Type1 et choisissez-le comme clavier.</string>
 	<string name="settings_profiles_summary">Disposition et langues de chaque profil.</string>
 	<string name="settings_behaviour_summary">Glissement de l\'espace, appui long sur ⌫ et sensibilité.</string>
-	<string name="settings_appearance_summary">Hauteurs des rangées de suggestions, de lettres et d\'espace.</string>
+	<string name="settings_appearance_summary">Hauteurs des suggestions, des lettres (compact et étendu) et de l\'espace.</string>
 	<string name="settings_about_summary">Licences et crédits des dictionnaires.</string>
 	<string name="settings_personal_dictionary">Dictionnaire personnel</string>
 	<string name="settings_personal_dictionary_summary">Gérer les mots personnalisés d\'Android.</string>
-	<string name="settings_appearance_hint">Réglez la hauteur des rangées de suggestions, de lettres et d\'espace.</string>
+	<string name="settings_appearance_hint">Réglez la hauteur des suggestions, des lettres (compact et étendu) et de l\'espace.</string>
 	<string name="settings_licenses">Licences</string>
 	<string name="settings_license_lexique">Lexique 3.83 — CC BY-SA 4.0</string>
 	<string name="settings_license_wordfreq">wordfreq — CC BY-SA 4.0</string>

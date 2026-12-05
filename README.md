@@ -28,6 +28,9 @@ strip and release on the letter you want.
   shift/auto-caps is active). AZERTY is the default. A Sebeolsik Final layout
   puts the Korean jamo on the same line; shift types the tense consonants and
   `ㅒ`/`ㅖ`, which are also available from the base key's long-press popup.
+  Drag up on the grip next to shift (or on shift itself) to expand the letter
+  band into the standard three rows; drag down to return to the one-line band.
+  This applies to Sebeolsik as well.
 - Profiles pair a layout with one or more languages. They are created in
   **Keyboard profiles** (main settings → Keyboard profiles; *Profils de clavier*
   in French): the layout comes from a dropdown and the languages are toggles
@@ -38,7 +41,7 @@ strip and release on the letter you want.
   - **Setup** — enable Type1 and choose it as the current keyboard.
   - **Keyboard profiles** — create, edit, select and delete profiles.
   - **Behaviour** — spacebar drag, long-press backspace and swipe sensitivity.
-  - **Appearance** — suggestion, letter and space row heights.
+  - **Appearance** — suggestion, compact/expanded letter and space row heights.
   - **About** — dictionary credits and clickable GPL/CC BY-SA notices.
 
   A final **Personal dictionary** row opens Android’s system user-dictionary
@@ -227,6 +230,12 @@ it workable. Three things compensate:
   `vcqhdndpdhv` → `franchement` applies, while `bodjmur` → `bonjour` remains a
   suggestion.
 
+For names, URLs and other strings that autocorrect cannot rescue, the letter
+band can be expanded into the standard three rows by dragging up on the grip
+beside shift (or on shift itself). Dragging down returns to one line. The mode
+stays until it is toggled again; the expanded row height is set separately in
+**Appearance**.
+
 Layout and language are data, not code: `core/src/layout.rs` lists the AZERTY,
 QWERTY and Sebeolsik letters in physical column order with a `row` index (0 top,
 1 home, 2 bottom), each language owns its dictionary in `core/src/language.rs`,
@@ -238,13 +247,19 @@ stored in preferences, so no combination list is hard-coded.
 
 ## Sizing
 
-The three bands are 38 dp (suggestions), 56 dp (letters) and 36–72 dp
+The three bands are 38 dp (suggestions), 56 dp (compact letters) and 36–72 dp
 (utilities, 48 dp by default),
 plus 3 dp gaps: **154 dp** total by default. On a 411 dp-wide phone a letter is
-~12.5 dp wide; on 360 dp it is ~11 dp. Tuning knobs:
+~12.5 dp wide; on 360 dp it is ~11 dp.
 
-- the default row heights and their ranges in `KeyboardView.kt` and `Prefs.kt`,
-- the `rowOffset` values (±7 dp) in `KeyboardView.kt`,
+The expanded layout keeps the suggestion and utility bands and replaces the
+letter band with three rows. At the default 48 dp row height it is about
+**248 dp** tall, with ~38 dp-wide keys on a 411 dp phone. Tuning knobs:
+
+- the default row heights and their ranges in `KeyboardView.kt` and `Prefs.kt`
+  (compact 44–80 dp, expanded 36–64 dp),
+- the `rowOffset` values (±7 dp) for the compact label offsets in
+  `KeyboardView.kt`,
 - letter order, row indices and utility weights in `core/src/layout.rs`,
 - the active languages and layout in `core/src/profile.rs`,
 - `MIN_SCORE`, `RATE_WEIGHT`, `STEP_WEIGHT`, `KNOWN_KEEP_BONUS`,

@@ -8,6 +8,7 @@ Baseline of what mainstream Android keyboards offer, and where Type1 stands.
 - [x] Shift, caps lock (tap twice; a bar under the arrow marks the lock)
 - [x] Multi-touch rollover: overlapping presses are committed in down order
 - [x] AZERTY and QWERTY, all 26 letters on one line (column order, row-based vertical offsets)
+- [x] Drag the grip beside shift (or shift itself) up/down to expand the letter band into three rows and back; separate compact and expanded row-height settings
 - [x] Sebeolsik Final for Korean, with jamo composition and shift for tense consonants
 - [x] Long-press popup for Korean shift variants (`ㅅ` → `ㅆ`, `ㄱ` → `ㄲ`, ...)
 - [x] Alternates via long-press (accents, the period's symbol set, `0`–`9` on the page key)

@@ -9,7 +9,7 @@
 	<string name="setup_subtitle">A keyboard that fits on one line</string>
 	<string name="setup_step_enable">1. Enable Type1 in settings</string>
 	<string name="setup_step_select">2. Choose Type1 as your keyboard</string>
-	<string name="behaviour_hint">Long-press a letter for accents. Long-press a suggestion for more suggestions. Drag along the letter row to correct before lifting.</string>
+	<string name="behaviour_hint">Long-press a letter for accents. Long-press a suggestion for more suggestions. Drag along the letter row to correct before lifting. Drag the grip beside shift up or down to expand or compact the letter band.</string>
 	<string name="setup_demo_hint">Try the keyboard here…</string>
 	<string name="setup_space_cursor">Drag on the spacebar to move the cursor</string>
 	<string name="setup_backspace_hold">Long-press ⌫</string>
@@ -20,9 +20,12 @@
 	<string name="setup_swipe_value">%1$d dp per character</string>
 	<string name="setup_swipe_hint">The smaller the value, the faster the cursor moves. Applies to dragging the spacebar and selecting with ⌫.</string>
 	<string name="setup_suggestion_height">Suggestion row height</string>
-	<string name="setup_letter_height">Letter row height</string>
+	<string name="setup_letter_height_compact">Letter row height (compact mode)</string>
+	<string name="setup_letter_height_expanded">Letter row height (expanded mode)</string>
 	<string name="setup_utility_height">Space row height</string>
 	<string name="setup_height_value">%1$d dp</string>
+	<string name="keyboard_expand">Expand keyboard</string>
+	<string name="keyboard_compact">Compact keyboard</string>
 	<string name="dictionary_credit">Dictionaries: Lexique 3.83 (CC BY-SA 4.0) — lexique.org · wordfreq (CC BY-SA 4.0) — github.com/rspeer/wordfreq</string>
 
 	<string name="settings_behaviour">Behaviour</string>
@@ -31,11 +34,11 @@
 	<string name="settings_setup_summary">Enable Type1 and choose it as your keyboard.</string>
 	<string name="settings_profiles_summary">Layout and languages for each profile.</string>
 	<string name="settings_behaviour_summary">Space drag, backspace hold and swipe sensitivity.</string>
-	<string name="settings_appearance_summary">Suggestion, letter and space row heights.</string>
+	<string name="settings_appearance_summary">Suggestion, letter (compact and expanded) and space row heights.</string>
 	<string name="settings_about_summary">Licenses and dictionary credits.</string>
 	<string name="settings_personal_dictionary">Personal dictionary</string>
 	<string name="settings_personal_dictionary_summary">Manage custom words stored by Android.</string>
-	<string name="settings_appearance_hint">Adjust the suggestion, letter and space row heights.</string>
+	<string name="settings_appearance_hint">Adjust the suggestion, letter (compact and expanded) and space row heights.</string>
 	<string name="settings_licenses">Licenses</string>
 	<string name="settings_license_lexique">Lexique 3.83 — CC BY-SA 4.0</string>
 	<string name="settings_license_wordfreq">wordfreq — CC BY-SA 4.0</string>

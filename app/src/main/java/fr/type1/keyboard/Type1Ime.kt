@@ -34,6 +34,7 @@ class Type1Ime : InputMethodService(), KeyboardView.Listener {
 	private var personalDictionaryObserver: ContentObserver? = null
 	private var keyboardView: KeyboardView? = null
 	private var currentPackage: String? = null
+	private var expanded = false
 	private var selectAnchor = -1
 	private var selectWidth = 0
 	private var lastActionAt = 0L
@@ -100,6 +101,7 @@ class Type1Ime : InputMethodService(), KeyboardView.Listener {
 		view.listener = this
 		view.applyPalette(ThemeManager.palette(this, currentPackage))
 		applyPreferences(view)
+		view.setExpanded(expanded, animate = false)
 		applyProfile()
 		view.setOnApplyWindowInsetsListener { _, insets ->
 			view.setBottomInset(navigationBarHeight(insets))
@@ -118,6 +120,7 @@ class Type1Ime : InputMethodService(), KeyboardView.Listener {
 		view.setSwipeSensitivity(Prefs.swipeSensitivity(this))
 		view.setSuggestionRowHeight(Prefs.suggestionRowHeight(this))
 		view.setLetterRowHeight(Prefs.letterRowHeight(this))
+		view.setExpandedLetterRowHeight(Prefs.expandedLetterRowHeight(this))
 		view.setUtilityRowHeight(Prefs.utilityRowHeight(this))
 	}
 
@@ -148,6 +151,7 @@ class Type1Ime : InputMethodService(), KeyboardView.Listener {
 		// window directly as well.
 		applyNavigationInset()
 		keyboardView?.let { applyPreferences(it) }
+		keyboardView?.setExpanded(expanded, animate = false)
 		selectAnchor = -1
 		selectWidth = 0
 		applyProfile()
@@ -192,6 +196,10 @@ class Type1Ime : InputMethodService(), KeyboardView.Listener {
 		// The preference listener reconfigures the engine and refreshes the
 		// keyboard when the active profile changes.
 		Prefs.setActiveProfileId(this, next.id)
+	}
+
+	override fun onExpandedChanged(expanded: Boolean) {
+		this.expanded = expanded
 	}
 
 	override fun onEmoji(emoji: String) {

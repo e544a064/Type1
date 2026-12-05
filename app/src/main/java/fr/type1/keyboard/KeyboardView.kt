@@ -1,5 +1,8 @@
 package fr.type1.keyboard
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
@@ -22,6 +25,7 @@ import android.view.View
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeProvider
+import android.view.animation.DecelerateInterpolator
 import android.widget.PopupWindow
 import fr.type1.keyboard.core.KeyboardController
 import fr.type1.keyboard.model.KeyAction
@@ -56,6 +60,8 @@ class KeyboardView(
 		fun onOpenSettings()
 		/** Grapheme-cluster room left and right of the caret for a spacebar drag. */
 		fun onSpaceDragStart(): Pair<Int, Int>
+		/** The compact/expanded layout mode changed. */
+		fun onExpandedChanged(expanded: Boolean)
 	}
 
 	var listener: Listener? = null
@@ -78,14 +84,24 @@ class KeyboardView(
 
 	private var suggestionHeight = dp(Prefs.DEFAULT_SUGGESTION_HEIGHT.toFloat())
 	private var letterHeight = dp(Prefs.DEFAULT_LETTER_HEIGHT.toFloat())
+	private var expandedLetterHeight = dp(Prefs.DEFAULT_EXPANDED_LETTER_HEIGHT.toFloat())
 	private var utilityHeight = dp(Prefs.DEFAULT_UTILITY_HEIGHT.toFloat())
 	private val bandGap = dp(3f)
 	private val padding = dp(3f)
 	private val corner = dp(8f)
 
+	private var expanded = false
+	private var expandedFraction = 0f
+	private var animating = false
+	private var expandAnimator: ValueAnimator? = null
+
 	private val suggestionTop get() = padding
 	private val letterTop get() = padding + suggestionHeight + bandGap
-	private val utilityTop get() = letterTop + letterHeight + bandGap
+	private val letterBandHeight: Float
+		get() = letterHeight + (expandedBandHeight - letterHeight) * expandedFraction
+	private val expandedBandHeight: Float
+		get() = expandedLetterHeight * 3f + bandGap * 2f
+	private val utilityTop get() = letterTop + letterBandHeight + bandGap
 	private val contentHeight: Float get() = utilityTop + utilityHeight + padding
 
 	/** Height of the system navigation bar overlapping the IME window. */
@@ -94,9 +110,17 @@ class KeyboardView(
 
 	private val stripLeft = RectF()
 	private val stripRight = RectF()
+	private val gripRect = RectF()
 	private val suggestionRects = ArrayList<RectF>()
 	private val letterRects = ArrayList<RectF>()
-	private var letterTextSize = dp(16f)
+	private val compactRects = ArrayList<RectF>()
+	private val expandedRects = ArrayList<RectF>()
+	private val rowPrevious = HashMap<Int, Int>()
+	private val rowNext = HashMap<Int, Int>()
+	private var suggestionsLeft = 0f
+	private var suggestionsRight = 0f
+	private var compactLetterTextSize = dp(16f)
+	private var expandedLetterTextSize = dp(16f)
 	private val utilityRects = ArrayList<RectF>()
 	private var altPopup: PopupWindow? = null
 	private var altPopupView: AltView? = null
@@ -110,6 +134,9 @@ class KeyboardView(
 	private var pressedUtility = -1
 	private var pressedSuggestion = -1
 	private var pressedStrip = -1
+	private var pressedGrip = false
+	private var layoutDragging = false
+	private var layoutDragStartY = 0f
 	private var downUtility = -1
 	private var downStrip = -1
 	private var downBackspace = false
@@ -147,6 +174,7 @@ class KeyboardView(
 
 	private val loadingPaint = Paint(Paint.ANTI_ALIAS_FLAG)
 	private val morePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+	private val gripPaint = Paint(Paint.ANTI_ALIAS_FLAG)
 	private var moreNodeProvider: AccessibilityNodeProvider? = null
 	private var lastMoreCount = 0
 
@@ -370,11 +398,75 @@ class KeyboardView(
 		}
 	}
 
-	/** Height in dp of the letter row (44-80). */
+	/** Height in dp of the compact letter row (44-80). */
 	fun setLetterRowHeight(heightDp: Int) {
 		setRowHeight(letterHeight, heightDp, Prefs.LETTER_HEIGHT_RANGE) {
 			letterHeight = it
 		}
+	}
+
+	/** Height in dp of each letter row in the expanded layout (36-64). */
+	fun setExpandedLetterRowHeight(heightDp: Int) {
+		val height = dp(heightDp.coerceIn(Prefs.EXPANDED_LETTER_HEIGHT_RANGE).toFloat())
+		if (height == expandedLetterHeight) return
+		expandedLetterHeight = height
+		if (width > 0) model?.let { layoutBands(it) }
+		requestLayout()
+		invalidate()
+	}
+
+	/**
+	 * Switch between the compact one-line letter band and the expanded
+	 * three-row band. The expanded state is held by the IME service so it
+	 * survives view recreation.
+	 */
+	fun setExpanded(expanded: Boolean, animate: Boolean = false) {
+		if (this.expanded == expanded && !animating) return
+		val changed = this.expanded != expanded
+		this.expanded = expanded
+		if (changed) {
+			listener?.onExpandedChanged(expanded)
+			sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
+		}
+		val target = if (expanded) 1f else 0f
+		expandAnimator?.let {
+			it.removeAllListeners()
+			it.cancel()
+			expandAnimator = null
+		}
+		if (!animate || width == 0) {
+			expandedFraction = target
+			animating = false
+			model?.let { layoutBands(it) }
+			requestLayout()
+			invalidate()
+			return
+		}
+		animating = true
+		val animation = ValueAnimator.ofFloat(expandedFraction, target).apply {
+			duration = EXPAND_ANIM_MS
+			interpolator = DecelerateInterpolator()
+			addUpdateListener { value ->
+				expandedFraction = value.animatedValue as Float
+				model?.let { layoutBands(it) }
+				requestLayout()
+				invalidate()
+			}
+			addListener(object : AnimatorListenerAdapter() {
+				override fun onAnimationEnd(animation: Animator) {
+					if (expandAnimator !== animation) return
+					expandedFraction = target
+					animating = false
+					expandAnimator = null
+					model?.let { layoutBands(it) }
+					resetTouch()
+					requestLayout()
+					invalidate()
+				}
+			})
+		}
+		expandAnimator = animation
+		animation.start()
 	}
 
 	/** Height in dp of the bottom row holding the spacebar (36-72). */
@@ -414,12 +506,16 @@ class KeyboardView(
 
 		suggestionRects.clear()
 		val literal = row.stripIsLiteral
-		val suggestionsLeft = if (literal) {
-			padding + dp(4f)
-		} else {
-			stripLeft.right + dp(4f)
-		}
-		val suggestionsRight = stripRight.left - dp(4f)
+		val gripWidth = dp(GRIP_WIDTH_DP)
+		val gripLeft = if (literal) padding else stripLeft.right + dp(2f)
+		gripRect.set(
+			gripLeft,
+			suggestionTop,
+			gripLeft + gripWidth,
+			suggestionTop + suggestionHeight,
+		)
+		suggestionsLeft = gripRect.right + dp(4f)
+		suggestionsRight = stripRight.left - dp(4f)
 		val items = row.stripItems
 		if (items.isNotEmpty() && suggestionsRight > suggestionsLeft) {
 			val each = (suggestionsRight - suggestionsLeft) / items.size
@@ -436,26 +532,66 @@ class KeyboardView(
 
 	private fun layoutLetters(letters: List<LetterKey>) {
 		letterRects.clear()
+		compactRects.clear()
+		expandedRects.clear()
+		rowPrevious.clear()
+		rowNext.clear()
 		if (letters.isEmpty()) return
 		val available = width - padding * 2
 		if (available <= 0f) return
-		val each = available / letters.size
+
+		// Compact: all 26 letters on one line, as before.
+		val compactEach = available / letters.size
 		var x = padding
 		for (i in letters.indices) {
-			letterRects += RectF(x, letterTop, x + each, letterTop + letterHeight)
-			x += each
+			compactRects += RectF(x, letterTop, x + compactEach, letterTop + letterHeight)
+			x += compactEach
 		}
+		compactLetterTextSize = fitLetterTextSize(letters, compactEach - dp(1f))
 
-		// One size for the whole row, measured on the uppercase labels so it
-		// does not jump when shift toggles.
+		// Expanded: physical rows. The core lists letters in column order, so
+		// filtering by row preserves the left-to-right order inside each row.
+		val rows = Array(3) { ArrayList<Int>() }
+		for (i in letters.indices) {
+			rows[letters[i].row.coerceIn(0, 2)].add(i)
+		}
+		for (row in rows) {
+			for (position in row.indices) {
+				val index = row[position]
+				if (position > 0) rowPrevious[index] = row[position - 1]
+				if (position < row.size - 1) rowNext[index] = row[position + 1]
+			}
+		}
+		val maxCount = rows.maxOfOrNull { it.size }?.coerceAtLeast(1) ?: 1
+		val keyWidth = available / maxCount
+		expandedRects.addAll(List(letters.size) { RectF() })
+		for (row in 0..2) {
+			val indices = rows[row]
+			if (indices.isEmpty()) continue
+			val rowWidth = indices.size * keyWidth
+			val startX = padding + (available - rowWidth) / 2f
+			val top = letterTop + row * (expandedLetterHeight + bandGap)
+			for (position in indices.indices) {
+				val left = startX + position * keyWidth
+				expandedRects[indices[position]] =
+					RectF(left, top, left + keyWidth, top + expandedLetterHeight)
+			}
+		}
+		expandedLetterTextSize = fitLetterTextSize(letters, keyWidth - dp(1f))
+
+		letterRects.addAll(if (expanded) expandedRects else compactRects)
+	}
+
+	/** One text size for a row, measured on the uppercase labels. */
+	private fun fitLetterTextSize(letters: List<LetterKey>, maxWidth: Float): Float {
 		var size = dp(17f)
 		val minimum = dp(9f)
 		labelPaint.textSize = size
-		while (size > minimum && letters.any { labelPaint.measureText(it.label) > each - dp(1f) }) {
+		while (size > minimum && letters.any { labelPaint.measureText(it.label) > maxWidth }) {
 			size -= 0.5f
 			labelPaint.textSize = size
 		}
-		letterTextSize = size
+		return size
 	}
 
 	private fun layoutUtilities(keys: List<UtilityKey>) {
@@ -500,6 +636,7 @@ class KeyboardView(
 			drawStripKey(canvas, stripLeft, row.strip.getOrNull(0), 0, row.shift)
 		}
 		drawStripKey(canvas, stripRight, row.strip.getOrNull(1), 1, row.shift)
+		drawGrip(canvas)
 
 		if (row.loading && !row.stripIsLiteral) {
 			drawLoadingDots(canvas)
@@ -532,8 +669,8 @@ class KeyboardView(
 
 	/** Three pulsing dots in the suggestion strip while dictionaries load. */
 	private fun drawLoadingDots(canvas: Canvas) {
-		val left = stripLeft.right + dp(4f)
-		val right = stripRight.left - dp(4f)
+		val left = suggestionsLeft
+		val right = suggestionsRight
 		if (right <= left) return
 		val centerX = (left + right) / 2f
 		val centerY = suggestionTop + suggestionHeight / 2f
@@ -555,13 +692,53 @@ class KeyboardView(
 		}
 	}
 
+	/**
+	 * The drag handle between shift and the suggestions. Dragging up expands
+	 * the letter band; dragging down compacts it.
+	 */
+	private fun drawGrip(canvas: Canvas) {
+		if (gripRect.isEmpty) return
+		if (pressedGrip || layoutDragging) {
+			keyPaint.color = colors.pressed
+			keyPaint.alpha = if (layoutDragging) 190 else 120
+			canvas.drawRoundRect(
+				RectF(
+					gripRect.left + dp(1f),
+					gripRect.top + dp(1f),
+					gripRect.right - dp(1f),
+					gripRect.bottom - dp(1f),
+				),
+				dp(5f),
+				dp(5f),
+				keyPaint,
+			)
+			keyPaint.alpha = 255
+		}
+		gripPaint.color = colors.secondary
+		val centerX = gripRect.centerX()
+		val centerY = gripRect.centerY()
+		val radius = dp(1.6f)
+		val columnGap = dp(4.4f)
+		val rowGap = dp(3.8f)
+		for (row in -1..1) {
+			for (column in -1..1 step 2) {
+				canvas.drawCircle(
+					centerX + column * columnGap / 2f,
+					centerY + row * rowGap,
+					radius,
+					gripPaint,
+				)
+			}
+		}
+	}
+
 	/** One dot per hidden suggestion, capped at six, centred at the strip top. */
 	private fun drawMoreDots(canvas: Canvas, row: RowModel) {
 		val count = moreCount(row).coerceAtMost(MAX_MORE_DOTS)
 		if (count == 0) return
 		val radius = dp(1.5f)
 		val gap = dp(2f)
-		val centerX = (stripLeft.right + stripRight.left) / 2f
+		val centerX = (suggestionsLeft + suggestionsRight) / 2f
 		val y = suggestionTop + dp(2.5f) + radius
 		val cluster = count * radius * 2f + (count - 1) * gap
 		var x = centerX - cluster / 2f + radius
@@ -585,13 +762,32 @@ class KeyboardView(
 		val gap = dp(2f)
 		val cluster = count * radius * 2f + (count - 1) * gap
 		val boundsWidth = max(dp(48f), cluster)
-		val centerX = (stripLeft.right + stripRight.left) / 2f
+		val centerX = (suggestionsLeft + suggestionsRight) / 2f
 		out.set(
 			(centerX - boundsWidth / 2f).toInt(),
 			suggestionTop.toInt(),
 			(centerX + boundsWidth / 2f).toInt(),
 			(suggestionTop + dp(24f)).toInt(),
 		)
+		return true
+	}
+
+	private fun gripBounds(out: Rect) {
+		if (gripRect.isEmpty) {
+			out.setEmpty()
+			return
+		}
+		out.set(
+			gripRect.left.toInt(),
+			gripRect.top.toInt(),
+			gripRect.right.toInt(),
+			gripRect.bottom.toInt(),
+		)
+	}
+
+	/** TalkBack activation: dragging is not available, so toggle directly. */
+	private fun toggleExpandedFromAccessibility(): Boolean {
+		setExpanded(!expanded, animate = true)
 		return true
 	}
 
@@ -603,9 +799,8 @@ class KeyboardView(
 	}
 
 	/**
-	 * A virtual node for the dot rail. The dots are Canvas-only, so TalkBack
-	 * needs this node to discover that the popup has more suggestions. The
-	 * label uses the real count, even when the visual dots are capped at six.
+	 * Canvas-only controls need virtual nodes for TalkBack: the dot rail for
+	 * hidden suggestions and the drag grip for the expanded layout.
 	 */
 	override fun getAccessibilityNodeProvider(): AccessibilityNodeProvider? {
 		return moreNodeProvider ?: object : AccessibilityNodeProvider() {
@@ -613,9 +808,39 @@ class KeyboardView(
 				if (virtualViewId == AccessibilityNodeProvider.HOST_VIEW_ID) {
 					val info = AccessibilityNodeInfo.obtain(this@KeyboardView)
 					this@KeyboardView.onInitializeAccessibilityNodeInfo(info)
+					if (!this@KeyboardView.gripRect.isEmpty) {
+						info.addChild(this@KeyboardView, GRIP_NODE_ID)
+					}
 					if (this@KeyboardView.moreCount() > 0) {
 						info.addChild(this@KeyboardView, MORE_NODE_ID)
 					}
+					return info
+				}
+				if (virtualViewId == GRIP_NODE_ID) {
+					if (this@KeyboardView.gripRect.isEmpty) return null
+					val info = AccessibilityNodeInfo.obtain(this@KeyboardView, GRIP_NODE_ID)
+					info.packageName = this@KeyboardView.context.packageName
+					info.className = "android.widget.Button"
+					info.contentDescription = this@KeyboardView.context.getString(
+						if (this@KeyboardView.expanded) {
+							R.string.keyboard_compact
+						} else {
+							R.string.keyboard_expand
+						},
+					)
+					info.isEnabled = true
+					info.isFocusable = true
+					info.isClickable = true
+					info.isVisibleToUser = true
+					info.addAction(AccessibilityNodeInfo.ACTION_CLICK)
+					val parent = Rect()
+					this@KeyboardView.gripBounds(parent)
+					info.setBoundsInParent(parent)
+					val screen = Rect(parent)
+					val location = IntArray(2)
+					this@KeyboardView.getLocationOnScreen(location)
+					screen.offset(location[0], location[1])
+					info.setBoundsInScreen(screen)
 					return info
 				}
 				if (virtualViewId != MORE_NODE_ID) return null
@@ -650,6 +875,9 @@ class KeyboardView(
 				action: Int,
 				arguments: Bundle?,
 			): Boolean {
+				if (virtualViewId == GRIP_NODE_ID && action == AccessibilityNodeInfo.ACTION_CLICK) {
+					return this@KeyboardView.toggleExpandedFromAccessibility()
+				}
 				if (virtualViewId == MORE_NODE_ID && action == AccessibilityNodeInfo.ACTION_CLICK) {
 					return this@KeyboardView.openSuggestionPopup()
 				}
@@ -694,27 +922,80 @@ class KeyboardView(
 	}
 
 	private fun drawLetters(canvas: Canvas, row: RowModel) {
+		canvas.save()
+		canvas.clipRect(0f, letterTop, width.toFloat(), letterTop + letterBandHeight)
+		if (expandedFraction < 1f) {
+			drawLetterLayout(
+				canvas,
+				row,
+				compactRects,
+				compactLetterTextSize,
+				1f - expandedFraction,
+				compact = true,
+			)
+		}
+		if (expandedFraction > 0f) {
+			drawLetterLayout(
+				canvas,
+				row,
+				expandedRects,
+				expandedLetterTextSize,
+				expandedFraction,
+				compact = false,
+			)
+		}
+		canvas.restore()
+	}
+
+	private fun drawLetterLayout(
+		canvas: Canvas,
+		row: RowModel,
+		rects: List<RectF>,
+		textSize: Float,
+		alpha: Float,
+		compact: Boolean,
+	) {
+		if (alpha <= 0f) return
+		val highlight = !animating && ((compact && !expanded) || (!compact && expanded))
+		val previousKeyAlpha = keyPaint.alpha
 		for (i in row.letters.indices) {
-			val rect = letterRects.getOrNull(i) ?: continue
+			val rect = rects.getOrNull(i) ?: continue
 			val letter = row.letters[i]
-			val dy = rowOffset(letter)
-			val pressed = pressedLetter == i
-			if (pressed) {
+			val dy = if (compact) rowOffset(letter) else 0f
+			if (highlight && pressedLetter == i) {
 				keyPaint.color = colors.pressed
-				val half = dp(19f)
-				val center = rect.centerY() + dy
-				canvas.drawRoundRect(
-					RectF(rect.left + dp(1f), center - half, rect.right - dp(1f), center + half),
-					dp(6f),
-					dp(6f),
-					keyPaint,
-				)
+				keyPaint.alpha = (255f * alpha).toInt().coerceIn(0, 255)
+				if (compact) {
+					val half = dp(19f)
+					val center = rect.centerY() + dy
+					canvas.drawRoundRect(
+						RectF(rect.left + dp(1f), center - half, rect.right - dp(1f), center + half),
+						dp(6f),
+						dp(6f),
+						keyPaint,
+					)
+				} else {
+					canvas.drawRoundRect(
+						RectF(
+							rect.left + dp(1f),
+							rect.top + dp(1f),
+							rect.right - dp(1f),
+							rect.bottom - dp(1f),
+						),
+						dp(6f),
+						dp(6f),
+						keyPaint,
+					)
+				}
 			}
 			labelPaint.color = colors.text
-			labelPaint.textSize = letterTextSize
+			labelPaint.textSize = textSize
+			labelPaint.alpha = (255f * alpha).toInt().coerceIn(0, 255)
 			val label = displayLabel(letter, row.caps)
 			canvas.drawText(label, rect.centerX(), baseline(rect) + dy, labelPaint)
 		}
+		keyPaint.alpha = previousKeyAlpha
+		labelPaint.alpha = 255
 	}
 
 	/** Uppercase while shift (or auto-capitals) is active, lowercase otherwise. */
@@ -796,7 +1077,8 @@ class KeyboardView(
 			if (seen.add(entry.display)) entries += entry
 		}
 		if (mergeNeighbours) {
-			letters.getOrNull(index - 1)?.alts?.forEach { addAlt(AltEntry("alt:$it", it)) }
+			val previous = if (expanded) rowPrevious[index] else index - 1
+			previous?.let { letters.getOrNull(it)?.alts?.forEach { alt -> addAlt(AltEntry("alt:$alt", alt)) } }
 		}
 		val baseLabel = if (model?.caps == true) letter.label else letter.label.lowercase()
 		val baseIndex = entries.size
@@ -805,10 +1087,11 @@ class KeyboardView(
 		seen += baseLabel
 		letter.alts.forEach { addAlt(AltEntry("alt:$it", it)) }
 		if (mergeNeighbours) {
-			letters.getOrNull(index + 1)?.alts?.forEach { addAlt(AltEntry("alt:$it", it)) }
+			val next = if (expanded) rowNext[index] else index + 1
+			next?.let { letters.getOrNull(it)?.alts?.forEach { alt -> addAlt(AltEntry("alt:$alt", alt)) } }
 		}
 		if (entries.size <= 1) return false
-		return showAltEntries(entries, rect, baseIndex, letterTop)
+		return showAltEntries(entries, rect, baseIndex, if (expanded) rect.top else letterTop)
 	}
 
 	/** Long-press popup for a bottom-row key with symbols (the period). */
@@ -897,7 +1180,7 @@ class KeyboardView(
 			. coerceIn(0, maxOf(0, maxLeft))
 		)
 		val x = location[0] + leftInView
-		val y = (location[1] + bandTop - bubbleHeight - dp(6f)).toInt()
+		val y = (location[1] + bandTop - bubbleHeight - dp(6f)).toInt().coerceAtLeast(0)
 
 		try {
 			popup.showAtLocation(this, Gravity.NO_GRAVITY, x, y)
@@ -1027,28 +1310,35 @@ class KeyboardView(
 		band = bandAt(y)
 		when (band) {
 			Band.Suggestions -> {
-				val literal = model?.stripIsLiteral == true
-				pressedStrip = when {
-					!literal && stripLeft.contains(x, y) -> 0
-					stripRight.contains(x, y) -> 1
-					else -> -1
-				}
-				downStrip = pressedStrip
-				downBackspace = model?.strip?.getOrNull(pressedStrip).isBackspace()
-				if (pressedStrip >= 0) {
-					performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-					scheduleLongPress()
+				if (gripRect.contains(x, y)) {
+					pressedGrip = true
+					layoutDragStartY = y
+					invalidate()
 				} else {
-					pressedSuggestion = hit(suggestionRects, x)
-					if (pressedSuggestion >= 0) {
+					val literal = model?.stripIsLiteral == true
+					pressedStrip = when {
+						!literal && stripLeft.contains(x, y) -> 0
+						stripRight.contains(x, y) -> 1
+						else -> -1
+					}
+					downStrip = pressedStrip
+					downBackspace = model?.strip?.getOrNull(pressedStrip).isBackspace()
+					if (pressedStrip >= 0) {
+						if (pressedStrip == 0) layoutDragStartY = y
 						performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
 						scheduleLongPress()
+					} else {
+						pressedSuggestion = hit(suggestionRects, x)
+						if (pressedSuggestion >= 0) {
+							performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+							scheduleLongPress()
+						}
 					}
+					invalidate()
 				}
-				invalidate()
 			}
 			Band.Letters -> {
-				pressedLetter = hitLetter(x)
+				pressedLetter = hitLetter(x, y)
 				if (pressedLetter >= 0) {
 					performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
 					scheduleLongPress()
@@ -1083,6 +1373,14 @@ class KeyboardView(
 
 	private fun finishPress() {
 		cancelTimers()
+		if (layoutDragging) {
+			resetTouch()
+			return
+		}
+		if (pressedGrip) {
+			resetTouch()
+			return
+		}
 		if (selecting) {
 			selecting = false
 			listener?.onActions(controller.press("delete_selection"))
@@ -1146,6 +1444,7 @@ class KeyboardView(
 	}
 
 	override fun onTouchEvent(event: MotionEvent): Boolean {
+		if (animating) return true
 		when (event.actionMasked) {
 			MotionEvent.ACTION_DOWN -> {
 				cancelTimers()
@@ -1174,6 +1473,25 @@ class KeyboardView(
 				val x = event.getX(index)
 				val y = event.getY(index)
 				lastX = x
+				// Dragging up from the grip (or from shift) expands the letter
+				// band; dragging down compacts it. Claim the gesture once the
+				// vertical threshold is crossed, so a normal shift tap is not
+				// affected by small hand movement.
+				if (!animating && (pressedGrip || (band == Band.Suggestions && downStrip == 0))) {
+					val dy = y - layoutDragStartY
+					val dx = x - downX
+					if (layoutDragging) return true
+					if (abs(dy) >= dp(LAYOUT_DRAG_THRESHOLD_DP) && abs(dy) > abs(dx) * 1.2f) {
+						layoutDragging = true
+						cancelTimers()
+						performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+						when {
+							dy < 0f && !expanded -> setExpanded(true, animate = true)
+							dy > 0f && expanded -> setExpanded(false, animate = true)
+						}
+						return true
+					}
+				}
 				// A clear leftward swipe on backspace means the user wants
 				// selection mode; start it now instead of waiting for the
 				// long-press timeout.
@@ -1198,7 +1516,7 @@ class KeyboardView(
 				}
 				when (band) {
 					Band.Letters -> {
-						val letter = hitLetter(x)
+						val letter = hitLetter(x, y)
 						if (letter != pressedLetter) {
 							pressedLetter = letter
 							invalidate()
@@ -1216,22 +1534,24 @@ class KeyboardView(
 						}
 					}
 					Band.Suggestions -> {
-						if (pressedStrip >= 0) {
-							val literal = model?.stripIsLiteral == true
-							val next = when {
-								!literal && stripLeft.contains(x, y) -> 0
-								stripRight.contains(x, y) -> 1
-								else -> -1
-							}
-							if (next != pressedStrip) {
-								pressedStrip = next
-								invalidate()
-							}
-						} else {
-							val suggestion = hit(suggestionRects, x)
-							if (suggestion != pressedSuggestion) {
-								pressedSuggestion = suggestion
-								invalidate()
+						if (!pressedGrip) {
+							if (pressedStrip >= 0) {
+								val literal = model?.stripIsLiteral == true
+								val next = when {
+									!literal && stripLeft.contains(x, y) -> 0
+									stripRight.contains(x, y) -> 1
+									else -> -1
+								}
+								if (next != pressedStrip) {
+									pressedStrip = next
+									invalidate()
+								}
+							} else {
+								val suggestion = hit(suggestionRects, x)
+								if (suggestion != pressedSuggestion) {
+									pressedSuggestion = suggestion
+									invalidate()
+								}
 							}
 						}
 					}
@@ -1278,16 +1598,24 @@ class KeyboardView(
 		return -1
 	}
 
-	/** Nearest-letter lookup, so the gaps between groups stay typable. */
-	private fun hitLetter(x: Float): Int {
+	/** Nearest-letter lookup in two dimensions, so row gaps stay typable. */
+	private fun hitLetter(x: Float, y: Float): Int {
 		if (letterRects.isEmpty()) return -1
-		val direct = hit(letterRects, x)
-		if (direct >= 0) return direct
 		var best = -1
 		var bestDistance = Float.MAX_VALUE
 		for (i in letterRects.indices) {
 			val rect = letterRects[i]
-			val distance = min(abs(x - rect.left), abs(x - rect.right))
+			val dx = when {
+				x < rect.left -> rect.left - x
+				x > rect.right -> x - rect.right
+				else -> 0f
+			}
+			val dy = when {
+				y < rect.top -> rect.top - y
+				y > rect.bottom -> y - rect.bottom
+				else -> 0f
+			}
+			val distance = dx * dx + dy * dy
 			if (distance < bestDistance) {
 				bestDistance = distance
 				best = i
@@ -1399,6 +1727,9 @@ class KeyboardView(
 		pressedUtility = -1
 		pressedSuggestion = -1
 		pressedStrip = -1
+		pressedGrip = false
+		layoutDragging = false
+		layoutDragStartY = 0f
 		downUtility = -1
 		downStrip = -1
 		downBackspace = false
@@ -1427,6 +1758,11 @@ class KeyboardView(
 
 	override fun onDetachedFromWindow() {
 		handler.removeCallbacksAndMessages(null)
+		expandAnimator?.removeAllListeners()
+		expandAnimator?.cancel()
+		expandAnimator = null
+		animating = false
+		expandedFraction = if (expanded) 1f else 0f
 		dismissEmojiPicker()
 		dismissSuggestionPopup()
 		dismissAltPopup()
@@ -1444,6 +1780,10 @@ class KeyboardView(
 		const val LOADING_ANIMATION_MS = 80L
 		const val MAX_MORE_DOTS = 6
 		const val MORE_NODE_ID = 1
+		const val GRIP_NODE_ID = 2
+		const val GRIP_WIDTH_DP = 14f
+		const val LAYOUT_DRAG_THRESHOLD_DP = 20f
+		const val EXPAND_ANIM_MS = 160L
 		const val ALT_CELL_DP = 40f
 		const val ALT_HEIGHT_DP = 44f
 		const val ALT_SELECT_SLOP_DP = 6f

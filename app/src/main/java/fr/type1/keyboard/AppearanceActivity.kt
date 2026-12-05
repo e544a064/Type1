@@ -116,6 +116,14 @@ class AppearanceActivity : SettingsPageActivity() {
 		) { Prefs.setLetterRowHeight(this, it) }
 
 		bindSeekBar(
+			R.id.expandedLetterHeightSeek,
+			R.id.expandedLetterHeightValue,
+			R.string.setup_height_value,
+			Prefs.EXPANDED_LETTER_HEIGHT_RANGE,
+			Prefs.expandedLetterRowHeight(this),
+		) { Prefs.setExpandedLetterRowHeight(this, it) }
+
+		bindSeekBar(
 			R.id.utilityHeightSeek,
 			R.id.utilityHeightValue,
 			R.string.setup_height_value,

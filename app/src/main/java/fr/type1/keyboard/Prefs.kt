@@ -22,6 +22,7 @@ object Prefs {
 	private const val SWIPE_SENSITIVITY = "swipe_sensitivity"
 	private const val SUGGESTION_ROW_HEIGHT = "suggestion_row_height"
 	private const val LETTER_ROW_HEIGHT = "letter_row_height"
+	private const val EXPANDED_LETTER_ROW_HEIGHT = "expanded_letter_row_height"
 	private const val UTILITY_ROW_HEIGHT = "utility_row_height"
 	private const val RECENT_EMOJIS = "recent_emojis"
 	const val THEME_MODE = "theme_mode"
@@ -35,9 +36,11 @@ object Prefs {
 	const val DEFAULT_THEME_ACCENT = 0xFFFFC857.toInt()
 	val SUGGESTION_HEIGHT_RANGE = 28..56
 	val LETTER_HEIGHT_RANGE = 44..80
+	val EXPANDED_LETTER_HEIGHT_RANGE = 36..64
 	val UTILITY_HEIGHT_RANGE = 36..72
 	const val DEFAULT_SUGGESTION_HEIGHT = 38
 	const val DEFAULT_LETTER_HEIGHT = 56
+	const val DEFAULT_EXPANDED_LETTER_HEIGHT = 48
 	const val DEFAULT_UTILITY_HEIGHT = 48
 	private const val MAX_RECENT_EMOJIS = 30
 
@@ -94,13 +97,27 @@ object Prefs {
 		setRowHeight(context, SUGGESTION_ROW_HEIGHT, heightDp, SUGGESTION_HEIGHT_RANGE)
 	}
 
-	/** Height in dp of the letter row. Default 56 dp. */
+	/** Height in dp of the compact letter row. Default 56 dp. */
 	fun letterRowHeight(context: Context): Int {
 		return rowHeight(context, LETTER_ROW_HEIGHT, DEFAULT_LETTER_HEIGHT, LETTER_HEIGHT_RANGE)
 	}
 
 	fun setLetterRowHeight(context: Context, heightDp: Int) {
 		setRowHeight(context, LETTER_ROW_HEIGHT, heightDp, LETTER_HEIGHT_RANGE)
+	}
+
+	/** Height in dp of each letter row in the expanded layout. Default 48 dp. */
+	fun expandedLetterRowHeight(context: Context): Int {
+		return rowHeight(
+			context,
+			EXPANDED_LETTER_ROW_HEIGHT,
+			DEFAULT_EXPANDED_LETTER_HEIGHT,
+			EXPANDED_LETTER_HEIGHT_RANGE,
+		)
+	}
+
+	fun setExpandedLetterRowHeight(context: Context, heightDp: Int) {
+		setRowHeight(context, EXPANDED_LETTER_ROW_HEIGHT, heightDp, EXPANDED_LETTER_HEIGHT_RANGE)
 	}
 
 	/** Height in dp of the bottom row holding the spacebar. Default 48 dp. */
