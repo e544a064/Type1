@@ -290,10 +290,12 @@ core/                     Rust crate (no Android dependency)
   tests/korean_tests.rs   Hangul composition, jamo correction and backspace
   tests/french_elisions_tests.rs  short French elisions and aujourd'hui
   tests/italian_tests.rs  Italian accents, spelling suggestions and key popup
-  tests/korean_daily_faults.rs  daily-life corpus fault injection
+  tests/korean_daily_faults.rs  Korean daily-life corpus fault injection
+  tests/daily_faults.rs  English/Spanish/French/Italian daily-life fault injection
   tests/async_loading_tests.rs  background dictionary loading and loading state
   tests/data/korean_daily_sentences.txt  cleaned Basic Korean Dictionary turns
-  tests/data/NOTICE.md  Korean corpus attribution and licence
+  tests/data/*_daily_sentences.tsv  Tatoeba and native daily-life sentences
+  tests/data/NOTICE.md  corpus attribution and licences
   tests/data/autocorrect_cases.tsv  2,500 mixed typo cases
   tests/data/two_key_cases.tsv  2,000 two-key-slip cases
   tests/data/spelling_cases.tsv  2,000 spelling-variant cases
@@ -330,6 +332,7 @@ scripts/build-italian-dictionary.py  regenerate core/data/it.tsv from wordfreq
 scripts/build-korean-dictionary.py  regenerate core/data/ko.tsv from wordfreq
 scripts/build-korean-conjugations.py  generate core/data/ko_conj.tsv
 scripts/build-korean-dialogue-corpus.py  rebuild the Korean daily-life fixture
+scripts/build-daily-corpora.py  rebuild the English/Spanish/French/Italian fixtures
 scripts/korean_sequences.tsv  ending sequences for the conjugation generator
 scripts/export-wordfreq.py  export the full English wordfreq list
 tools/jni-smoke/          JVM smoke test for the JNI contract (no device)
@@ -491,10 +494,10 @@ keyboard switcher.
 ### 3. Test without a device
 
 ```powershell
-# core logic: 16,195 fixture rows (6,500 typos + 2,000 all-caps + 4,695
-# fuzzy contractions + 3,000 wider contraction typos), ~30,000 full
-# interaction sessions, 1,836 exact contraction cases, 7,695 fuzzy
-# contraction executions and 1,488 single-letter checks
+# core logic: 287 tests, over 200,000 daily-life sentences across five
+# languages, 16,195 typo/contraction fixture rows, ~30,000 full interaction
+# sessions, 1,836 exact contraction cases, 7,695 fuzzy contraction executions
+# and 1,488 single-letter checks
 cd core; cargo test
 
 # JNI contract: real JVM -> Rust -> JSON (uses the host build of the core)
@@ -555,6 +558,37 @@ cargo test --release --test korean_daily_faults -- --ignored --exact exhaustive_
 The fixture is CC BY-SA 2.0 KR, not GPL-3.0; see
 `core/tests/data/NOTICE.md`. Regenerate it with
 `python scripts/build-korean-dialogue-corpus.py`.
+
+### 5. English, Spanish, French and Italian daily-life fault injection
+
+`core/tests/daily_faults.rs` reads 30,000 Tatoeba sentences per language plus a
+native layer: AAC and PersonaChat for English, CORMA for Spanish, Paris Stories,
+LinTO and ACSYNT for French, gest-IT and TWITTIRÒ for Italian. Words are not
+filtered against the shipped dictionary. Known words are tested with adjacent
+key, transposition, deletion, insertion, accent and multi-key faults on QWERTY
+or AZERTY; unknown words stay in the corpus for the dictionary-gap report.
+
+The four gated smoke tests run as part of the normal `cargo test` suite. The
+report prints unknown words, false auto-corrections and known words whose typos
+were missed:
+
+```powershell
+cd core
+cargo test --release --test daily_faults -- --ignored --exact daily_failure_report --nocapture
+```
+
+Override the 1,000-word known sample with `DAILY_REPORT_KNOWN`. The exhaustive
+ring and other-fault sweeps are report-only and ignored:
+
+```powershell
+cargo test --release --test daily_faults -- --ignored --exact exhaustive_daily_ring_a --nocapture
+cargo test --release --test daily_faults -- --ignored --exact exhaustive_daily_other_faults --nocapture
+```
+
+The fixtures keep their source licences (Tatoeba CC BY 2.0 FR, AAC and
+PersonaChat CC BY 4.0, CORMA CC BY 4.0, Claire CC BY-SA 4.0/3.0, gest-IT CC0,
+TWITTIRÒ CC BY-SA 4.0); see `core/tests/data/NOTICE.md`. Regenerate them with
+`python scripts/build-daily-corpora.py`.
 
 ## F-Droid
 
@@ -620,11 +654,11 @@ otherwise `assembleRelease` produces an unsigned APK.
 
 This snapshot was built and linted on Windows with:
 
-- Rust 1.101 (nightly), `cargo test`: 274 tests, 16,195 fixture rows
-  (6,500 typos + 2,000 all-caps + 4,695 fuzzy contractions + 3,000 wider
-  contraction typos), ~30,000 generated interaction sessions, 1,836 exact
-  contraction cases, 7,695 fuzzy contraction executions and 1,488 single-letter
-  checks.
+- Rust 1.101 (nightly), `cargo test`: 287 tests, 14 ignored slow/report layers,
+  over 200,000 daily-life sentences across the five supported languages, plus
+  the 16,195 typo/contraction fixture rows, ~30,000 generated interaction
+  sessions, 1,836 exact contraction cases, 7,695 fuzzy contraction executions
+  and 1,488 single-letter checks.
 - JDK 21 (Temurin), Gradle 8.11.1, AGP 8.7.2, Kotlin 2.0.21.
 - NDK 27.0.12077973 + cargo-ndk 4.1.2: `arm64-v8a`, `armeabi-v7a`, `x86_64`.
 - `./gradlew assembleDebug` / `assembleRelease`: debug APK 40 MB, release APK 32.3 MB, each containing the three `.so` files.

@@ -67,6 +67,9 @@ Baseline of what mainstream Android keyboards offer, and where Type1 stands.
 - [x] Daily-life Korean fault-injection corpus: every jamo position, adjacent
       and one-key-ring slips, uniform drift, multi-fault samples, and
       attested/generated reporting
+- [x] Daily-life English, Spanish, French and Italian corpora with QWERTY/AZERTY
+      adjacent-key, transposition, deletion, insertion, accent and multi-key
+      faults, plus an unknown-word dictionary-gap report
 - [x] Autocorrect at word boundaries with revert (`jai` → `j'ai`)
 - [x] Autocorrect with caps lock: all-caps words keep their capitals
       (`LANGAUGE` → `LANGUAGE`, `JAI` → `J'AI`)
