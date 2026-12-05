@@ -5,23 +5,29 @@ import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.media.AudioManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.Settings
 import android.util.AttributeSet
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
+import android.view.WindowInsets
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeProvider
@@ -76,6 +82,7 @@ class KeyboardView(
 
 	private val handler = Handler(Looper.getMainLooper())
 	private val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+	private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
 
 	private var model: RowModel? = null
 
@@ -91,16 +98,32 @@ class KeyboardView(
 	private val corner = dp(8f)
 
 	private var expanded = false
-	private var expandedFraction = 0f
-	private var animating = false
-	private var expandAnimator: ValueAnimator? = null
+	/** The mode actually drawn; forced compact while a drag preview is active. */
+	private var realExpanded = false
+	private var letterAlpha = 1f
+	private var letterAnimator: ValueAnimator? = null
+
+	private var dragOverlay: DragOverlay? = null
+	private var dragActive = false
+	private var dragTransitioning = false
+	private var dragStartExpanded = false
+	private var dragStartBandHeight = 0f
+	private var dragDownY = 0f
+	private var dragBandHeight = 0f
+	private var dragSettleAnimator: ValueAnimator? = null
+	private var pendingHideAfterLayout = false
 
 	private val suggestionTop get() = padding
 	private val letterTop get() = padding + suggestionHeight + bandGap
 	private val letterBandHeight: Float
-		get() = letterHeight + (expandedBandHeight - letterHeight) * expandedFraction
+		get() = if (realExpanded) expandedBandHeight else letterHeight
 	private val expandedBandHeight: Float
 		get() = expandedLetterHeight * 3f + bandGap * 2f
+	private val compactContentHeight: Float
+		get() = padding + suggestionHeight + bandGap + letterHeight + bandGap + utilityHeight + padding
+	private val expandedContentHeight: Float
+		get() = padding + suggestionHeight + bandGap + expandedBandHeight + bandGap +
+			utilityHeight + padding
 	private val utilityTop get() = letterTop + letterBandHeight + bandGap
 	private val contentHeight: Float get() = utilityTop + utilityHeight + padding
 
@@ -285,6 +308,7 @@ class KeyboardView(
 	/** Apply a new palette to the keyboard and its open popups. */
 	fun applyPalette(next: ThemePalette) {
 		if (next == palette) return
+		if (dragActive || dragTransitioning) abortDragPreview()
 		palette = next
 		backgroundPaint.color = next.keyboardBackground
 		colors = colorsFor(next)
@@ -313,9 +337,40 @@ class KeyboardView(
 	/** Reserve space for the system navigation bar so it never covers keys. */
 	fun setBottomInset(pixels: Float) {
 		if (pixels == bottomInset) return
-		bottomInset = pixels
+		// The IME window reports no navigation bar, and in-between heights
+		// while the system bars animate, on some of the relayouts a resize
+		// triggers. They are always smaller than the settled height, so only
+		// ever grow the reservation: a transient can never park the keyboard
+		// under the bar. A new width clears it so rotation relearns.
+		if (dragActive || dragTransitioning || dragOverlay != null) return
+		val grown = maxOf(bottomInset, pixels)
+		if (grown == bottomInset) return
+		bottomInset = grown
 		requestLayout()
 		invalidate()
+	}
+
+	/**
+	 * The inset used to keep the drag preview above the system IME controls.
+	 * `bottomInset` is normally set by the IME; the fallbacks cover the first
+	 * layout pass and Android 15's edge-to-edge floating controls.
+	 */
+	private fun effectiveBottomInset(): Float {
+		if (bottomInset > 0f) return bottomInset
+		val insets = rootWindowInsets
+		val reported = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+			insets?.getInsets(WindowInsets.Type.navigationBars())?.bottom?.toFloat() ?: 0f
+		} else {
+			@Suppress("DEPRECATION")
+			insets?.systemWindowInsetBottom?.toFloat() ?: 0f
+		}
+		if (reported > 0f) return reported
+		val gesture = try {
+			Settings.Secure.getInt(context.contentResolver, "navigation_mode", 2) == 2
+		} catch (_: Exception) {
+			true
+		}
+		return if (Build.VERSION.SDK_INT >= 35 && gesture) dp(48f) else 0f
 	}
 
 	/** Enable or disable moving the caret by dragging on the spacebar. */
@@ -416,57 +471,378 @@ class KeyboardView(
 	}
 
 	/**
-	 * Switch between the compact one-line letter band and the expanded
-	 * three-row band. The expanded state is held by the IME service so it
-	 * survives view recreation.
+	 * Set the committed compact/expanded mode. The drag preview uses the
+	 * overlay animation; programmatic changes (startup, TalkBack) snap.
 	 */
-	fun setExpanded(expanded: Boolean, animate: Boolean = false) {
-		if (this.expanded == expanded && !animating) return
+	fun setExpanded(expanded: Boolean) {
+		cancelDragPreview()
 		val changed = this.expanded != expanded
 		this.expanded = expanded
+		realExpanded = expanded
+		letterAlpha = 1f
+		model?.let { layoutBands(it) }
+		requestLayout()
+		invalidate()
 		if (changed) {
 			listener?.onExpandedChanged(expanded)
 			sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
 		}
-		val target = if (expanded) 1f else 0f
-		expandAnimator?.let {
-			it.removeAllListeners()
-			it.cancel()
-			expandAnimator = null
+	}
+
+	/** Start the floating preview once the vertical drag threshold is crossed. */
+	private fun startOverlayDrag(y: Float) {
+		if (dragActive || dragTransitioning) return
+		val startExpanded = expanded
+		val startBand = if (startExpanded) expandedBandHeight else letterHeight
+		val down = layoutDragStartY
+		val band = (startBand + down - y).coerceIn(letterHeight, expandedBandHeight)
+		val overlay = createDragOverlay() ?: return
+
+		dragActive = true
+		dragStartExpanded = startExpanded
+		dragStartBandHeight = startBand
+		dragDownY = down
+		dragBandHeight = band
+		dragOverlay = overlay
+		overlay.view.ghostBandHeight = band
+		dismissAltPopup()
+		dismissSuggestionPopup()
+
+		val location = IntArray(2)
+		getLocationOnScreen(location)
+		val inset = effectiveBottomInset()
+
+		// From expanded, start the ghost at full height so the snapshot covers
+		// the real three-row keyboard before it is snapped compact.
+		overlay.view.ghostBandHeight = if (startExpanded) expandedBandHeight else band
+
+		if (!showDragOverlay(overlay, location, inset)) {
+			dismissDragOverlay()
+			dragActive = false
+			return
 		}
-		if (!animate || width == 0) {
-			expandedFraction = target
-			animating = false
+
+		if (startExpanded) {
+			// Hide the real three-row keyboard under the expanded preview.
+			// Snapping the view down moves its top by the content-height
+			// difference, so rebase the view-local drag origin to keep the
+			// ghost under the finger.
+			val shift = expandedContentHeight - compactContentHeight
+			realExpanded = false
 			model?.let { layoutBands(it) }
 			requestLayout()
 			invalidate()
+			dragDownY -= shift
+			layoutDragStartY -= shift
+			overlay.view.ghostBandHeight = band
+		}
+		animateLetterAlpha(0f, DRAG_LETTER_FADE_MS)
+	}
+
+	private fun updateOverlayDrag(y: Float) {
+		if (!dragActive) return
+		val band = (dragStartBandHeight + dragDownY - y)
+			.coerceIn(letterHeight, expandedBandHeight)
+		dragBandHeight = band
+		dragOverlay?.let { it.view.ghostBandHeight = band }
+	}
+
+	/** Settle the preview, commit the mode once, then crossfade to the real keys. */
+	private fun finishOverlayDrag(cancel: Boolean) {
+		if (!dragActive && dragOverlay == null) {
+			dragTransitioning = false
 			return
 		}
-		animating = true
-		val animation = ValueAnimator.ofFloat(expandedFraction, target).apply {
-			duration = EXPAND_ANIM_MS
+		dragActive = false
+		dragTransitioning = true
+		letterAnimator?.let {
+			it.removeAllListeners()
+			it.cancel()
+		}
+		letterAnimator = null
+
+		val overlay = dragOverlay
+		val midpoint = (letterHeight + expandedBandHeight) / 2f
+		val targetExpanded = if (cancel) {
+			dragStartExpanded
+		} else {
+			dragBandHeight >= midpoint
+		}
+		val targetBand = if (targetExpanded) expandedBandHeight else letterHeight
+		val startBand = dragBandHeight
+		dragSettleAnimator?.let {
+			it.removeAllListeners()
+			it.cancel()
+		}
+		dragSettleAnimator = null
+
+		if (overlay == null || abs(startBand - targetBand) < 0.5f) {
+			dragBandHeight = targetBand
+			overlay?.view?.ghostBandHeight = targetBand
+			commitDragMode(targetExpanded)
+			return
+		}
+
+		val animation = ValueAnimator.ofFloat(startBand, targetBand).apply {
+			duration = DRAG_SETTLE_MS
 			interpolator = DecelerateInterpolator()
 			addUpdateListener { value ->
-				expandedFraction = value.animatedValue as Float
-				model?.let { layoutBands(it) }
-				requestLayout()
+				dragBandHeight = value.animatedValue as Float
+				overlay.view.ghostBandHeight = dragBandHeight
+			}
+			addListener(object : AnimatorListenerAdapter() {
+				override fun onAnimationEnd(animation: Animator) {
+					if (dragSettleAnimator !== animation) return
+					dragSettleAnimator = null
+					dragBandHeight = targetBand
+					overlay.view.ghostBandHeight = targetBand
+					commitDragMode(targetExpanded)
+				}
+			})
+		}
+		dragSettleAnimator = animation
+		animation.start()
+	}
+
+	private fun commitDragMode(targetExpanded: Boolean) {
+		val changed = expanded != targetExpanded
+		val heightWillChange = realExpanded != targetExpanded
+		expanded = targetExpanded
+		realExpanded = targetExpanded
+		// Draw the real letters under the opaque preview before the window
+		// resizes; the reveal is a cut, so it must land on a complete keyboard.
+		letterAnimator?.let {
+			it.removeAllListeners()
+			it.cancel()
+		}
+		letterAnimator = null
+		letterAlpha = 1f
+		model?.let { layoutBands(it) }
+		requestLayout()
+		invalidate()
+		if (changed) {
+			listener?.onExpandedChanged(targetExpanded)
+			sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
+		}
+		if (heightWillChange && dragOverlay != null) {
+			// Keep the preview up until the real keyboard has been laid out at
+			// the new height and that frame has reached the compositor. The
+			// two match by then, so the preview can be cut instead of faded.
+			pendingHideAfterLayout = true
+		} else {
+			pendingHideAfterLayout = false
+			hideDragOverlay()
+		}
+	}
+
+	/**
+	 * Remove the preview in a single frame.
+	 *
+	 * A fade keeps the preview and the real keyboard blended while the window
+	 * resize is still settling, which showed the keyboard changing size
+	 * underneath. At this point the preview and the real keyboard are
+	 * identical, so the cut is invisible.
+	 */
+	private fun hideDragOverlay() {
+		if (!dragTransitioning) return
+		dragOverlay?.view?.alpha = 1f
+		dismissDragOverlay()
+		letterAlpha = 1f
+		dragTransitioning = false
+		dragBandHeight = 0f
+		dragStartBandHeight = 0f
+		invalidate()
+	}
+
+	private fun animateLetterAlpha(target: Float, duration: Long) {
+		letterAnimator?.let {
+			it.removeAllListeners()
+			it.cancel()
+		}
+		letterAnimator = null
+		if (letterAlpha == target) return
+		val animation = ValueAnimator.ofFloat(letterAlpha, target).apply {
+			this.duration = duration
+			addUpdateListener { value ->
+				letterAlpha = value.animatedValue as Float
 				invalidate()
 			}
 			addListener(object : AnimatorListenerAdapter() {
 				override fun onAnimationEnd(animation: Animator) {
-					if (expandAnimator !== animation) return
-					expandedFraction = target
-					animating = false
-					expandAnimator = null
-					model?.let { layoutBands(it) }
-					resetTouch()
-					requestLayout()
+					if (letterAnimator !== animation) return
+					letterAnimator = null
+					letterAlpha = target
 					invalidate()
 				}
 			})
 		}
-		expandAnimator = animation
+		letterAnimator = animation
 		animation.start()
+	}
+
+	private fun dismissDragOverlay() {
+		dragOverlay?.let { overlay ->
+			if (overlay.showing) {
+				try {
+					windowManager.removeView(overlay.view)
+				} catch (_: Exception) {
+					// The window may already be gone with the IME window.
+				}
+				overlay.showing = false
+			}
+		}
+		dragOverlay = null
+	}
+
+	private fun showDragOverlay(
+		overlay: DragOverlay,
+		location: IntArray,
+		inset: Float,
+	): Boolean {
+		val params = overlay.params
+		params.token = windowToken
+		params.x = location[0]
+		params.y = inset.toInt()
+		val types = intArrayOf(
+			WindowManager.LayoutParams.TYPE_APPLICATION_ATTACHED_DIALOG,
+			WindowManager.LayoutParams.TYPE_INPUT_METHOD_DIALOG,
+		)
+		for (type in types) {
+			params.type = type
+			try {
+				windowManager.addView(overlay.view, params)
+				overlay.showing = true
+				return true
+			} catch (_: Exception) {
+				// Try the next compatible window type.
+			}
+		}
+		return false
+	}
+
+	private fun cancelDragPreview() {
+		dragSettleAnimator?.let {
+			it.removeAllListeners()
+			it.cancel()
+		}
+		dragSettleAnimator = null
+		letterAnimator?.let {
+			it.removeAllListeners()
+			it.cancel()
+		}
+		letterAnimator = null
+		dismissDragOverlay()
+		dragActive = false
+		dragTransitioning = false
+		pendingHideAfterLayout = false
+		dragBandHeight = 0f
+		dragStartBandHeight = 0f
+	}
+
+	/** Restore the committed real mode after an interrupted preview. */
+	private fun abortDragPreview() {
+		if (!dragActive && !dragTransitioning) return
+		cancelDragPreview()
+		ownerRestoreRealMode()
+	}
+
+	private fun ownerRestoreRealMode() {
+		realExpanded = expanded
+		letterAlpha = 1f
+		letterAnimator?.let {
+			it.removeAllListeners()
+			it.cancel()
+		}
+		letterAnimator = null
+		model?.let { layoutBands(it) }
+		requestLayout()
+		invalidate()
+	}
+
+	private fun createDragOverlay(): DragOverlay? {
+		if (width <= 0 || height <= 0) return null
+		val suggestion = captureBandBitmap(suggestionTop, suggestionHeight)
+		val bottom = captureBandBitmap(utilityTop, utilityHeight)
+		val view = DragOverlayView(
+			context = context,
+			backgroundColor = palette.keyboardBackground,
+			suggestion = suggestion,
+			bottom = bottom,
+			compactContentHeight = compactContentHeight,
+			letterHeight = letterHeight,
+			padding = padding,
+			utilityHeight = utilityHeight,
+		)
+		val params = WindowManager.LayoutParams(
+			width,
+			expandedContentHeight.toInt(),
+			WindowManager.LayoutParams.TYPE_INPUT_METHOD_DIALOG,
+			WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+				or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+				or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+				or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+			PixelFormat.TRANSLUCENT,
+		)
+		params.gravity = Gravity.BOTTOM or Gravity.START
+		params.windowAnimations = 0
+		params.setTitle("Type1 drag preview")
+		return DragOverlay(params, view)
+	}
+
+	/** Render one band of the real keyboard into a bitmap for the preview. */
+	private fun captureBandBitmap(top: Float, bandHeight: Float): Bitmap? {
+		if (width <= 0) return null
+		val pixels = bandHeight.toInt().coerceAtLeast(1)
+		val bitmap = Bitmap.createBitmap(width, pixels, Bitmap.Config.ARGB_8888)
+		val canvas = Canvas(bitmap)
+		canvas.clipRect(0f, 0f, width.toFloat(), pixels.toFloat())
+		canvas.translate(0f, -top)
+		draw(canvas)
+		return bitmap
+	}
+
+	private class DragOverlay(
+		val params: WindowManager.LayoutParams,
+		val view: DragOverlayView,
+	) {
+		var showing = false
+	}
+
+	private class DragOverlayView(
+		context: Context,
+		backgroundColor: Int,
+		private val suggestion: Bitmap?,
+		private val bottom: Bitmap?,
+		private val compactContentHeight: Float,
+		private val letterHeight: Float,
+		private val padding: Float,
+		private val utilityHeight: Float,
+	) : View(context) {
+
+		var ghostBandHeight: Float = letterHeight
+			set(value) {
+				field = value
+				invalidate()
+			}
+
+		private val backgroundPaint = Paint().apply { color = backgroundColor }
+
+		override fun onDraw(canvas: Canvas) {
+			val ghostTotal = compactContentHeight + (ghostBandHeight - letterHeight)
+			val top = height - ghostTotal
+			canvas.drawRect(0f, top, width.toFloat(), height.toFloat(), backgroundPaint)
+			suggestion?.let { canvas.drawBitmap(it, 0f, top + padding, null) }
+			bottom?.let {
+				canvas.drawBitmap(it, 0f, height - padding - utilityHeight, null)
+			}
+		}
+	}
+
+	/** Hide and cancel a transient drag preview, e.g. when the IME is hidden. */
+	fun dismissDragPreview() {
+		if (!dragActive && !dragTransitioning && dragOverlay == null) return
+		cancelDragPreview()
+		ownerRestoreRealMode()
 	}
 
 	/** Height in dp of the bottom row holding the spacebar (36-72). */
@@ -490,7 +866,26 @@ class KeyboardView(
 
 	override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
 		super.onSizeChanged(w, h, oldw, oldh)
+		// Width changes mean rotation/split-screen; a height change is the
+		// real compact snap and must not cancel the preview.
+		if (w != oldw) {
+			// A new width means the navigation bar may have moved; let the
+			// inset be learned again.
+			bottomInset = 0f
+			if (dragActive || dragTransitioning) abortDragPreview()
+		}
 		model?.let { layoutBands(it) }
+		if (pendingHideAfterLayout) {
+			pendingHideAfterLayout = false
+			// This pass draws the real keyboard at the new height. Hold the
+			// preview a moment longer: the resize also makes the system
+			// navigation bar animate, and cutting into that would show the
+			// keyboard sliding under the preview.
+			handler.postDelayed(
+				{ if (dragTransitioning) hideDragOverlay() },
+				HIDE_AFTER_RESIZE_MS,
+			)
+		}
 	}
 
 	private fun layoutBands(row: RowModel) {
@@ -579,7 +974,7 @@ class KeyboardView(
 		}
 		expandedLetterTextSize = fitLetterTextSize(letters, keyWidth - dp(1f))
 
-		letterRects.addAll(if (expanded) expandedRects else compactRects)
+		letterRects.addAll(if (realExpanded) expandedRects else compactRects)
 	}
 
 	/** One text size for a row, measured on the uppercase labels. */
@@ -787,7 +1182,7 @@ class KeyboardView(
 
 	/** TalkBack activation: dragging is not available, so toggle directly. */
 	private fun toggleExpandedFromAccessibility(): Boolean {
-		setExpanded(!expanded, animate = true)
+		setExpanded(!expanded)
 		return true
 	}
 
@@ -922,26 +1317,26 @@ class KeyboardView(
 	}
 
 	private fun drawLetters(canvas: Canvas, row: RowModel) {
+		if (letterAlpha <= 0f) return
 		canvas.save()
 		canvas.clipRect(0f, letterTop, width.toFloat(), letterTop + letterBandHeight)
-		if (expandedFraction < 1f) {
-			drawLetterLayout(
-				canvas,
-				row,
-				compactRects,
-				compactLetterTextSize,
-				1f - expandedFraction,
-				compact = true,
-			)
-		}
-		if (expandedFraction > 0f) {
+		if (realExpanded) {
 			drawLetterLayout(
 				canvas,
 				row,
 				expandedRects,
 				expandedLetterTextSize,
-				expandedFraction,
+				letterAlpha,
 				compact = false,
+			)
+		} else {
+			drawLetterLayout(
+				canvas,
+				row,
+				compactRects,
+				compactLetterTextSize,
+				letterAlpha,
+				compact = true,
 			)
 		}
 		canvas.restore()
@@ -956,13 +1351,12 @@ class KeyboardView(
 		compact: Boolean,
 	) {
 		if (alpha <= 0f) return
-		val highlight = !animating && ((compact && !expanded) || (!compact && expanded))
 		val previousKeyAlpha = keyPaint.alpha
 		for (i in row.letters.indices) {
 			val rect = rects.getOrNull(i) ?: continue
 			val letter = row.letters[i]
 			val dy = if (compact) rowOffset(letter) else 0f
-			if (highlight && pressedLetter == i) {
+			if (pressedLetter == i) {
 				keyPaint.color = colors.pressed
 				keyPaint.alpha = (255f * alpha).toInt().coerceIn(0, 255)
 				if (compact) {
@@ -1077,7 +1471,7 @@ class KeyboardView(
 			if (seen.add(entry.display)) entries += entry
 		}
 		if (mergeNeighbours) {
-			val previous = if (expanded) rowPrevious[index] else index - 1
+			val previous = if (realExpanded) rowPrevious[index] else index - 1
 			previous?.let { letters.getOrNull(it)?.alts?.forEach { alt -> addAlt(AltEntry("alt:$alt", alt)) } }
 		}
 		val baseLabel = if (model?.caps == true) letter.label else letter.label.lowercase()
@@ -1087,11 +1481,11 @@ class KeyboardView(
 		seen += baseLabel
 		letter.alts.forEach { addAlt(AltEntry("alt:$it", it)) }
 		if (mergeNeighbours) {
-			val next = if (expanded) rowNext[index] else index + 1
+			val next = if (realExpanded) rowNext[index] else index + 1
 			next?.let { letters.getOrNull(it)?.alts?.forEach { alt -> addAlt(AltEntry("alt:$alt", alt)) } }
 		}
 		if (entries.size <= 1) return false
-		return showAltEntries(entries, rect, baseIndex, if (expanded) rect.top else letterTop)
+		return showAltEntries(entries, rect, baseIndex, if (realExpanded) rect.top else letterTop)
 	}
 
 	/** Long-press popup for a bottom-row key with symbols (the period). */
@@ -1374,6 +1768,7 @@ class KeyboardView(
 	private fun finishPress() {
 		cancelTimers()
 		if (layoutDragging) {
+			finishOverlayDrag(cancel = false)
 			resetTouch()
 			return
 		}
@@ -1444,7 +1839,7 @@ class KeyboardView(
 	}
 
 	override fun onTouchEvent(event: MotionEvent): Boolean {
-		if (animating) return true
+		if (dragTransitioning) return true
 		when (event.actionMasked) {
 			MotionEvent.ACTION_DOWN -> {
 				cancelTimers()
@@ -1455,6 +1850,11 @@ class KeyboardView(
 			}
 
 			MotionEvent.ACTION_POINTER_DOWN -> {
+				if (layoutDragging) {
+					finishOverlayDrag(cancel = true)
+					resetTouch()
+					return true
+				}
 				val index = event.actionIndex
 				// Commit the held key first: keys must reach the editor in the
 				// order they went down, even when several fingers overlap.
@@ -1473,22 +1873,24 @@ class KeyboardView(
 				val x = event.getX(index)
 				val y = event.getY(index)
 				lastX = x
-				// Dragging up from the grip (or from shift) expands the letter
-				// band; dragging down compacts it. Claim the gesture once the
-				// vertical threshold is crossed, so a normal shift tap is not
-				// affected by small hand movement.
-				if (!animating && (pressedGrip || (band == Band.Suggestions && downStrip == 0))) {
+				// Dragging up from the grip (or from shift) previews the
+				// expanded band; dragging down previews the compact band.
+				// The real keyboard does not resize until release.
+				if (layoutDragging) {
+					updateOverlayDrag(y)
+					return true
+				}
+				if (pressedGrip || (band == Band.Suggestions && downStrip == 0)) {
 					val dy = y - layoutDragStartY
 					val dx = x - downX
-					if (layoutDragging) return true
 					if (abs(dy) >= dp(LAYOUT_DRAG_THRESHOLD_DP) && abs(dy) > abs(dx) * 1.2f) {
 						layoutDragging = true
 						cancelTimers()
 						performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-						when {
-							dy < 0f && !expanded -> setExpanded(true, animate = true)
-							dy > 0f && expanded -> setExpanded(false, animate = true)
-						}
+						// Only the meaningful direction opens a preview: up from
+						// compact, down from expanded.
+						val valid = if (expanded) dy > 0f else dy < 0f
+						if (valid) startOverlayDrag(y)
 						return true
 					}
 				}
@@ -1561,6 +1963,11 @@ class KeyboardView(
 			}
 
 			MotionEvent.ACTION_POINTER_UP -> {
+				if (layoutDragging) {
+					finishOverlayDrag(cancel = false)
+					resetTouch()
+					return true
+				}
 				val index = event.actionIndex
 				if (event.getPointerId(index) == activePointerId) {
 					finishPress()
@@ -1569,11 +1976,21 @@ class KeyboardView(
 			}
 
 			MotionEvent.ACTION_UP -> {
-				finishPress()
+				if (layoutDragging) {
+					finishOverlayDrag(cancel = false)
+					resetTouch()
+				} else {
+					finishPress()
+				}
 				return true
 			}
 
 			MotionEvent.ACTION_CANCEL -> {
+				if (layoutDragging) {
+					finishOverlayDrag(cancel = true)
+					resetTouch()
+					return true
+				}
 				cancelTimers()
 				resetTouch()
 				return true
@@ -1758,11 +2175,19 @@ class KeyboardView(
 
 	override fun onDetachedFromWindow() {
 		handler.removeCallbacksAndMessages(null)
-		expandAnimator?.removeAllListeners()
-		expandAnimator?.cancel()
-		expandAnimator = null
-		animating = false
-		expandedFraction = if (expanded) 1f else 0f
+		dragSettleAnimator?.let {
+			it.removeAllListeners()
+			it.cancel()
+		}
+		dragSettleAnimator = null
+		letterAnimator?.let {
+			it.removeAllListeners()
+			it.cancel()
+		}
+		letterAnimator = null
+		dismissDragOverlay()
+		dragActive = false
+		dragTransitioning = false
 		dismissEmojiPicker()
 		dismissSuggestionPopup()
 		dismissAltPopup()
@@ -1783,7 +2208,9 @@ class KeyboardView(
 		const val GRIP_NODE_ID = 2
 		const val GRIP_WIDTH_DP = 14f
 		const val LAYOUT_DRAG_THRESHOLD_DP = 20f
-		const val EXPAND_ANIM_MS = 160L
+		const val DRAG_LETTER_FADE_MS = 80L
+		const val DRAG_SETTLE_MS = 120L
+		const val HIDE_AFTER_RESIZE_MS = 200L
 		const val ALT_CELL_DP = 40f
 		const val ALT_HEIGHT_DP = 44f
 		const val ALT_SELECT_SLOP_DP = 6f

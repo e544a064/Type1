@@ -101,7 +101,7 @@ class Type1Ime : InputMethodService(), KeyboardView.Listener {
 		view.listener = this
 		view.applyPalette(ThemeManager.palette(this, currentPackage))
 		applyPreferences(view)
-		view.setExpanded(expanded, animate = false)
+		view.setExpanded(expanded)
 		applyProfile()
 		view.setOnApplyWindowInsetsListener { _, insets ->
 			view.setBottomInset(navigationBarHeight(insets))
@@ -137,6 +137,9 @@ class Type1Ime : InputMethodService(), KeyboardView.Listener {
 		super.onConfigurationChanged(newConfig)
 		applyTheme()
 		keyboardView?.refresh()
+		// Rotation can move the navigation bar; relearn its inset.
+		applyNavigationInset()
+		recheckNavigationInset()
 	}
 
 	private fun applyTheme() {
@@ -150,8 +153,9 @@ class Type1Ime : InputMethodService(), KeyboardView.Listener {
 		// Some IME windows do not dispatch insets to the input view; query the
 		// window directly as well.
 		applyNavigationInset()
+		recheckNavigationInset()
 		keyboardView?.let { applyPreferences(it) }
-		keyboardView?.setExpanded(expanded, animate = false)
+		keyboardView?.setExpanded(expanded)
 		selectAnchor = -1
 		selectWidth = 0
 		applyProfile()
@@ -200,6 +204,9 @@ class Type1Ime : InputMethodService(), KeyboardView.Listener {
 
 	override fun onExpandedChanged(expanded: Boolean) {
 		this.expanded = expanded
+		// The window just resized, and the system can report the navigation
+		// bar transiently while it settles without re-sending the final value.
+		recheckNavigationInset()
 	}
 
 	override fun onEmoji(emoji: String) {
@@ -244,6 +251,7 @@ class Type1Ime : InputMethodService(), KeyboardView.Listener {
 	override fun onWindowHidden() {
 		keyboardView?.dismissEmojiPicker()
 		keyboardView?.dismissSuggestionPopup()
+		keyboardView?.dismissDragPreview()
 		super.onWindowHidden()
 	}
 
@@ -255,6 +263,7 @@ class Type1Ime : InputMethodService(), KeyboardView.Listener {
 		selectWidth = 0
 		keyboardView?.dismissEmojiPicker()
 		keyboardView?.dismissSuggestionPopup()
+		keyboardView?.dismissDragPreview()
 		keyboardView?.refresh()
 	}
 
@@ -267,6 +276,21 @@ class Type1Ime : InputMethodService(), KeyboardView.Listener {
 	private fun applyNavigationInset() {
 		val insets = window?.window?.decorView?.rootWindowInsets
 		keyboardView?.setBottomInset(navigationBarHeight(insets))
+	}
+
+	/**
+	 * Re-read the navigation inset once the window has settled.
+	 *
+	 * The system reports the navigation bar height transiently while the
+	 * window resizes and does not necessarily dispatch the settled value
+	 * afterwards, so poll it directly a few times. [KeyboardView] only ever
+	 * grows its reservation, so a stale zero here is harmless.
+	 */
+	private fun recheckNavigationInset() {
+		val view = keyboardView ?: return
+		for (delay in NAV_INSET_RECHECK_MS) {
+			view.postDelayed({ applyNavigationInset() }, delay)
+		}
 	}
 
 	private fun navigationBarHeight(insets: WindowInsets?): Float {
@@ -535,5 +559,7 @@ class Type1Ime : InputMethodService(), KeyboardView.Listener {
 		const val BACKSPACE_LOOKBEHIND = 64
 		const val MAX_CONTEXT_CHARS = 64
 		const val SELECTION_IGNORE_MS = 200L
+		/** Delays for re-reading the navigation inset after a window settles. */
+		val NAV_INSET_RECHECK_MS = longArrayOf(150L, 450L, 900L)
 	}
 }
