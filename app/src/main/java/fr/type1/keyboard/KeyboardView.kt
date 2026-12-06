@@ -644,19 +644,26 @@ class KeyboardView(
 	}
 
 	/**
-	 * Remove the preview in a single frame.
+	 * Hand the preview back to the real keyboard.
 	 *
-	 * A fade keeps the preview and the real keyboard blended while the window
-	 * resize is still settling, which showed the keyboard changing size
-	 * underneath. At this point the preview and the real keyboard are
-	 * identical, so the cut is invisible.
+	 * Restoring the opaque background and removing the preview in the same
+	 * frame shows the last opaque frame from before the drag - the old
+	 * keyboard at its old size - for one frame, because the real view only
+	 * produces its new buffer on the next traversal. Restore the background
+	 * now, keep the preview over it for a couple of frames, then remove it.
 	 */
 	private fun hideDragOverlay() {
 		if (!dragTransitioning) return
 		dragOverlay?.view?.alpha = 1f
-		// Restore the opaque keyboard first so removing the preview in the
-		// same frame cannot flash the app through.
 		setPreviewTransparent(false)
+		invalidate()
+		postOnAnimation {
+			postOnAnimation { finishHideDragOverlay() }
+		}
+	}
+
+	private fun finishHideDragOverlay() {
+		if (!dragTransitioning) return
 		dismissDragOverlay()
 		letterAlpha = 1f
 		dragTransitioning = false
