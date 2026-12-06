@@ -41,6 +41,7 @@ import fr.type1.keyboard.model.SUGGESTION_PREFIX
 import fr.type1.keyboard.model.UtilityKey
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
@@ -495,7 +496,7 @@ class KeyboardView(
 		val startExpanded = expanded
 		val startBand = if (startExpanded) expandedBandHeight else letterHeight
 		val down = layoutDragStartY
-		val band = (startBand + down - y).coerceIn(letterHeight, expandedBandHeight)
+		val band = rubberBand(startBand + down - y)
 		val overlay = createDragOverlay() ?: return
 
 		dragActive = true
@@ -541,10 +542,31 @@ class KeyboardView(
 
 	private fun updateOverlayDrag(y: Float) {
 		if (!dragActive) return
-		val band = (dragStartBandHeight + dragDownY - y)
-			.coerceIn(letterHeight, expandedBandHeight)
+		val band = rubberBand(dragStartBandHeight + dragDownY - y)
 		dragBandHeight = band
 		dragOverlay?.let { it.view.ghostBandHeight = band }
+	}
+
+	/**
+	 * Map the raw drag distance to the previewed band height.
+	 *
+	 * Inside the compact-to-expanded range the drag is 1:1. Beyond it the
+	 * movement is limited by an exponential asymptote, so the preview keeps
+	 * moving but is pulled back harder and harder the further it overshoots;
+	 * releasing eases it back to the nearer mode.
+	 */
+	private fun rubberBand(raw: Float): Float {
+		if (raw > expandedBandHeight) {
+			val limit = dp(OVERSCROLL_UP_DP)
+			val over = raw - expandedBandHeight
+			return expandedBandHeight + limit * (1f - exp(-over / limit))
+		}
+		if (raw < letterHeight) {
+			val limit = dp(OVERSCROLL_DOWN_DP)
+			val under = letterHeight - raw
+			return letterHeight - limit * (1f - exp(-under / limit))
+		}
+		return raw
 	}
 
 	/** Settle the preview, commit the mode once, then crossfade to the real keys. */
@@ -775,7 +797,7 @@ class KeyboardView(
 		)
 		val params = WindowManager.LayoutParams(
 			width,
-			expandedContentHeight.toInt(),
+			(expandedContentHeight + dp(OVERSCROLL_UP_DP)).toInt(),
 			WindowManager.LayoutParams.TYPE_INPUT_METHOD_DIALOG,
 			WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
 				or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
@@ -1008,7 +1030,9 @@ class KeyboardView(
 	override fun onDraw(canvas: Canvas) {
 		canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), backgroundPaint)
 		val row = model ?: return
-		drawSuggestionBand(canvas, row)
+		// The preview draws its own strip. Hide the real one so a squashed
+		// preview, which no longer covers it, cannot show a second bar.
+		if (dragOverlay == null) drawSuggestionBand(canvas, row)
 		drawUtilities(canvas, row)
 		drawLetters(canvas, row)
 	}
@@ -2209,7 +2233,9 @@ class KeyboardView(
 		const val GRIP_WIDTH_DP = 14f
 		const val LAYOUT_DRAG_THRESHOLD_DP = 20f
 		const val DRAG_LETTER_FADE_MS = 80L
-		const val DRAG_SETTLE_MS = 120L
+		const val DRAG_SETTLE_MS = 160L
+		const val OVERSCROLL_UP_DP = 44f
+		const val OVERSCROLL_DOWN_DP = 28f
 		const val HIDE_AFTER_RESIZE_MS = 200L
 		const val ALT_CELL_DP = 40f
 		const val ALT_HEIGHT_DP = 44f
