@@ -849,21 +849,25 @@ fn word_tier(word: &Word, tier: u8) -> u8 {
 const ELISION_AMBIGUOUS_BASE_LOG_FREQ: f32 = 6.0;
 
 impl Corrector {
+	/// Demote a short elision whose apostrophe-less base is itself a frequent
+	/// word (`l'a` vs `la`). `base` is a scratch buffer so the lookup does not
+	/// allocate once per candidate.
 	fn elision_tier(
 		&self,
 		language: &Language,
 		clitic: &str,
 		remainder: &str,
 		tier: u8,
+		base: &mut String,
 	) -> u8 {
 		if tier != 1 {
 			return tier;
 		}
-		let mut base = String::with_capacity(clitic.len() + remainder.len());
+		base.clear();
 		base.push_str(clitic);
 		base.push_str(remainder);
 		if self
-			. exact_in(language.dictionary, &base)
+			. exact_in(language.dictionary, base)
 			.is_some_and(|word| word.log_freq >= ELISION_AMBIGUOUS_BASE_LOG_FREQ)
 		{
 			2
@@ -970,6 +974,7 @@ impl Corrector {
 					continue;
 				}
 
+				let mut base = String::new();
 				let folded_rest = fold(rest);
 				let word = if folded_rest.chars().count() == 1 {
 					self
@@ -983,7 +988,7 @@ impl Corrector {
 						let (remainder, log_freq) = (
 							self.elision_remainder(clitic, word, language.dictionary, style)
 						);
-						let tier = self.elision_tier(language, clitic, remainder, 1);
+						let tier = self.elision_tier(language, clitic, remainder, 1, &mut base);
 						insert_elision(
 							found,
 							clitic,
@@ -1019,7 +1024,7 @@ impl Corrector {
 					let (remainder, log_freq) = (
 						self.elision_remainder(clitic, word, language.dictionary, style)
 					);
-					let tier = self.elision_tier(language, clitic, remainder, 1);
+					let tier = self.elision_tier(language, clitic, remainder, 1, &mut base);
 					insert_elision(
 						found,
 						clitic,
@@ -1540,6 +1545,7 @@ impl Corrector {
 				if rest.len() < shortest {
 					continue;
 				}
+				let mut base = String::new();
 				for word in self.words_of_len_in(language.dictionary, rest.len()) {
 					if !elision_allowed(clitic, word, style) {
 						continue;
@@ -1564,6 +1570,7 @@ impl Corrector {
 						clitic,
 						remainder,
 						prefix_tier.max(rest_tier),
+						&mut base,
 					);
 					insert_elision(
 						found,
