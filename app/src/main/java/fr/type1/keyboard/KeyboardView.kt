@@ -852,7 +852,12 @@ class KeyboardView(
 		override fun onDraw(canvas: Canvas) {
 			val ghostTotal = compactContentHeight + (ghostBandHeight - letterHeight)
 			val top = height - ghostTotal
-			canvas.drawRect(0f, top, width.toFloat(), height.toFloat(), backgroundPaint)
+			// A downward overshoot squashes the body below the real keyboard's
+			// footprint; the frozen keyboard behind us would then show its own
+			// top edge. Keep the opaque body covering that rectangle and let
+			// only the strip dip.
+			val bodyTop = min(top, height - compactContentHeight)
+			canvas.drawRect(0f, bodyTop, width.toFloat(), height.toFloat(), backgroundPaint)
 			suggestion?.let { canvas.drawBitmap(it, 0f, top + padding, null) }
 			bottom?.let {
 				canvas.drawBitmap(it, 0f, height - padding - utilityHeight, null)
