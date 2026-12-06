@@ -442,69 +442,6 @@ impl Corrector {
 		self.costs[self.unit_index(a)][self.unit_index(b)]
 	}
 
-}
-
-/// Physical QWERTY column of a layout letter. Korean ids are `ko_q`, so the
-/// last character still identifies the original key.
-fn key_column(id: &str) -> f32 {
-	match id.chars().last() {
-		Some('q' | 'a' | 'z') => 0.0,
-		Some('w' | 's' | 'x') => 1.0,
-		Some('c'..='e') => 2.0,
-		Some('r' | 'f' | 'v') => 3.0,
-		Some('t' | 'g' | 'b') => 4.0,
-		Some('y' | 'h' | 'n') => 5.0,
-		Some('u' | 'j' | 'm') => 6.0,
-		Some('i' | 'k') => 7.0,
-		Some('o' | 'l') => 8.0,
-		Some('p') => 9.0,
-		_ => 0.0,
-	}
-}
-
-/// Pairwise substitution costs for one layout.
-fn cost_table(letters: &[layout::Letter]) -> CostTable {
-	let mut positions: [Option<(f32, f32)>; 26] = [None; 26];
-	for (index, letter) in letters.iter().enumerate() {
-		if let Some(c) = letter.id.chars().next() {
-			positions[(c as u8 - b'a') as usize] =
-				Some((index as f32, letter.row as f32 * 0.55));
-		}
-	}
-
-	let mut table = [[1.5f32; UNIT_COUNT]; UNIT_COUNT];
-	table[OTHER][OTHER] = 0.0;
-	for (a, row) in table.iter_mut().enumerate().take(26) {
-		for (b, slot) in row.iter_mut().enumerate().take(26) {
-			if let (Some((x1, y1)), Some((x2, y2))) = (positions[a], positions[b]) {
-				let dx = x1 - x2;
-				let dy = y1 - y2;
-				*slot = (dx * dx + dy * dy).sqrt().min(2.6);
-			}
-		}
-	}
-	table
-}
-
-/// Jamo substitution costs from the physical Sebeolsik key positions. Jamo on
-/// the same key (base and shift variant) cost nothing, so `ㅅ`/`ㅆ` and the
-/// other pairs compete purely on dictionary frequency.
-fn jamo_cost_table(keys: &[JamoKey]) -> CostTable {
-	let mut table = [[1.5f32; UNIT_COUNT]; UNIT_COUNT];
-	for (code, row) in table.iter_mut().enumerate() {
-		row[code] = 0.0;
-	}
-	for a in keys {
-		for b in keys {
-			let dx = a.x - b.x;
-			let dy = a.y - b.y;
-			table[a.code][b.code] = (dx * dx + dy * dy).sqrt().min(2.6);
-		}
-	}
-	table
-}
-
-impl Corrector {
 	/// Weighted Damerau-Levenshtein distance, abandoned as soon as every path is
 	/// more expensive than `max`. Operates on folded ASCII bytes or packed jamo
 	/// units, depending on the profile script.
@@ -573,281 +510,7 @@ impl Corrector {
 			None
 		}
 	}
-}
 
-const FRENCH_CLITICS: &[(&str, f32)] = &[
-	("jusqu", 0.4),
-	("lorsqu", 0.4),
-	("puisqu", 0.4),
-	("presqu", 0.4),
-	("qu", 0.7),
-	("j", 0.6),
-	("t", 0.6),
-	("l", 0.6),
-	("d", 0.6),
-	("n", 0.6),
-	("s", 0.6),
-	("m", 0.6),
-	("c", 0.6),
-];
-
-/// Italian elisions that are safe to restore from an apostrophe-less form.
-/// Longer prefixes come first so `dell` wins over `d`, `quest` over `qu`, etc.
-const ITALIAN_CLITICS: &[(&str, f32)] = &[
-	("dell", 0.35),
-	("all", 0.35),
-	("nell", 0.35),
-	("sull", 0.35),
-	("dall", 0.35),
-	("coll", 0.35),
-	("quest", 0.4),
-	("quell", 0.4),
-	("nessun", 0.4),
-	("grand", 0.45),
-	("sant", 0.45),
-	("mezz", 0.45),
-	("tutt", 0.4),
-	("anch", 0.4),
-	("dov", 0.4),
-	("com", 0.4),
-	("cos", 0.4),
-	("un", 0.45),
-	("l", 0.5),
-	("d", 0.55),
-	("c", 0.55),
-	("v", 0.55),
-	("n", 0.55),
-	("m", 0.55),
-	("t", 0.55),
-	("s", 0.55),
-];
-
-/// Feminine vowel-initial words that take `un'`. Italian `un` is also the
-/// masculine article, so this cannot be a general rule without gender data.
-const ITALIAN_UN_ELISIONS: &[&str] = &[
-	"abitazione",
-	"acqua",
-	"agenzia",
-	"amica",
-	"amiche",
-	"area",
-	"arte",
-	"attività",
-	"automobile",
-	"autostrada",
-	"azione",
-	"azienda",
-	"edizione",
-	"emozione",
-	"energia",
-	"emergenza",
-	"epoca",
-	"esperienza",
-	"estate",
-	"età",
-	"idea",
-	"idee",
-	"immagine",
-	"inchiesta",
-	"indagine",
-	"iniziativa",
-	"intervista",
-	"isola",
-	"occasione",
-	"offerta",
-	"ombra",
-	"onda",
-	"opera",
-	"opinione",
-	"ora",
-	"ore",
-	"origine",
-	"unità",
-	"università",
-	"unione",
-];
-
-fn starts_with_vowel(s: &str) -> bool {
-	matches!(
-		s.chars().next(),
-		Some(
-			| 'a' | 'à' | 'â' | 'ä' | 'á'
-			| 'e' | 'é' | 'è' | 'ê' | 'ë'
-			| 'i' | 'î' | 'ï' | 'í' | 'ì'
-			| 'o' | 'ô' | 'ö' | 'ó' | 'ò'
-			| 'u' | 'ù' | 'û' | 'ü' | 'ú'
-			| 'y'
-			| 'œ' | 'æ'
-		)
-	)
-}
-
-fn starts_with_vowel_or_h(s: &str) -> bool {
-	starts_with_vowel(s) || s.starts_with('h')
-}
-
-fn is_infinitive(text: &str) -> bool {
-	text.ends_with("er") || text.ends_with("ir") || text.ends_with("re") || text.ends_with("oir")
-}
-
-/// Whether `clitic` can elide before `word`. Pronouns and `ce` need a verb;
-/// `de` takes nouns, adverbs or infinitives; `l'` is broad.
-fn french_elision_allowed(clitic: &str, word: &dictionary::Word) -> bool {
-	let text = word.text;
-	let vowel = if clitic == "qu" {
-		starts_with_vowel(text)
-	} else {
-		starts_with_vowel_or_h(text)
-	};
-	if !vowel {
-		return false;
-	}
-	// A few elisions leave a single-letter word: `j'y`, `d'y`, `n'y`, `n'a`,
-	// `l'a`, `m'a`, `t'a`, `s'y`, `qu'a`.
-	if text.chars().count() == 1 && clitic.len() <= 2 {
-		return matches!(
-			(clitic, text),
-			("j" | "m" | "n" | "t", "y")
-				| ("m" | "n" | "t", "a")
-				| ("l", "a")
-				| ("d", "y")
-				| ("s", "y")
-				| ("qu", "a")
-		);
-	}
-	match clitic {
-		"j" | "t" | "m" | "n" => {
-			(word.flags & dictionary::VERB != 0 || matches!(text, "en" | "y"))
-			&& !(clitic == "t" && text == "est")
-		}
-		"s" => {
-			word.flags & dictionary::VERB != 0
-			|| matches!(text, "il" | "ils" | "on" | "y" | "en")
-		}
-		"c" => {
-			matches!(text, "est" | "était" | "étaient" | "eût" | "en")
-			|| text.starts_with("est-")
-		}
-		"d" => {
-			word.flags & (dictionary::NOUN | dictionary::ADV) != 0
-			|| (word.flags & dictionary::VERB != 0 && is_infinitive(text))
-			|| matches!(text, "un" | "une")
-			|| matches!(
-				text,
-				"où" | "ici" | "ailleurs" | "abord" | "après" | "avant" | "ores"
-			)
-		}
-		"l" => {
-			word.flags & (dictionary::NOUN | dictionary::VERB | dictionary::ADJ) != 0
-			|| text == "on"
-		}
-		_ => true,
-	}
-}
-
-fn elision_allowed(
-	clitic: &str,
-	word: &dictionary::Word,
-	style: ElisionStyle,
-) -> bool {
-	match style {
-		ElisionStyle::French => french_elision_allowed(clitic, word),
-		ElisionStyle::Italian => italian_elision_allowed(clitic, word),
-	}
-}
-
-fn italian_elision_allowed(clitic: &str, word: &dictionary::Word) -> bool {
-	let text = word.text;
-	if !starts_with_vowel_or_h(text) {
-		return false;
-	}
-	let length = text.chars().count();
-	match clitic {
-		// Articles, prepositions and determiners that elide before a vowel.
-		"l" | "d" | "dell" | "all" | "nell" | "sull" | "dall" | "coll" | "quest"
-		| "quell" | "nessun" | "grand" | "sant" => length >= 2,
-		"dov" | "com" | "cos" => text == "e" || text == "è" || length >= 2,
-		"anch" => length >= 2,
-		"tutt" => length >= 3,
-		"mezz" => matches!(text, "ora" | "ore"),
-		// `un` is also the masculine article, so use a curated feminine list.
-		"un" => ITALIAN_UN_ELISIONS.contains(&text),
-		// Pronoun clitics: only the common verb forms, never ordinary words
-		// such as `sale` or `sono`.
-		"c" | "v" | "n" => matches!(
-			text,
-			| "e" | "è" | "era" | "erano" | "ha" | "hai" | "hanno" | "ho"
-		),
-		"m" | "t" => matches!(
-			text,
-			| "e" | "è" | "era" | "erano" | "ha" | "hai" | "hanno" | "ho"
-			| "ama" | "amo" | "ami" | "amano"
-		),
-		"s" => matches!(text, "e" | "è" | "era" | "erano"),
-		_ => false,
-	}
-}
-
-fn clitics_for(style: ElisionStyle) -> &'static [(&'static str, f32)] {
-	match style {
-		ElisionStyle::French => FRENCH_CLITICS,
-		ElisionStyle::Italian => ITALIAN_CLITICS,
-	}
-}
-
-fn shortest_remainder(style: ElisionStyle, clitic: &str) -> usize {
-	let short_italian = (
-		style == ElisionStyle::Italian
-		&& matches!(clitic, "c" | "v" | "n" | "m" | "t" | "s")
-	);
-	let short_french = (
-		style == ElisionStyle::French
-		&& matches!(clitic, "j" | "n" | "d" | "l" | "m" | "t" | "s" | "qu")
-	);
-	if short_italian || short_french || clitic.len() >= 3 {
-		1
-	} else {
-		2
-	}
-}
-
-fn insert(found: &mut HashMap<String, Candidate>, candidate: Candidate) {
-	match found.get(&candidate.text) {
-		Some(existing) if (
-			existing.tier < candidate.tier
-			|| (
-				existing.tier == candidate.tier
-				&& (
-					existing.score > candidate.score
-					|| (
-						existing.score == candidate.score
-						&& (!existing.generated || candidate.generated)
-					)
-				)
-			)
-		) => {}
-		_ => {
-			found.insert(candidate.text.clone(), candidate);
-		}
-	}
-}
-
-/// Generated conjugations stay behind attested candidates during list building
-/// so they cannot change the attested filter. One best generated candidate is
-/// promoted into the final strip afterwards.
-fn word_tier(word: &Word, tier: u8) -> u8 {
-	if word.flags & dictionary::GENERATED != 0 {
-		4
-	} else {
-		tier
-	}
-}
-
-/// A short elision whose apostrophe-less form is itself a frequent word
-/// (`l'a` vs `la`) is ambiguous and must not outrank that ordinary word.
-const ELISION_AMBIGUOUS_BASE_LOG_FREQ: f32 = 6.0;
-
-impl Corrector {
 	/// Demote a short elision whose apostrophe-less base is itself a frequent
 	/// word (`l'a` vs `la`). `base` is a scratch buffer so the lookup does not
 	/// allocate once per candidate.
@@ -899,45 +562,7 @@ impl Corrector {
 		}
 		(word.text, word.log_freq)
 	}
-}
 
-#[allow(clippy::too_many_arguments)]
-fn insert_elision(
-	found: &mut HashMap<String, Candidate>,
-	clitic: &str,
-	remainder: &str,
-	log_freq: f32,
-	deduction: f32,
-	tier: u8,
-	max_step: f32,
-	typed_len: usize,
-) {
-	let text = format!("{clitic}'{remainder}");
-	let span = typed_len.max(text.chars().count()) as u32;
-	insert(
-		found,
-		Candidate::normal(
-			text,
-			log_freq * AGGRESSIVE_WEIGHT,
-			tier,
-			deduction,
-			span,
-			max_step,
-		),
-	);
-}
-
-/// Test helper: direct-edit candidates for a token, best first. Empty when the
-/// token is already a known word, too short, or contains an apostrophe. The
-/// full pipeline is [`Corrector::suggest`].
-#[cfg(test)]
-fn candidates(typed: &str) -> Vec<Candidate> {
-	crate::profile::default_profile()
-	. corrector()
-	. candidates(typed)
-}
-
-impl Corrector {
 	#[cfg(test)]
 	fn candidates(&self, typed: &str) -> Vec<Candidate> {
 		let lower = typed.to_lowercase();
@@ -1036,9 +661,9 @@ impl Corrector {
 					);
 				}
 			}
+		}
 	}
-}
-fn candidates_inner(&self, lower: &str) -> Vec<Candidate> {
+	fn candidates_inner(&self, lower: &str) -> Vec<Candidate> {
 		let typed_units = self.units(lower);
 		debug_assert!(!typed_units.is_empty() && !lower.contains('\''));
 		let mut found: HashMap<String, Candidate> = HashMap::new();
@@ -1098,9 +723,7 @@ fn candidates_inner(&self, lower: &str) -> Vec<Candidate> {
 		list.truncate(MAX_RESULTS);
 		list
 	}
-}
 
-impl Corrector {
 	/// Same-length distance where every substituted letter has to be within
 	/// `limit` of the intended key (or an adjacent pair swapped). Returns `None`
 	/// when the input cannot be explained that way.
@@ -1211,9 +834,7 @@ impl Corrector {
 			(distance, tier)
 		})
 	}
-}
 
-impl Corrector {
 	/// Very last resort: the same-length dictionary word with the smallest
 	/// weighted edit distance. Only used when no tier-1/2 candidate exists.
 	fn last_resort_candidates(&self, lower: &str) -> Vec<Candidate> {
@@ -1267,22 +888,7 @@ impl Corrector {
 		})
 		. collect()
 	}
-}
 
-fn sort_candidates(list: &mut [Candidate]) {
-	list.sort_by(|a, b| {
-		a.tier
-		. cmp(&b.tier)
-		. then_with(|| {
-			b.score
-			. partial_cmp(&a.score)
-			. unwrap_or(std::cmp::Ordering::Equal)
-		})
-		. then_with(|| a.text.cmp(&b.text))
-	});
-}
-
-impl Corrector {
 	/// True when a candidate surface is a curated contraction (`don't`).
 	fn is_contraction_surface(&self, text: &str) -> bool {
 		let lower = text.to_lowercase();
@@ -1515,7 +1121,7 @@ impl Corrector {
 
 	/// Elisions whose clitic and remainder are both key slips, with the apostrophe
 	/// missing: `vqjmd` -> `t'aime`.
-		fn add_aggressive_elisions(&self, lower: &str, found: &mut HashMap<String, Candidate>) {
+	fn add_aggressive_elisions(&self, lower: &str, found: &mut HashMap<String, Candidate>) {
 		if !self.elisions {
 			return;
 		}
@@ -1585,15 +1191,7 @@ impl Corrector {
 			}
 		}
 	}
-}
-/// Candidates for the strip plus the auto-apply decision for the default
-/// profile. Prefer [`Profile::suggest`](crate::profile::Profile::suggest) when a
-/// specific keyboard profile is active.
-pub fn suggest(typed: &str) -> Suggestion {
-	crate::profile::default_profile().suggest(typed)
-}
 
-impl Corrector {
 	/// Candidates for the strip plus the auto-apply decision. Known words are
 	/// kept unless a near-key candidate is much more likely; unknown words always
 	/// get the best near-key interpretation, even when every letter is wrong.
@@ -1939,6 +1537,394 @@ impl Corrector {
 			apply: false,
 		}
 	}
+}
+
+/// Physical QWERTY column of a layout letter. Korean ids are `ko_q`, so the
+/// last character still identifies the original key.
+fn key_column(id: &str) -> f32 {
+	match id.chars().last() {
+		Some('q' | 'a' | 'z') => 0.0,
+		Some('w' | 's' | 'x') => 1.0,
+		Some('c'..='e') => 2.0,
+		Some('r' | 'f' | 'v') => 3.0,
+		Some('t' | 'g' | 'b') => 4.0,
+		Some('y' | 'h' | 'n') => 5.0,
+		Some('u' | 'j' | 'm') => 6.0,
+		Some('i' | 'k') => 7.0,
+		Some('o' | 'l') => 8.0,
+		Some('p') => 9.0,
+		_ => 0.0,
+	}
+}
+
+/// Pairwise substitution costs for one layout.
+fn cost_table(letters: &[layout::Letter]) -> CostTable {
+	let mut positions: [Option<(f32, f32)>; 26] = [None; 26];
+	for (index, letter) in letters.iter().enumerate() {
+		if let Some(c) = letter.id.chars().next() {
+			positions[(c as u8 - b'a') as usize] =
+				Some((index as f32, letter.row as f32 * 0.55));
+		}
+	}
+
+	let mut table = [[1.5f32; UNIT_COUNT]; UNIT_COUNT];
+	table[OTHER][OTHER] = 0.0;
+	for (a, row) in table.iter_mut().enumerate().take(26) {
+		for (b, slot) in row.iter_mut().enumerate().take(26) {
+			if let (Some((x1, y1)), Some((x2, y2))) = (positions[a], positions[b]) {
+				let dx = x1 - x2;
+				let dy = y1 - y2;
+				*slot = (dx * dx + dy * dy).sqrt().min(2.6);
+			}
+		}
+	}
+	table
+}
+
+/// Jamo substitution costs from the physical Sebeolsik key positions. Jamo on
+/// the same key (base and shift variant) cost nothing, so `ㅅ`/`ㅆ` and the
+/// other pairs compete purely on dictionary frequency.
+fn jamo_cost_table(keys: &[JamoKey]) -> CostTable {
+	let mut table = [[1.5f32; UNIT_COUNT]; UNIT_COUNT];
+	for (code, row) in table.iter_mut().enumerate() {
+		row[code] = 0.0;
+	}
+	for a in keys {
+		for b in keys {
+			let dx = a.x - b.x;
+			let dy = a.y - b.y;
+			table[a.code][b.code] = (dx * dx + dy * dy).sqrt().min(2.6);
+		}
+	}
+	table
+}
+
+const FRENCH_CLITICS: &[(&str, f32)] = &[
+	("jusqu", 0.4),
+	("lorsqu", 0.4),
+	("puisqu", 0.4),
+	("presqu", 0.4),
+	("qu", 0.7),
+	("j", 0.6),
+	("t", 0.6),
+	("l", 0.6),
+	("d", 0.6),
+	("n", 0.6),
+	("s", 0.6),
+	("m", 0.6),
+	("c", 0.6),
+];
+
+/// Italian elisions that are safe to restore from an apostrophe-less form.
+/// Longer prefixes come first so `dell` wins over `d`, `quest` over `qu`, etc.
+const ITALIAN_CLITICS: &[(&str, f32)] = &[
+	("dell", 0.35),
+	("all", 0.35),
+	("nell", 0.35),
+	("sull", 0.35),
+	("dall", 0.35),
+	("coll", 0.35),
+	("quest", 0.4),
+	("quell", 0.4),
+	("nessun", 0.4),
+	("grand", 0.45),
+	("sant", 0.45),
+	("mezz", 0.45),
+	("tutt", 0.4),
+	("anch", 0.4),
+	("dov", 0.4),
+	("com", 0.4),
+	("cos", 0.4),
+	("un", 0.45),
+	("l", 0.5),
+	("d", 0.55),
+	("c", 0.55),
+	("v", 0.55),
+	("n", 0.55),
+	("m", 0.55),
+	("t", 0.55),
+	("s", 0.55),
+];
+
+/// Feminine vowel-initial words that take `un'`. Italian `un` is also the
+/// masculine article, so this cannot be a general rule without gender data.
+const ITALIAN_UN_ELISIONS: &[&str] = &[
+	"abitazione",
+	"acqua",
+	"agenzia",
+	"amica",
+	"amiche",
+	"area",
+	"arte",
+	"attività",
+	"automobile",
+	"autostrada",
+	"azione",
+	"azienda",
+	"edizione",
+	"emozione",
+	"energia",
+	"emergenza",
+	"epoca",
+	"esperienza",
+	"estate",
+	"età",
+	"idea",
+	"idee",
+	"immagine",
+	"inchiesta",
+	"indagine",
+	"iniziativa",
+	"intervista",
+	"isola",
+	"occasione",
+	"offerta",
+	"ombra",
+	"onda",
+	"opera",
+	"opinione",
+	"ora",
+	"ore",
+	"origine",
+	"unità",
+	"università",
+	"unione",
+];
+
+fn starts_with_vowel(s: &str) -> bool {
+	matches!(
+		s.chars().next(),
+		Some(
+			| 'a' | 'à' | 'â' | 'ä' | 'á'
+			| 'e' | 'é' | 'è' | 'ê' | 'ë'
+			| 'i' | 'î' | 'ï' | 'í' | 'ì'
+			| 'o' | 'ô' | 'ö' | 'ó' | 'ò'
+			| 'u' | 'ù' | 'û' | 'ü' | 'ú'
+			| 'y'
+			| 'œ' | 'æ'
+		)
+	)
+}
+
+fn starts_with_vowel_or_h(s: &str) -> bool {
+	starts_with_vowel(s) || s.starts_with('h')
+}
+
+fn is_infinitive(text: &str) -> bool {
+	text.ends_with("er") || text.ends_with("ir") || text.ends_with("re") || text.ends_with("oir")
+}
+
+/// Whether `clitic` can elide before `word`. Pronouns and `ce` need a verb;
+/// `de` takes nouns, adverbs or infinitives; `l'` is broad.
+fn french_elision_allowed(clitic: &str, word: &dictionary::Word) -> bool {
+	let text = word.text;
+	let vowel = if clitic == "qu" {
+		starts_with_vowel(text)
+	} else {
+		starts_with_vowel_or_h(text)
+	};
+	if !vowel {
+		return false;
+	}
+	// A few elisions leave a single-letter word: `j'y`, `d'y`, `n'y`, `n'a`,
+	// `l'a`, `m'a`, `t'a`, `s'y`, `qu'a`.
+	if text.chars().count() == 1 && clitic.len() <= 2 {
+		return matches!(
+			(clitic, text),
+			("j" | "m" | "n" | "t", "y")
+			| ("m" | "n" | "t", "a")
+			| ("l", "a")
+			| ("d", "y")
+			| ("s", "y")
+			| ("qu", "a")
+		);
+	}
+	match clitic {
+		"j" | "t" | "m" | "n" => {
+			(word.flags & dictionary::VERB != 0 || matches!(text, "en" | "y"))
+			&& !(clitic == "t" && text == "est")
+		}
+		"s" => {
+			word.flags & dictionary::VERB != 0
+			|| matches!(text, "il" | "ils" | "on" | "y" | "en")
+		}
+		"c" => {
+			matches!(text, "est" | "était" | "étaient" | "eût" | "en")
+			|| text.starts_with("est-")
+		}
+		"d" => {
+			word.flags & (dictionary::NOUN | dictionary::ADV) != 0
+			|| (word.flags & dictionary::VERB != 0 && is_infinitive(text))
+			|| matches!(text, "un" | "une")
+			|| matches!(
+				text,
+				"où" | "ici" | "ailleurs" | "abord" | "après" | "avant" | "ores"
+			)
+		}
+		"l" => {
+			word.flags & (dictionary::NOUN | dictionary::VERB | dictionary::ADJ) != 0
+			|| text == "on"
+		}
+		_ => true,
+	}
+}
+
+fn elision_allowed(
+	clitic: &str,
+	word: &dictionary::Word,
+	style: ElisionStyle,
+) -> bool {
+	match style {
+		ElisionStyle::French => french_elision_allowed(clitic, word),
+		ElisionStyle::Italian => italian_elision_allowed(clitic, word),
+	}
+}
+
+fn italian_elision_allowed(clitic: &str, word: &dictionary::Word) -> bool {
+	let text = word.text;
+	if !starts_with_vowel_or_h(text) {
+		return false;
+	}
+	let length = text.chars().count();
+	match clitic {
+		// Articles, prepositions and determiners that elide before a vowel.
+		"l" | "d" | "dell" | "all" | "nell" | "sull" | "dall" | "coll" | "quest"
+		| "quell" | "nessun" | "grand" | "sant" => length >= 2,
+		"dov" | "com" | "cos" => text == "e" || text == "è" || length >= 2,
+		"anch" => length >= 2,
+		"tutt" => length >= 3,
+		"mezz" => matches!(text, "ora" | "ore"),
+		// `un` is also the masculine article, so use a curated feminine list.
+		"un" => ITALIAN_UN_ELISIONS.contains(&text),
+		// Pronoun clitics: only the common verb forms, never ordinary words
+		// such as `sale` or `sono`.
+		"c" | "v" | "n" => matches!(
+			text,
+			| "e" | "è" | "era" | "erano" | "ha" | "hai" | "hanno" | "ho"
+		),
+		"m" | "t" => matches!(
+			text,
+			| "e" | "è" | "era" | "erano" | "ha" | "hai" | "hanno" | "ho"
+			| "ama" | "amo" | "ami" | "amano"
+		),
+		"s" => matches!(text, "e" | "è" | "era" | "erano"),
+		_ => false,
+	}
+}
+
+fn clitics_for(style: ElisionStyle) -> &'static [(&'static str, f32)] {
+	match style {
+		ElisionStyle::French => FRENCH_CLITICS,
+		ElisionStyle::Italian => ITALIAN_CLITICS,
+	}
+}
+
+fn shortest_remainder(style: ElisionStyle, clitic: &str) -> usize {
+	let short_italian = (
+		style == ElisionStyle::Italian
+		&& matches!(clitic, "c" | "v" | "n" | "m" | "t" | "s")
+	);
+	let short_french = (
+		style == ElisionStyle::French
+		&& matches!(clitic, "j" | "n" | "d" | "l" | "m" | "t" | "s" | "qu")
+	);
+	if short_italian || short_french || clitic.len() >= 3 {
+		1
+	} else {
+		2
+	}
+}
+
+fn insert(found: &mut HashMap<String, Candidate>, candidate: Candidate) {
+	match found.get(&candidate.text) {
+		Some(existing) if (
+			existing.tier < candidate.tier
+			|| (
+				existing.tier == candidate.tier
+				&& (
+					existing.score > candidate.score
+					|| (
+						existing.score == candidate.score
+						&& (!existing.generated || candidate.generated)
+					)
+				)
+			)
+		) => {}
+		_ => {
+			found.insert(candidate.text.clone(), candidate);
+		}
+	}
+}
+
+/// Generated conjugations stay behind attested candidates during list building
+/// so they cannot change the attested filter. One best generated candidate is
+/// promoted into the final strip afterwards.
+fn word_tier(word: &Word, tier: u8) -> u8 {
+	if word.flags & dictionary::GENERATED != 0 {
+		4
+	} else {
+		tier
+	}
+}
+
+/// A short elision whose apostrophe-less form is itself a frequent word
+/// (`l'a` vs `la`) is ambiguous and must not outrank that ordinary word.
+const ELISION_AMBIGUOUS_BASE_LOG_FREQ: f32 = 6.0;
+
+#[allow(clippy::too_many_arguments)]
+fn insert_elision(
+	found: &mut HashMap<String, Candidate>,
+	clitic: &str,
+	remainder: &str,
+	log_freq: f32,
+	deduction: f32,
+	tier: u8,
+	max_step: f32,
+	typed_len: usize,
+) {
+	let text = format!("{clitic}'{remainder}");
+	let span = typed_len.max(text.chars().count()) as u32;
+	insert(
+		found,
+		Candidate::normal(
+			text,
+			log_freq * AGGRESSIVE_WEIGHT,
+			tier,
+			deduction,
+			span,
+			max_step,
+		),
+	);
+}
+
+/// Test helper: direct-edit candidates for a token, best first. Empty when the
+/// token is already a known word, too short, or contains an apostrophe. The
+/// full pipeline is [`Corrector::suggest`].
+#[cfg(test)]
+fn candidates(typed: &str) -> Vec<Candidate> {
+	crate::profile::default_profile()
+	. corrector()
+	. candidates(typed)
+}
+
+fn sort_candidates(list: &mut [Candidate]) {
+	list.sort_by(|a, b| {
+		a.tier
+		. cmp(&b.tier)
+		. then_with(|| {
+			b.score
+			. partial_cmp(&a.score)
+			. unwrap_or(std::cmp::Ordering::Equal)
+		})
+		. then_with(|| a.text.cmp(&b.text))
+	});
+}
+
+/// Candidates for the strip plus the auto-apply decision for the default
+/// profile. Prefer [`Profile::suggest`](crate::profile::Profile::suggest) when a
+/// specific keyboard profile is active.
+pub fn suggest(typed: &str) -> Suggestion {
+	crate::profile::default_profile().suggest(typed)
 }
 
 #[cfg(test)]
