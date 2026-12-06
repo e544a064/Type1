@@ -4,7 +4,10 @@ import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Outline
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
@@ -15,6 +18,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
+import android.view.ViewOutlineProvider
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.AbsListView
 import android.widget.BaseAdapter
@@ -77,10 +81,10 @@ internal class EmojiPickerPopup(
 	private var grid: GridView? = null
 	private var emptyView: TextView? = null
 	private var popup: PopupWindow? = null
-	private var rootView: View? = null
-	private var windowX = 0
-	private var windowY = 0
-	private var windowWidth = 0
+	private var container: FrameLayout? = null
+	private var panel: View? = null
+	private var snapshot: SnapshotView? = null
+	private var snapshotBitmap: Bitmap? = null
 	private var windowHeight = 0
 	private var currentDrag = 0f
 	private var dragAnimator: ValueAnimator? = null
@@ -88,6 +92,7 @@ internal class EmojiPickerPopup(
 
 	fun show(anchor: View): Boolean {
 		if (popup?.isShowing == true || anchor.width <= 0) return false
+		removeSnapshot()
 
 		val margin = dp(4f)
 		val widthPx = (anchor.width - margin * 2).coerceAtLeast(dp(200f)).toInt()
@@ -112,6 +117,9 @@ internal class EmojiPickerPopup(
 			setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
 			elevation = dp(16f)
 			setOnDismissListener {
+				dragAnimator?.cancel()
+				dragAnimator = null
+				removeSnapshot()
 				popup = null
 				onDismissed(this@EmojiPickerPopup)
 			}
@@ -121,11 +129,7 @@ internal class EmojiPickerPopup(
 		anchor.getLocationInWindow(location)
 		val x = (location[0] + margin).toInt()
 		val y = (location[1] - heightPx - margin).toInt()
-		windowX = x
-		windowY = y
-		windowWidth = widthPx
 		windowHeight = heightPx
-		rootView = view
 		currentDrag = 0f
 		return try {
 			window.showAtLocation(anchor, Gravity.NO_GRAVITY, x, y)
@@ -139,6 +143,7 @@ internal class EmojiPickerPopup(
 	fun dismiss() {
 		dragAnimator?.cancel()
 		dragAnimator = null
+		removeSnapshot()
 		popup?.dismiss()
 		popup = null
 	}
@@ -151,9 +156,8 @@ internal class EmojiPickerPopup(
 			orientation = LinearLayout.VERTICAL
 			background = GradientDrawable().apply {
 				setColor(panelBackground)
-				cornerRadius = dp(14f)
+				cornerRadius = dp(PANEL_RADIUS_DP)
 			}
-			layoutParams = ViewGroup.LayoutParams(widthPx, heightPx)
 			contentDescription = context.getString(R.string.emoji_panel)
 			importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
 			isFocusable = true
@@ -242,8 +246,26 @@ internal class EmojiPickerPopup(
 			),
 		)
 
+		val frame = FrameLayout(context).apply {
+			layoutParams = ViewGroup.LayoutParams(widthPx, heightPx)
+			// Transparent, but it gives the popup the same rounded outline for
+			// its shadow while the panel itself is hidden during a drag.
+			background = GradientDrawable().apply {
+				setColor(Color.TRANSPARENT)
+				cornerRadius = dp(PANEL_RADIUS_DP)
+			}
+			addView(
+				root,
+				FrameLayout.LayoutParams(
+					ViewGroup.LayoutParams.MATCH_PARENT,
+					ViewGroup.LayoutParams.MATCH_PARENT,
+				),
+			)
+		}
+		container = frame
+		panel = root
 		select(0, scrollToTop = true)
-		return root
+		return frame
 	}
 
 	private fun buildHeader(availableWidth: Int): View {
@@ -262,7 +284,8 @@ internal class EmojiPickerPopup(
 			onDrag = { dy ->
 				dragAnimator?.cancel()
 				dragAnimator = null
-				moveWindow(dy)
+				beginSnapshotDrag()
+				applyDrag(dy)
 			},
 			onReset = { animateWindow(0f, 120, dismissAtEnd = false) },
 			onDismiss = {
@@ -271,37 +294,56 @@ internal class EmojiPickerPopup(
 		)
 	}
 
-	private fun moveWindow(dy: Float) {
-		val window = popup ?: return
-		val root = rootView ?: return
-		val maxDrag = windowHeight.toFloat()
-		val drag = dy.coerceIn(0f, maxDrag)
-		currentDrag = drag
-		val height = (windowHeight - drag).toInt().coerceAtLeast(1)
-		// Reflow the content to the shrunken window. Mutate the existing params
-		// rather than replacing them: the popup's decor supplies FrameLayout
-		// params, and a generic ViewGroup.LayoutParams would break its measure.
-		root.layoutParams?.let {
-			it.height = height
-			root.layoutParams = it
-		}
-		root.requestLayout()
-		window.update(
-			windowX,
-			windowY + windowHeight - height,
-			windowWidth,
-			height,
-			true,
+	/**
+	 * Freeze the panel into a snapshot when the drag starts. Moving or
+	 * resizing the popup window every frame loses a frame between the surface
+	 * and its new geometry (the same problem as the keyboard hand-over), and
+	 * reflowing the grid each frame makes it worse. The window now stays put;
+	 * the snapshot slides over it and the window clips the overhang.
+	 */
+	private fun beginSnapshotDrag() {
+		if (snapshot != null) return
+		val container = container ?: return
+		if (container.width <= 0 || container.height <= 0) return
+		val bitmap = Bitmap.createBitmap(container.width, container.height, Bitmap.Config.ARGB_8888)
+		container.draw(Canvas(bitmap))
+		val overlay = SnapshotView(context, bitmap)
+		container.addView(
+			overlay,
+			FrameLayout.LayoutParams(
+				ViewGroup.LayoutParams.MATCH_PARENT,
+				ViewGroup.LayoutParams.MATCH_PARENT,
+				Gravity.TOP,
+			),
 		)
+		// The snapshot only covers the panel from the drag offset down. Hide the
+		// live panel so the vacated strip shows the app, not a second panel.
+		panel?.visibility = View.INVISIBLE
+		snapshotBitmap = bitmap
+		snapshot = overlay
+	}
+
+	private fun applyDrag(dy: Float) {
+		currentDrag = dy.coerceIn(0f, windowHeight.toFloat())
+		snapshot?.drag = currentDrag
+	}
+
+	private fun removeSnapshot() {
+		panel?.visibility = View.VISIBLE
+		snapshot?.let { container?.removeView(it) }
+		snapshot = null
+		snapshotBitmap?.recycle()
+		snapshotBitmap = null
 	}
 
 	private fun animateWindow(target: Float, duration: Long, dismissAtEnd: Boolean) {
 		dragAnimator?.cancel()
+		beginSnapshotDrag()
 		val start = currentDrag
 		var cancelled = false
 		val animator = ValueAnimator.ofFloat(start, target).apply {
 			this.duration = duration
-			addUpdateListener { moveWindow(it.animatedValue as Float) }
+			addUpdateListener { applyDrag(it.animatedValue as Float) }
 			addListener(object : AnimatorListenerAdapter() {
 				override fun onAnimationCancel(animation: Animator) {
 					cancelled = true
@@ -309,7 +351,13 @@ internal class EmojiPickerPopup(
 
 				override fun onAnimationEnd(animation: Animator) {
 					dragAnimator = null
-					if (dismissAtEnd && !cancelled) dismiss()
+					if (cancelled) return
+					if (dismissAtEnd) {
+						dismiss()
+					} else {
+						removeSnapshot()
+						currentDrag = 0f
+					}
 				}
 			})
 			start()
@@ -359,7 +407,7 @@ internal class EmojiPickerPopup(
 			tabViews += item
 		}
 
-		val radius = dp(14f)
+		val radius = dp(PANEL_RADIUS_DP)
 		val scroll = HorizontalScrollView(context).apply {
 			isHorizontalScrollBarEnabled = false
 			overScrollMode = View.OVER_SCROLL_NEVER
@@ -407,6 +455,36 @@ internal class EmojiPickerPopup(
 	}
 
 	private fun dp(value: Float): Float = value * context.resources.displayMetrics.density
+
+	/**
+	 * Draws the panel bitmap with its top shifted down by [drag]. The view
+	 * itself never moves or resizes; its rounded outline keeps the visible
+	 * bottom edge of the panel rounded while the bitmap slides out.
+	 */
+	private inner class SnapshotView(
+		context: Context,
+		private val bitmap: Bitmap,
+	) : View(context) {
+
+		var drag = 0f
+			set(value) {
+				field = value
+				invalidate()
+			}
+
+		init {
+			outlineProvider = object : ViewOutlineProvider() {
+				override fun getOutline(view: View, outline: Outline) {
+					outline.setRoundRect(0, 0, view.width, view.height, dp(PANEL_RADIUS_DP))
+				}
+			}
+			clipToOutline = true
+		}
+
+		override fun onDraw(canvas: Canvas) {
+			canvas.drawBitmap(bitmap, 0f, drag, null)
+		}
+	}
 
 	private inner class DragHandleLayout(
 		context: Context,
@@ -528,6 +606,7 @@ internal class EmojiPickerPopup(
 
 	private companion object {
 		const val RECENT_ICON = "🕘"
+		const val PANEL_RADIUS_DP = 14f
 		const val HEADER_HEIGHT_DP = 56f
 		const val TAB_MAX_DP = 40f
 		const val TAB_MIN_DP = 26f
