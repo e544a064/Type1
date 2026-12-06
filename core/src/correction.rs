@@ -287,10 +287,12 @@ impl Corrector {
 			hangul,
 			async_loading: profile.async_loading(),
 			languages: profile.languages.clone(),
-			elisions: profile
-			. languages
-			. iter()
-			. any(|language| language.elisions.is_some()),
+			elisions: (
+				profile
+				. languages
+				. iter()
+				. any(|language| language.elisions.is_some())
+			),
 			hangul_words: OnceLock::new(),
 		}
 	}
@@ -372,14 +374,8 @@ impl Corrector {
 	fn exact(&self, word: &str) -> Option<&'static Word> {
 		self.languages
 		. iter()
-		. filter_map(|language| {
-			if self.async_loading {
-				language.dictionary.exact_ready(word)
-			} else {
-				language.dictionary.exact(word)
-			}
-		})
-		.max_by(|a, b| a.log_freq.total_cmp(&b.log_freq))
+		. filter_map(|language| self.exact_in(language.dictionary, word))
+		. max_by(|a, b| a.log_freq.total_cmp(&b.log_freq))
 	}
 
 	/// True when `lower` is a curated contraction key (`dont`, `lets`). Those
@@ -387,14 +383,48 @@ impl Corrector {
 	fn folded(&self, form: &str) -> Option<&'static Word> {
 		self.languages
 		. iter()
-		. filter_map(|language| {
-			if self.async_loading {
-				language.dictionary.folded_ready(form)
-			} else {
-				language.dictionary.folded(form)
-			}
-		})
-		.max_by(|a, b| a.log_freq.total_cmp(&b.log_freq))
+		. filter_map(|language| self.folded_in(language.dictionary, form))
+		. max_by(|a, b| a.log_freq.total_cmp(&b.log_freq))
+	}
+
+	/// Exact lookup in one language. While an index is still loading, it reads
+	/// as empty instead of building itself on the input thread.
+	fn exact_in<'a>(
+		&self,
+		dictionary: &'a dictionary::Dictionary,
+		word: &str,
+	) -> Option<&'a Word> {
+		if self.async_loading {
+			dictionary.exact_ready(word)
+		} else {
+			dictionary.exact(word)
+		}
+	}
+
+	/// Folded lookup in one language, with the same non-blocking rule.
+	fn folded_in<'a>(
+		&self,
+		dictionary: &'a dictionary::Dictionary,
+		form: &str,
+	) -> Option<&'a Word> {
+		if self.async_loading {
+			dictionary.folded_ready(form)
+		} else {
+			dictionary.folded(form)
+		}
+	}
+
+	/// Words of one folded length in one language, with the same rule.
+	fn words_of_len_in<'a>(
+		&self,
+		dictionary: &'a dictionary::Dictionary,
+		length: usize,
+	) -> Box<dyn Iterator<Item = &'a Word> + 'a> {
+		if self.async_loading {
+			Box::new(dictionary.words_of_len_ready(length))
+		} else {
+			Box::new(dictionary.words_of_len(length))
+		}
 	}
 
 	#[cfg(test)]
@@ -823,51 +853,54 @@ fn word_tier(word: &Word, tier: u8) -> u8 {
 /// (`l'a` vs `la`) is ambiguous and must not outrank that ordinary word.
 const ELISION_AMBIGUOUS_BASE_LOG_FREQ: f32 = 6.0;
 
-fn elision_tier(
-	language: &Language,
-	clitic: &str,
-	remainder: &str,
-	tier: u8,
-) -> u8 {
-	if tier != 1 {
-		return tier;
+impl Corrector {
+	fn elision_tier(
+		&self,
+		language: &Language,
+		clitic: &str,
+		remainder: &str,
+		tier: u8,
+	) -> u8 {
+		if tier != 1 {
+			return tier;
+		}
+		let mut base = String::with_capacity(clitic.len() + remainder.len());
+		base.push_str(clitic);
+		base.push_str(remainder);
+		if self
+			. exact_in(language.dictionary, &base)
+			.is_some_and(|word| word.log_freq >= ELISION_AMBIGUOUS_BASE_LOG_FREQ)
+		{
+			2
+		} else {
+			tier
+		}
 	}
-	let mut base = String::with_capacity(clitic.len() + remainder.len());
-	base.push_str(clitic);
-	base.push_str(remainder);
-	if language
-		. dictionary
-		. exact(&base)
-		.is_some_and(|word| word.log_freq >= ELISION_AMBIGUOUS_BASE_LOG_FREQ)
-	{
-		2
-	} else {
-		tier
-	}
-}
 
-/// `jusqua` -> `jusqu'à`: the remainder folds to the verb `a`, not `à`.
-fn elision_remainder(
-	clitic: &str,
-	word: &dictionary::Word,
-	dictionary: &dictionary::Dictionary,
-	style: ElisionStyle,
-) -> (&'static str, f32) {
-	if style == ElisionStyle::French && clitic == "jusqu" && word.text == "a" {
-		if let Some(grave) = dictionary.exact("à") {
-			return (grave.text, grave.log_freq);
+	/// `jusqua` -> `jusqu'à`: the remainder folds to the verb `a`, not `à`.
+	fn elision_remainder(
+		&self,
+		clitic: &str,
+		word: &dictionary::Word,
+		dictionary: &dictionary::Dictionary,
+		style: ElisionStyle,
+	) -> (&'static str, f32) {
+		if style == ElisionStyle::French && clitic == "jusqu" && word.text == "a" {
+			if let Some(grave) = self.exact_in(dictionary, "à") {
+				return (grave.text, grave.log_freq);
+			}
 		}
-	}
-	if (
-		style == ElisionStyle::Italian
-		&& matches!(clitic, "dov" | "com" | "cos" | "c" | "v" | "n" | "m" | "t" | "s")
-		&& word.text == "e"
-	) {
-		if let Some(grave) = dictionary.exact("è") {
-			return (grave.text, grave.log_freq);
+		if (
+			style == ElisionStyle::Italian
+			&& matches!(clitic, "dov" | "com" | "cos" | "c" | "v" | "n" | "m" | "t" | "s")
+			&& word.text == "e"
+		) {
+			if let Some(grave) = self.exact_in(dictionary, "è") {
+				return (grave.text, grave.log_freq);
+			}
 		}
+		(word.text, word.log_freq)
 	}
-	(word.text, word.log_freq)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -941,19 +974,18 @@ impl Corrector {
 
 				let folded_rest = fold(rest);
 				let word = if folded_rest.chars().count() == 1 {
-					language
-					. dictionary
-					. exact(&folded_rest)
-					. or_else(|| language.dictionary.folded(&folded_rest))
+					self
+					. exact_in(language.dictionary, &folded_rest)
+					. or_else(|| self.folded_in(language.dictionary, &folded_rest))
 				} else {
-					language.dictionary.folded(&folded_rest)
+					self.folded_in(language.dictionary, &folded_rest)
 				};
 				if let Some(word) = word {
 					if elision_allowed(clitic, word, style) {
 						let (remainder, log_freq) = (
-							elision_remainder(clitic, word, language.dictionary, style)
+							self.elision_remainder(clitic, word, language.dictionary, style)
 						);
-						let tier = elision_tier(language, clitic, remainder, 1);
+						let tier = self.elision_tier(language, clitic, remainder, 1);
 						insert_elision(
 							found,
 							clitic,
@@ -972,7 +1004,7 @@ impl Corrector {
 				if !include_remainder_typos || folded_rest.len() < 3 {
 					continue;
 				}
-				for word in language.dictionary.words_of_len(folded_rest.len()) {
+				for word in self.words_of_len_in(language.dictionary, folded_rest.len()) {
 					if !elision_allowed(clitic, word, style) {
 						continue;
 					}
@@ -987,9 +1019,9 @@ impl Corrector {
 						continue;
 					}
 					let (remainder, log_freq) = (
-						elision_remainder(clitic, word, language.dictionary, style)
+						self.elision_remainder(clitic, word, language.dictionary, style)
 					);
-					let tier = elision_tier(language, clitic, remainder, 1);
+					let tier = self.elision_tier(language, clitic, remainder, 1);
 					insert_elision(
 						found,
 						clitic,
@@ -1136,10 +1168,11 @@ impl Corrector {
 			// In a two-letter word, changing both letters is a two-error
 			// explanation even when each slip is cheap; do not let it outrank
 			// a one-letter correction such as `nh` -> `n'y`.
-			let tier = if !self.hangul
+			let tier = if (
+				!self.hangul
 				&& a.len() == 2
 				&& a.iter().zip(b).filter(|(left, right)| left != right).count() > 1
-			{
+			) {
 				2
 			} else {
 				1
@@ -1279,7 +1312,7 @@ impl Corrector {
 			language.ambiguous_contractions.contains(&lower)
 			&& !self.languages.iter().any(|other| {
 				!std::ptr::eq(*other, language)
-				&& other.dictionary.exact(lower).is_some()
+				&& self.exact_in(other.dictionary, lower).is_some()
 			})
 		})
 	}
@@ -1302,16 +1335,12 @@ impl Corrector {
 				// that word (`dont` is French).
 				let conflicted = self.languages.iter().any(|other| {
 					!std::ptr::eq(*other, language)
-						&& other.dictionary.exact(key).is_some()
+					&& self.exact_in(other.dictionary, key).is_some()
 				});
 				if conflicted {
 					continue;
 				}
-				let looked_up = if self.async_loading {
-					language.dictionary.exact_ready(key)
-				} else {
-					language.dictionary.exact(key)
-				};
+				let looked_up = self.exact_in(language.dictionary, key);
 				let synthetic;
 				let word = match looked_up {
 					Some(word) => word,
@@ -1319,11 +1348,7 @@ impl Corrector {
 						// Some lexicons store only the apostrophe surface
 						// (`aujourd'hui`), not the key. Treat the key as an
 						// ordinary word with the surface's frequency.
-						let surface = if self.async_loading {
-							language.dictionary.exact_ready(contraction)
-						} else {
-							language.dictionary.exact(contraction)
-						};
+						let surface = self.exact_in(language.dictionary, contraction);
 						synthetic = Word {
 							text: key,
 							folded: key.to_string(),
@@ -1371,7 +1396,7 @@ impl Corrector {
 			// other language's valid word alone.
 			let conflicted = self.languages.iter().any(|other| {
 				!std::ptr::eq(*other, language)
-				&& other.dictionary.exact(lower).is_some()
+				&& self.exact_in(other.dictionary, lower).is_some()
 			});
 			if conflicted {
 				continue;
@@ -1510,7 +1535,7 @@ impl Corrector {
 				if rest.len() < shortest {
 					continue;
 				}
-				for word in language.dictionary.words_of_len(rest.len()) {
+				for word in self.words_of_len_in(language.dictionary, rest.len()) {
 					if !elision_allowed(clitic, word, style) {
 						continue;
 					}
@@ -1527,9 +1552,9 @@ impl Corrector {
 						. max(APOSTROPHE_COST)
 					);
 					let (remainder, log_freq) = (
-						elision_remainder(clitic, word, language.dictionary, style)
+						self.elision_remainder(clitic, word, language.dictionary, style)
 					);
-					let tier = elision_tier(
+					let tier = self.elision_tier(
 						language,
 						clitic,
 						remainder,
