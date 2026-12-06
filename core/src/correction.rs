@@ -929,16 +929,19 @@ fn insert_elision(
 	);
 }
 
-/// Candidate corrections for a typed token, best first. Empty when the token is
-/// already a known word, too short, or contains an apostrophe.
-pub fn candidates(typed: &str) -> Vec<Candidate> {
+/// Test helper: direct-edit candidates for a token, best first. Empty when the
+/// token is already a known word, too short, or contains an apostrophe. The
+/// full pipeline is [`Corrector::suggest`].
+#[cfg(test)]
+fn candidates(typed: &str) -> Vec<Candidate> {
 	crate::profile::default_profile()
 	. corrector()
 	. candidates(typed)
 }
 
 impl Corrector {
-	pub(crate) fn candidates(&self, typed: &str) -> Vec<Candidate> {
+	#[cfg(test)]
+	fn candidates(&self, typed: &str) -> Vec<Candidate> {
 		let lower = typed.to_lowercase();
 		if lower.chars().count() < 2 || lower.contains('\'') || self.exact(&lower).is_some() {
 			return Vec::new();
@@ -946,7 +949,7 @@ impl Corrector {
 		self.candidates_inner(&lower)
 	}
 
-		fn add_elisions(
+	fn add_elisions(
 		&self,
 		lower: &str,
 		found: &mut HashMap<String, Candidate>,
