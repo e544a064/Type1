@@ -1076,9 +1076,6 @@ impl Engine {
 				}
 				return out;
 			}
-			if length < 2 {
-				return Vec::new();
-			}
 			if case_pattern(&typed) == CasePattern::Mixed {
 				return Vec::new();
 			}
