@@ -1057,6 +1057,11 @@ class KeyboardView(
 	override fun onDraw(canvas: Canvas) {
 		if (!previewTransparent) {
 			canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), backgroundPaint)
+		} else {
+			// Keep the strip under the system navigation bar opaque so the bar
+			// does not go see-through during a drag; the content above stays
+			// transparent so an overscroll can reveal the app behind it.
+			canvas.drawRect(0f, contentHeight, width.toFloat(), height.toFloat(), backgroundPaint)
 		}
 		val row = model ?: return
 		// The preview draws its own strip. Hide the real one so a squashed
