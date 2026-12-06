@@ -118,15 +118,32 @@ class KeyboardView(
 
 	private val suggestionTop get() = padding
 	private val letterTop get() = padding + suggestionHeight + bandGap
-	private val letterBandHeight: Float
-		get() = if (expanded) expandedBandHeight else letterHeight
-	private val expandedBandHeight: Float
-		get() = expandedLetterHeight * 3f + bandGap * 2f
-	private val compactContentHeight: Float
-		get() = padding + suggestionHeight + bandGap + letterHeight + bandGap + utilityHeight + padding
-	private val expandedContentHeight: Float
-		get() = padding + suggestionHeight + bandGap + expandedBandHeight + bandGap +
-			utilityHeight + padding
+	private val letterBandHeight: Float get() = if (expanded) (
+		expandedBandHeight
+	) else (
+		letterHeight
+	)
+	private val expandedBandHeight: Float get() = (
+		expandedLetterHeight * 3f + bandGap * 2f
+	)
+	private val compactContentHeight: Float get() = (
+		padding
+		+ suggestionHeight
+		+ bandGap
+		+ letterHeight
+		+ bandGap
+		+ utilityHeight
+		+ padding
+	)
+	private val expandedContentHeight: Float get() = (
+		padding
+		+ suggestionHeight
+		+ bandGap
+		+ expandedBandHeight
+		+ bandGap
+		+ utilityHeight
+		+ padding
+	)
 	private val utilityTop get() = letterTop + letterBandHeight + bandGap
 	private val contentHeight: Float get() = utilityTop + utilityHeight + padding
 
@@ -847,9 +864,9 @@ class KeyboardView(
 			(expandedContentHeight + dp(OVERSCROLL_UP_DP)).toInt(),
 			WindowManager.LayoutParams.TYPE_INPUT_METHOD_DIALOG,
 			WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-				or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-				or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
-				or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+			or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+			or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+			or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
 			PixelFormat.TRANSLUCENT,
 		)
 		params.gravity = Gravity.BOTTOM or Gravity.START
