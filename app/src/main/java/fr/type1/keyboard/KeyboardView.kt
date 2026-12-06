@@ -22,6 +22,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.AttributeSet
+import android.util.Log
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
@@ -188,6 +189,9 @@ class KeyboardView(
 	private val backgroundPaint = Paint().apply {
 		color = palette.keyboardBackground
 	}
+	private val diagPaint = Paint()
+	private var diagFreshFrames = 0
+	private var capturingBand = false
 	private val keyPaint = Paint(Paint.ANTI_ALIAS_FLAG)
 	private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
 		typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
@@ -616,6 +620,7 @@ class KeyboardView(
 	private fun commitDragMode(targetExpanded: Boolean) {
 		val changed = expanded != targetExpanded
 		val heightWillChange = changed
+		Log.d(DIAG_TAG, "commit target=$targetExpanded changed=$changed h=$height")
 		expanded = targetExpanded
 		// Draw the real letters under the opaque preview before the window
 		// resizes; the reveal is a cut, so it must land on a complete keyboard.
@@ -654,6 +659,7 @@ class KeyboardView(
 	 */
 	private fun hideDragOverlay() {
 		if (!dragTransitioning) return
+		Log.d(DIAG_TAG, "hide h=$height")
 		dragOverlay?.view?.alpha = 1f
 		setPreviewTransparent(false)
 		invalidate()
@@ -664,6 +670,8 @@ class KeyboardView(
 
 	private fun finishHideDragOverlay() {
 		if (!dragTransitioning) return
+		Log.d(DIAG_TAG, "finishHide h=$height")
+		diagFreshFrames = 5
 		dismissDragOverlay()
 		letterAlpha = 1f
 		dragTransitioning = false
@@ -805,6 +813,7 @@ class KeyboardView(
 			letterHeight = letterHeight,
 			padding = padding,
 			utilityHeight = utilityHeight,
+			markerSize = dp(DIAG_MARKER_DP),
 		)
 		val params = WindowManager.LayoutParams(
 			width,
@@ -830,7 +839,9 @@ class KeyboardView(
 		val canvas = Canvas(bitmap)
 		canvas.clipRect(0f, 0f, width.toFloat(), pixels.toFloat())
 		canvas.translate(0f, -top)
+		capturingBand = true
 		draw(canvas)
+		capturingBand = false
 		return bitmap
 	}
 
@@ -850,6 +861,7 @@ class KeyboardView(
 		private val letterHeight: Float,
 		private val padding: Float,
 		private val utilityHeight: Float,
+		private val markerSize: Float,
 	) : View(context) {
 
 		var ghostBandHeight: Float = letterHeight
@@ -859,6 +871,7 @@ class KeyboardView(
 			}
 
 		private val backgroundPaint = Paint().apply { color = backgroundColor }
+		private val markerPaint = Paint()
 
 		override fun onDraw(canvas: Canvas) {
 			val ghostTotal = compactContentHeight + (ghostBandHeight - letterHeight)
@@ -868,6 +881,10 @@ class KeyboardView(
 			bottom?.let {
 				canvas.drawBitmap(it, 0f, height - padding - utilityHeight, null)
 			}
+			// Diagnostic: cyan identifies a frame that comes from the preview.
+			markerPaint.color = Color.CYAN
+			canvas.drawRect(0f, top, markerSize, top + markerSize, markerPaint)
+			Log.d(DIAG_TAG, "previewDraw h=$height ghost=$ghostBandHeight top=$top")
 		}
 	}
 
@@ -899,6 +916,7 @@ class KeyboardView(
 
 	override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
 		super.onSizeChanged(w, h, oldw, oldh)
+		Log.d(DIAG_TAG, "onSizeChanged h=$h oldh=$oldh pendingHide=$pendingHideAfterLayout")
 		// Width changes mean rotation/split-screen; a height change is the
 		// real compact snap and must not cancel the preview.
 		if (w != oldw) {
@@ -1047,12 +1065,45 @@ class KeyboardView(
 			// transparent so an overscroll can reveal the app behind it.
 			canvas.drawRect(0f, contentHeight, width.toFloat(), height.toFloat(), backgroundPaint)
 		}
+		drawDiagMarker(canvas)
 		val row = model ?: return
 		// The preview draws its own strip. Hide the real one so a squashed
 		// preview, which no longer covers it, cannot show a second bar.
 		if (dragOverlay == null) drawSuggestionBand(canvas, row)
 		drawUtilities(canvas, row)
 		drawLetters(canvas, row)
+	}
+
+	/**
+	 * Temporary: a corner square whose colour identifies which epoch of the
+	 * drag produced the buffer being shown. Red = rest, magenta = drag with the
+	 * background faded, green = hand-over (opaque, preview still up), blue = the
+	 * first frames after the preview is removed. The preview paints cyan.
+	 */
+	private fun drawDiagMarker(canvas: Canvas) {
+		if (capturingBand) return
+		val color = when {
+			previewTransparent -> Color.MAGENTA
+			dragActive || dragTransitioning -> Color.GREEN
+			diagFreshFrames > 0 -> {
+				diagFreshFrames--
+				Color.BLUE
+			}
+			else -> Color.RED
+		}
+		diagPaint.color = color
+		canvas.drawRect(0f, 0f, dp(DIAG_MARKER_DP), dp(DIAG_MARKER_DP), diagPaint)
+		val name = when (color) {
+			Color.MAGENTA -> "magenta"
+			Color.GREEN -> "green"
+			Color.BLUE -> "blue"
+			else -> "red"
+		}
+		Log.d(
+			DIAG_TAG,
+			"draw marker=$name h=$height alpha=$letterAlpha " +
+				"transparent=$previewTransparent overlay=${dragOverlay != null}",
+		)
 	}
 
 	private fun drawSuggestionBand(canvas: Canvas, row: RowModel) {
@@ -2260,6 +2311,8 @@ class KeyboardView(
 		const val HIDE_AFTER_RESIZE_MS = 200L
 		/** Grace for the preview window to reach the screen before fading out. */
 		const val PREVIEW_TRANSPARENT_DELAY_MS = 32L
+		const val DIAG_TAG = "Type1Diag"
+		const val DIAG_MARKER_DP = 18f
 		const val ALT_CELL_DP = 40f
 		const val ALT_HEIGHT_DP = 44f
 		const val ALT_SELECT_SLOP_DP = 6f
