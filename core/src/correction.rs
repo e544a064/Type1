@@ -427,7 +427,8 @@ impl Corrector {
 		}
 	}
 
-	#[cfg(test)]
+	/// Index of a folded unit in the cost table: the packed jamo code, or the
+	/// `a`–`z`/`OTHER` column for Latin.
 	fn unit_index(&self, unit: u8) -> usize {
 		if self.hangul {
 			unit as usize
@@ -436,7 +437,7 @@ impl Corrector {
 		}
 	}
 
-	#[cfg(test)]
+	/// Substitution cost of two folded units from this profile's layout.
 	fn substitution_cost(&self, a: u8, b: u8) -> f32 {
 		self.costs[self.unit_index(a)][self.unit_index(b)]
 	}
@@ -520,8 +521,6 @@ impl Corrector {
 		let mut prev2_step = [0.0f32; MAX_CHARS + 1];
 		let mut prev_step = [0.0f32; MAX_CHARS + 1];
 		let mut cur_step = [0.0f32; MAX_CHARS + 1];
-		let hangul = self.hangul;
-		let costs = &self.costs;
 		for (j, slot) in prev.iter_mut().enumerate().take(m + 1) {
 			*slot = j as f32;
 			prev_step[j] = if j == 0 { 0.0 } else { 1.0 };
@@ -532,11 +531,7 @@ impl Corrector {
 			cur_step[0] = prev_step[0].max(1.0);
 			let mut row_min = cur[0];
 			for j in 1..=m {
-				let step = if hangul {
-					costs[a[i - 1] as usize][b[j - 1] as usize]
-				} else {
-					costs[char_index(a[i - 1])][char_index(b[j - 1])]
-				};
+				let step = self.substitution_cost(a[i - 1], b[j - 1]);
 				let mut best = prev[j - 1] + step;
 				let mut best_step = prev_step[j - 1].max(step);
 				let delete = prev[j] + 1.0;
@@ -1113,14 +1108,8 @@ impl Corrector {
 		let mut dp = [f32::INFINITY; MAX_CHARS + 1];
 		let mut peak = [0.0f32; MAX_CHARS + 1];
 		dp[0] = 0.0;
-		let hangul = self.hangul;
-		let costs = &self.costs;
 		for i in 1..=n {
-			let step = if hangul {
-				costs[a[i - 1] as usize][b[i - 1] as usize]
-			} else {
-				costs[char_index(a[i - 1])][char_index(b[i - 1])]
-			};
+			let step = self.substitution_cost(a[i - 1], b[i - 1]);
 			if step <= limit {
 				dp[i] = dp[i - 1] + step;
 				peak[i] = peak[i - 1].max(step);
