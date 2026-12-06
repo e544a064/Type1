@@ -27,6 +27,11 @@ Baseline of what mainstream Android keyboards offer, and where Type1 stands.
 
 ## 2. Modes & switching (critical for a one-row keyboard)
 - [x] Page key: letters → symbols → letters, with `0`–`9` in the symbols page's strip
+- [x] Expanded layout: the letter band grows from one line into three rows
+      (AZERTY, QWERTY and Sebeolsik) while the suggestion strip and utility
+      row stay put; the drag on the grip beside shift tracks the finger 1:1,
+      rubber-bands past both ends, and settles on release; the chosen mode is
+      kept by the IME across fields
 - [x] Shift and backspace occupy the suggestion strip's ends (shift is hidden on the symbols page); the bottom row is page, comma, space, period, enter
 - [x] Profiles page: create, edit, delete and select profiles from a layout
       dropdown and language toggles
@@ -67,7 +72,7 @@ Baseline of what mainstream Android keyboards offer, and where Type1 stands.
       Android build and inflated on the loader thread
 - [x] Daily-life Korean fault-injection corpus: every jamo position, adjacent
       and one-key-ring slips, uniform drift, multi-fault samples, and
-      attested/generated reporting
+      attested/generated plus unknown/untypeable-word reporting
 - [x] Daily-life English, Spanish, French and Italian corpora with QWERTY/AZERTY
       adjacent-key, transposition, deletion, insertion, accent and multi-key
       faults, plus an unknown-word dictionary-gap report
@@ -122,7 +127,8 @@ Baseline of what mainstream Android keyboards offer, and where Type1 stands.
 - [ ] Swipe-up utilities panel
 
 ## 6. Emoji & rich content
-- [ ] Emoji panel, recents, skin tones
+- [~] Emoji panel with recents and a category strip, opened by a long press on
+      the comma; skin tones are pending
 - [ ] Kaomoji
 - [ ] GIF / sticker insertion
 - [ ] Extended symbol pages
@@ -132,11 +138,15 @@ Baseline of what mainstream Android keyboards offer, and where Type1 stands.
 - [ ] Handwriting
 
 ## 8. Appearance
-- [x] Dark theme baseline
+- [x] Light, dark and system-following appearance modes
 - [x] Haptics and key sounds
 - [x] Theme picker / dynamic colour
-- [ ] Key height and font size settings
-- [x] Light theme
+- [x] Per-app colour: "follow host app" themes the keyboard with the foreground
+      app's own colours, falling back to Material You or the static pair when
+      the app exposes none
+- [~] Key heights: the suggestion strip, the letter band (compact and expanded)
+      and the utility row have height sliders in Appearance; key font size is
+      pending
 
 ## 9. Productivity
 - [ ] Text expansion / snippets
@@ -147,7 +157,8 @@ Baseline of what mainstream Android keyboards offer, and where Type1 stands.
 ## 10. Privacy & security
 - [x] Everything on device, no network code
 - [ ] Incognito mode (disable learning)
-- [ ] Sensitive-field handling (no logging today, but no learning either)
+- [x] Sensitive-field handling: password and other private fields get no
+      suggestions, no correction and nothing is remembered
 - [ ] Clear learned data
 
 ## 11. Accessibility & localisation
@@ -163,5 +174,4 @@ Baseline of what mainstream Android keyboards offer, and where Type1 stands.
 - [x] No fullscreen extraction
 - [x] Predictive back gestures in the setup and profiles activities
 - [ ] Physical keyboard passthrough
-- [~] Settings: profiles page plus the onboarding screen; other options are
-      still inline in onboarding
+- [x] Settings hub: setup, profiles, behaviour, appearance and about pages
