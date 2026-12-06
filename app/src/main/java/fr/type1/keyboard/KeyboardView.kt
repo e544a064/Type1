@@ -22,7 +22,6 @@ import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.AttributeSet
-import android.util.Log
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
@@ -113,7 +112,9 @@ class KeyboardView(
 	private var dragDownY = 0f
 	private var dragBandHeight = 0f
 	private var dragSettleAnimator: ValueAnimator? = null
-	private var pendingHideAfterLayout = false
+	private var pendingRevealAfterLayout = false
+	/** True while the resize is in flight and the strip must stay hidden. */
+	private var hideChromeUntilResize = false
 
 	private val suggestionTop get() = padding
 	private val letterTop get() = padding + suggestionHeight + bandGap
@@ -189,9 +190,6 @@ class KeyboardView(
 	private val backgroundPaint = Paint().apply {
 		color = palette.keyboardBackground
 	}
-	private val diagPaint = Paint()
-	private var diagFreshFrames = 0
-	private var capturingBand = false
 	private val keyPaint = Paint(Paint.ANTI_ALIAS_FLAG)
 	private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
 		typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
@@ -619,47 +617,54 @@ class KeyboardView(
 
 	private fun commitDragMode(targetExpanded: Boolean) {
 		val changed = expanded != targetExpanded
-		val heightWillChange = changed
-		Log.d(DIAG_TAG, "commit target=$targetExpanded changed=$changed h=$height")
 		expanded = targetExpanded
-		// Draw the real letters under the opaque preview before the window
-		// resizes; the reveal is a cut, so it must land on a complete keyboard.
 		letterAnimator?.let {
 			it.removeAllListeners()
 			it.cancel()
 		}
 		letterAnimator = null
-		letterAlpha = 1f
 		model?.let { layoutBands(it) }
+		if (changed && dragOverlay != null) {
+			// The window is about to resize. A child window is re-laid one frame
+			// out of step with its parent during that, which pops the preview by
+			// the height delta - so drop the preview first and keep the keyboard
+			// invisible until the new height has been laid out, then reveal it.
+			letterAlpha = 0f
+			dismissDragOverlay()
+			dragBandHeight = 0f
+			dragStartBandHeight = 0f
+			hideChromeUntilResize = true
+			pendingRevealAfterLayout = true
+			requestLayout()
+			invalidate()
+			if (changed) {
+				listener?.onExpandedChanged(targetExpanded)
+				sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
+			}
+			return
+		}
+		// No resize: draw the complete keyboard under the preview, then cut.
+		letterAlpha = 1f
 		requestLayout()
 		invalidate()
 		if (changed) {
 			listener?.onExpandedChanged(targetExpanded)
 			sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
 		}
-		if (heightWillChange && dragOverlay != null) {
-			// Keep the preview up until the real keyboard has been laid out at
-			// the new height and that frame has reached the compositor. The
-			// two match by then, so the preview can be cut instead of faded.
-			pendingHideAfterLayout = true
-		} else {
-			pendingHideAfterLayout = false
-			hideDragOverlay()
-		}
+		hideDragOverlay()
 	}
 
 	/**
-	 * Hand the preview back to the real keyboard.
+	 * Hand the preview back to the real keyboard without a resize.
 	 *
 	 * Restoring the opaque background and removing the preview in the same
-	 * frame shows the last opaque frame from before the drag - the old
-	 * keyboard at its old size - for one frame, because the real view only
-	 * produces its new buffer on the next traversal. Restore the background
-	 * now, keep the preview over it for a couple of frames, then remove it.
+	 * frame would show the last opaque frame from before the drag for one
+	 * frame, because the real view only produces its new buffer on the next
+	 * traversal. Restore the background now, keep the preview over it for a
+	 * couple of frames, then remove it.
 	 */
 	private fun hideDragOverlay() {
 		if (!dragTransitioning) return
-		Log.d(DIAG_TAG, "hide h=$height")
 		dragOverlay?.view?.alpha = 1f
 		setPreviewTransparent(false)
 		invalidate()
@@ -670,14 +675,29 @@ class KeyboardView(
 
 	private fun finishHideDragOverlay() {
 		if (!dragTransitioning) return
-		Log.d(DIAG_TAG, "finishHide h=$height")
-		diagFreshFrames = 5
 		dismissDragOverlay()
 		letterAlpha = 1f
 		dragTransitioning = false
 		dragBandHeight = 0f
 		dragStartBandHeight = 0f
 		invalidate()
+	}
+
+	/**
+	 * Reveal the keyboard at its new height.
+	 *
+	 * Until now the background, the strip and the letters are all hidden, so a
+	 * resize with no preview attached cannot show anything at the wrong size.
+	 */
+	private fun revealAfterResize() {
+		if (!dragTransitioning) return
+		hideChromeUntilResize = false
+		setPreviewTransparent(false)
+		dragTransitioning = false
+		dragBandHeight = 0f
+		dragStartBandHeight = 0f
+		invalidate()
+		animateLetterAlpha(1f, DRAG_LETTER_FADE_MS)
 	}
 
 	/**
@@ -776,7 +796,8 @@ class KeyboardView(
 		dismissDragOverlay()
 		dragActive = false
 		dragTransitioning = false
-		pendingHideAfterLayout = false
+		pendingRevealAfterLayout = false
+		hideChromeUntilResize = false
 		dragBandHeight = 0f
 		dragStartBandHeight = 0f
 	}
@@ -813,7 +834,6 @@ class KeyboardView(
 			letterHeight = letterHeight,
 			padding = padding,
 			utilityHeight = utilityHeight,
-			markerSize = dp(DIAG_MARKER_DP),
 		)
 		val params = WindowManager.LayoutParams(
 			width,
@@ -839,9 +859,7 @@ class KeyboardView(
 		val canvas = Canvas(bitmap)
 		canvas.clipRect(0f, 0f, width.toFloat(), pixels.toFloat())
 		canvas.translate(0f, -top)
-		capturingBand = true
 		draw(canvas)
-		capturingBand = false
 		return bitmap
 	}
 
@@ -861,7 +879,6 @@ class KeyboardView(
 		private val letterHeight: Float,
 		private val padding: Float,
 		private val utilityHeight: Float,
-		private val markerSize: Float,
 	) : View(context) {
 
 		var ghostBandHeight: Float = letterHeight
@@ -871,7 +888,6 @@ class KeyboardView(
 			}
 
 		private val backgroundPaint = Paint().apply { color = backgroundColor }
-		private val markerPaint = Paint()
 
 		override fun onDraw(canvas: Canvas) {
 			val ghostTotal = compactContentHeight + (ghostBandHeight - letterHeight)
@@ -881,10 +897,6 @@ class KeyboardView(
 			bottom?.let {
 				canvas.drawBitmap(it, 0f, height - padding - utilityHeight, null)
 			}
-			// Diagnostic: cyan identifies a frame that comes from the preview.
-			markerPaint.color = Color.CYAN
-			canvas.drawRect(0f, top, markerSize, top + markerSize, markerPaint)
-			Log.d(DIAG_TAG, "previewDraw h=$height ghost=$ghostBandHeight top=$top")
 		}
 	}
 
@@ -916,7 +928,6 @@ class KeyboardView(
 
 	override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
 		super.onSizeChanged(w, h, oldw, oldh)
-		Log.d(DIAG_TAG, "onSizeChanged h=$h oldh=$oldh pendingHide=$pendingHideAfterLayout")
 		// Width changes mean rotation/split-screen; a height change is the
 		// real compact snap and must not cancel the preview.
 		if (w != oldw) {
@@ -926,16 +937,11 @@ class KeyboardView(
 			if (dragActive || dragTransitioning) abortDragPreview()
 		}
 		model?.let { layoutBands(it) }
-		if (pendingHideAfterLayout) {
-			pendingHideAfterLayout = false
-			// This pass draws the real keyboard at the new height. Hold the
-			// preview a moment longer: the resize also makes the system
-			// navigation bar animate, and cutting into that would show the
-			// keyboard sliding under the preview.
-			handler.postDelayed(
-				{ if (dragTransitioning) hideDragOverlay() },
-				HIDE_AFTER_RESIZE_MS,
-			)
+		if (pendingRevealAfterLayout) {
+			pendingRevealAfterLayout = false
+			// This pass draws at the new height; reveal on the next frame so
+			// the first complete keyboard is already the final size.
+			postOnAnimation { revealAfterResize() }
 		}
 	}
 
@@ -1065,45 +1071,14 @@ class KeyboardView(
 			// transparent so an overscroll can reveal the app behind it.
 			canvas.drawRect(0f, contentHeight, width.toFloat(), height.toFloat(), backgroundPaint)
 		}
-		drawDiagMarker(canvas)
 		val row = model ?: return
-		// The preview draws its own strip. Hide the real one so a squashed
-		// preview, which no longer covers it, cannot show a second bar.
-		if (dragOverlay == null) drawSuggestionBand(canvas, row)
+		// The preview draws its own strip, and while the window resizes the
+		// strip stays hidden so nothing is shown at the old size. A squashed
+		// preview, which no longer covers the real strip, must not show a
+		// second bar either.
+		if (dragOverlay == null && !hideChromeUntilResize) drawSuggestionBand(canvas, row)
 		drawUtilities(canvas, row)
 		drawLetters(canvas, row)
-	}
-
-	/**
-	 * Temporary: a corner square whose colour identifies which epoch of the
-	 * drag produced the buffer being shown. Red = rest, magenta = drag with the
-	 * background faded, green = hand-over (opaque, preview still up), blue = the
-	 * first frames after the preview is removed. The preview paints cyan.
-	 */
-	private fun drawDiagMarker(canvas: Canvas) {
-		if (capturingBand) return
-		val color = when {
-			previewTransparent -> Color.MAGENTA
-			dragActive || dragTransitioning -> Color.GREEN
-			diagFreshFrames > 0 -> {
-				diagFreshFrames--
-				Color.BLUE
-			}
-			else -> Color.RED
-		}
-		diagPaint.color = color
-		canvas.drawRect(0f, 0f, dp(DIAG_MARKER_DP), dp(DIAG_MARKER_DP), diagPaint)
-		val name = when (color) {
-			Color.MAGENTA -> "magenta"
-			Color.GREEN -> "green"
-			Color.BLUE -> "blue"
-			else -> "red"
-		}
-		Log.d(
-			DIAG_TAG,
-			"draw marker=$name h=$height alpha=$letterAlpha " +
-				"transparent=$previewTransparent overlay=${dragOverlay != null}",
-		)
 	}
 
 	private fun drawSuggestionBand(canvas: Canvas, row: RowModel) {
@@ -2308,11 +2283,8 @@ class KeyboardView(
 		const val DRAG_SETTLE_MS = 160L
 		const val OVERSCROLL_UP_DP = 44f
 		const val OVERSCROLL_DOWN_DP = 28f
-		const val HIDE_AFTER_RESIZE_MS = 200L
 		/** Grace for the preview window to reach the screen before fading out. */
 		const val PREVIEW_TRANSPARENT_DELAY_MS = 32L
-		const val DIAG_TAG = "Type1Diag"
-		const val DIAG_MARKER_DP = 18f
 		const val ALT_CELL_DP = 40f
 		const val ALT_HEIGHT_DP = 44f
 		const val ALT_SELECT_SLOP_DP = 6f
