@@ -467,7 +467,7 @@ impl Corrector {
 			let prev = (i + 2) % 3;
 			let prev2 = (i + 1) % 3;
 			costs_rows[cur][0] = i as f32;
-			steps_rows[cur][0] = steps_rows[prev][0].max(1.0);
+			steps_rows[cur][0] = 1.0;
 			let mut row_min = costs_rows[cur][0];
 			for j in 1..=m {
 				let step = self.substitution_cost(a[i - 1], b[j - 1]);
