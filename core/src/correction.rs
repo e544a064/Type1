@@ -889,18 +889,16 @@ impl Corrector {
 		. collect()
 	}
 
-	/// True when a candidate surface is a curated contraction (`don't`).
-	fn is_contraction_surface(&self, text: &str) -> bool {
-		let lower = text.to_lowercase();
-		self
-		. languages
-		. iter()
-		. any(|language| {
-			language
-			. contractions
-			. iter()
-			. any(|&(_, contraction)| contraction.to_lowercase() == lower)
-		})
+	/// Lower-case surfaces of the curated contractions (`don't`, `let's`),
+	/// built once per suggestion instead of once per candidate.
+	fn contraction_surfaces(&self) -> HashSet<String> {
+		let mut surfaces = HashSet::new();
+		for language in &self.languages {
+			for &(_, contraction) in language.contractions {
+				surfaces.insert(contraction.to_lowercase());
+			}
+		}
+		surfaces
 	}
 
 	/// The contraction for a typed key that is also an ordinary word
@@ -1367,11 +1365,12 @@ impl Corrector {
 			// Do not pick between a contraction and a nearby contraction
 			// explanation: `houldnt` can be any of should/could/would, and a
 			// normal word must not beat a nearby contraction either.
+			let contraction_surfaces = self.contraction_surfaces();
 			let best_rank = best.score;
 			let close_contraction = list.iter().any(|candidate| {
 				candidate.tier < 3
 				&& candidate.text != best.text
-				&& self.is_contraction_surface(&candidate.text)
+				&& contraction_surfaces.contains(&candidate.text.to_lowercase())
 				&& best_rank - candidate.score < CONTRACTION_APPLY_MARGIN
 			});
 			if close_contraction {
