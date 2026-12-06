@@ -1742,21 +1742,17 @@ impl Corrector {
 			typed_score
 			. map_or(UNKNOWN_KEEP_SCORE, |score| score + KNOWN_KEEP_BONUS)
 		);
-		let max_score = (
-			list
-			. iter()
-			. map(Candidate::apply_belief)
-			. fold(keep_score, f32::max)
-		);
-		let mut total = (keep_score - max_score).exp();
-		for candidate in &list {
-			total += (candidate.apply_belief() - max_score).exp();
+		// Evaluate each candidate's apply belief once; the posterior needs it
+		// for the normalizer, the winner and the runner-up.
+		let mut weights: Vec<f32> = list.iter().map(Candidate::apply_belief).collect();
+		let max_belief = weights.iter().copied().fold(keep_score, f32::max);
+		for weight in &mut weights {
+			*weight = (*weight - max_belief).exp();
 		}
-		let best_prob = (best.apply_belief() - max_score).exp() / total;
-		let mut second_weight = (keep_score - max_score).exp();
-		for candidate in list.iter().skip(1) {
-			second_weight = second_weight.max((candidate.apply_belief() - max_score).exp());
-		}
+		let keep_weight = (keep_score - max_belief).exp();
+		let total = keep_weight + weights.iter().sum::<f32>();
+		let best_prob = weights[0] / total;
+		let second_weight = weights[1..].iter().copied().fold(keep_weight, f32::max);
 		let second_prob = second_weight / total;
 		let mut apply = (
 			best.tier < 3
