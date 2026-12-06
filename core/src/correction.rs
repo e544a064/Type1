@@ -515,44 +515,46 @@ impl Corrector {
 			return None;
 		}
 
-		let mut prev2 = [f32::INFINITY; MAX_CHARS + 1];
-		let mut prev = [0.0f32; MAX_CHARS + 1];
-		let mut cur = [0.0f32; MAX_CHARS + 1];
-		let mut prev2_step = [0.0f32; MAX_CHARS + 1];
-		let mut prev_step = [0.0f32; MAX_CHARS + 1];
-		let mut cur_step = [0.0f32; MAX_CHARS + 1];
-		for (j, slot) in prev.iter_mut().enumerate().take(m + 1) {
+		// Three rotating rows: `prev2` is the row two edits back, which the
+		// transposition rule reads. Rotating indices avoids copying the rows
+		// after every step.
+		let mut costs_rows = [[0.0f32; MAX_CHARS + 1]; 3];
+		let mut steps_rows = [[0.0f32; MAX_CHARS + 1]; 3];
+		for (j, slot) in costs_rows[0].iter_mut().enumerate().take(m + 1) {
 			*slot = j as f32;
-			prev_step[j] = if j == 0 { 0.0 } else { 1.0 };
+			steps_rows[0][j] = if j == 0 { 0.0 } else { 1.0 };
 		}
 
 		for i in 1..=n {
-			cur[0] = i as f32;
-			cur_step[0] = prev_step[0].max(1.0);
-			let mut row_min = cur[0];
+			let cur = i % 3;
+			let prev = (i + 2) % 3;
+			let prev2 = (i + 1) % 3;
+			costs_rows[cur][0] = i as f32;
+			steps_rows[cur][0] = steps_rows[prev][0].max(1.0);
+			let mut row_min = costs_rows[cur][0];
 			for j in 1..=m {
 				let step = self.substitution_cost(a[i - 1], b[j - 1]);
-				let mut best = prev[j - 1] + step;
-				let mut best_step = prev_step[j - 1].max(step);
-				let delete = prev[j] + 1.0;
+				let mut best = costs_rows[prev][j - 1] + step;
+				let mut best_step = steps_rows[prev][j - 1].max(step);
+				let delete = costs_rows[prev][j] + 1.0;
 				if delete < best {
 					best = delete;
-					best_step = prev_step[j].max(1.0);
+					best_step = steps_rows[prev][j].max(1.0);
 				}
-				let insert = cur[j - 1] + 1.0;
+				let insert = costs_rows[cur][j - 1] + 1.0;
 				if insert < best {
 					best = insert;
-					best_step = cur_step[j - 1].max(1.0);
+					best_step = steps_rows[cur][j - 1].max(1.0);
 				}
 				if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
-					let transposed = prev2[j - 2] + 0.6;
+					let transposed = costs_rows[prev2][j - 2] + 0.6;
 					if transposed < best {
 						best = transposed;
-						best_step = prev2_step[j - 2].max(0.6);
+						best_step = steps_rows[prev2][j - 2].max(0.6);
 					}
 				}
-				cur[j] = best;
-				cur_step[j] = best_step;
+				costs_rows[cur][j] = best;
+				steps_rows[cur][j] = best_step;
 				if best < row_min {
 					row_min = best;
 				}
@@ -560,15 +562,12 @@ impl Corrector {
 			if row_min > max {
 				return None;
 			}
-			prev2 = prev;
-			prev = cur;
-			prev2_step = prev_step;
-			prev_step = cur_step;
 		}
-		if prev[m] <= max {
+		let last = n % 3;
+		if costs_rows[last][m] <= max {
 			Some(Match {
-				cost: prev[m],
-				max_step: prev_step[m],
+				cost: costs_rows[last][m],
+				max_step: steps_rows[last][m],
 			})
 		} else {
 			None
