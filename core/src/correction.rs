@@ -1757,23 +1757,17 @@ impl Corrector {
 			apply = false;
 		}
 		if apply {
-			let best_is_contraction = self.is_contraction_surface(&best.text);
+			// Do not pick between a contraction and a nearby contraction
+			// explanation: `houldnt` can be any of should/could/would, and a
+			// normal word must not beat a nearby contraction either.
 			let best_rank = best.score;
-			let close_contraction = list.iter().skip(1).any(|candidate| {
+			let close_contraction = list.iter().any(|candidate| {
 				candidate.tier < 3
+				&& candidate.text != best.text
 				&& self.is_contraction_surface(&candidate.text)
 				&& best_rank - candidate.score < CONTRACTION_APPLY_MARGIN
 			});
-			if best_is_contraction && close_contraction {
-				// `houldnt` can be any of should/could/would; do not pick one.
-				apply = false;
-			}
-			if !best_is_contraction && list.iter().any(|candidate| {
-				candidate.tier < 3
-				&& self.is_contraction_surface(&candidate.text)
-				&& candidate.score + CONTRACTION_APPLY_MARGIN > best_rank
-			}) {
-				// A normal word should not beat a nearby contraction explanation.
+			if close_contraction {
 				apply = false;
 			}
 		}
