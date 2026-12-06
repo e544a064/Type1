@@ -208,7 +208,7 @@ folded symbols:
 The distance is rejected if:
 
 - the length difference exceeds 2;
-- either string exceeds 31 symbols;
+- either string exceeds 160 units (folded symbols, or decomposed jamo);
 - the minimum possible remaining cost in a dynamic-programming row already
   exceeds the request limit.
 
@@ -311,9 +311,11 @@ folded symbols. For each word `w`:
 ```
 
 The `2.0 * delta` term makes inserting or deleting characters less likely than
-pressing a neighbouring key. The direct channel therefore usually represents a
-single substitution, transposition, or one insertion/deletion. Multiple edits
-are possible only if their total weighted cost remains at most `1.55`.
+pressing a neighbouring key. Only words one symbol shorter and one symbol longer
+are scanned, so `delta` is 0 or 1 in this channel. The direct channel therefore
+usually represents a single substitution, transposition, or one
+insertion/deletion. Multiple edits are possible only if their total weighted
+cost remains at most `1.55`.
 
 ### 5.4 French and Italian elision
 
@@ -335,9 +337,9 @@ auto-apply decision.
 The typed lower-case token must start with the clitic. The remainder must have
 at least one character for clitics of three or more characters, and at least
 two characters for most shorter clitics. The one-letter exceptions are
-`j'y`, `d'y`, `n'y`, `n'a`, `l'a`, `m'a`, `t'a`, `s'y` and `qu'a`; `j'a` and
-`d'a` are deliberately excluded. A one-letter remainder is looked up exactly
-first, so `n'a` uses the verb `a`, not the preposition `à`.
+`j'y`, `m'y`, `t'y`, `d'y`, `n'y`, `n'a`, `l'a`, `m'a`, `t'a`, `s'y` and
+`qu'a`; `j'a` and `d'a` are deliberately excluded. A one-letter remainder is
+looked up exactly first, so `n'a` uses the verb `a`, not the preposition `à`.
 
 When the typed token has two letters and both differ from an ordinary
 dictionary word, that word is tier 2 even if each key slip is cheap. An elision
@@ -387,7 +389,7 @@ with the distance greater than zero. This is how `taimx → t'aime` is reached.
 
 The remainder must begin with a vowel, or with `h` except after `qu`:
 
-- vowels: `a e i o u y à â ä é è ê ë î ï ô ö ù û ü œ æ`;
+- vowels: `a e i o u y à â ä á é è ê ë î ï í ì ô ö ó ò ù û ü ú œ æ`;
 - `qu` requires a vowel; it does not accept `h`.
 
 Additional part-of-speech rules:
@@ -398,7 +400,7 @@ Additional part-of-speech rules:
 - `c`: the word must be `est`, `était`, `étaient`, `eût`, `en`, or start with
   `est-`.
 - `d`: the word must be a noun or adverb, or an infinitive verb, or be one of
-  `où`, `ici`, `ailleurs`, `abord`, `après`, `avant`, `ores`.
+  `un`, `une`, `où`, `ici`, `ailleurs`, `abord`, `après`, `avant`, `ores`.
 - `l`: the word must be a noun, verb or adjective, or be exactly `on`.
 - `jusqu`, `lorsqu`, `puisqu`, `presqu`, `qu`: only the initial-vowel rule
   applies (`qu` uses the stricter vowel-only rule).
@@ -528,7 +530,7 @@ Three scoring rules are applied:
   surface text, re-insert the contraction with the same tier and score
 
 ```
-candidate_score + 4.0
+candidate_score + 5.0
 ```
 
   The bonus is applied after the ordinary candidate has been scored, so a
@@ -658,9 +660,10 @@ same channels as Latin on jamo units.
    unchanged. A candidate is always a real dictionary word.
 4. **Same ranking.** Candidates are scored with
    `ln(frequency) × AGGRESSIVE_WEIGHT − distance`, sorted by tier and score, and
-   filtered by the normal known-word, fallback and runner-up margins. Korean
-   uses total explanation cost for the tier bands, so several one-key changes do
-   not look as confident as a single cheap change.
+   filtered by the normal known-word and tier-fallback margins plus the shared
+   apply-confidence rules. Korean uses total explanation cost for the tier
+   bands, so several one-key changes do not look as confident as a single cheap
+   change.
 5. **Output transformation.** A candidate's jamo sequence is the dictionary
    word's decomposed form, so its surface text is its precomposed syllables.
    Personal words are decomposed and scored the same way.
@@ -974,18 +977,18 @@ The correction memory:
 | Apostrophe cost | 0.15 |
 | Missing-accent cost | 0.25 |
 | One-letter spelling-variant cost | 4.0 |
-| Tier-1 minimum score | 0.5 |
-| Tier-2 minimum score | 2.0 |
+| Known-word alternative minimum score | 0.5 |
 | Known-word margin | 5.5 |
 | Tier-1 fallback margin | 5.5 |
-| Same-tier runner-up margin | 0.25 |
-| Maximum token length for weighted distance | 31 symbols |
+| Minimum posterior share | 0.25 |
+| Winner/runner-up likelihood ratio | 1.25 |
+| Maximum token length for weighted distance | 160 units |
 | Last-resort minimum length | 4 symbols |
 | Last-resort tie band | 0.5 |
 | Maximum candidates generated | 18 |
 | Maximum popup extras | 12 |
 | Contraction exact log-frequency | 8.0 |
-| Contraction alias bonus | 4.0 |
+| Contraction alias bonus | 5.0 |
 | Contraction fuzzy-alias limit | 3.8 |
 | Contraction ambiguity margin | 3.0 |
 | Contraction fallback log-frequency | 3.0 |
@@ -1032,8 +1035,8 @@ change if the lexicons or layouts change.
   auto-corrected.
 - Exact personal-dictionary words are never replaced automatically, and
   personal candidates are never auto-applied.
-- A token longer than 31 folded symbols is not considered by the weighted
-  distance.
+- A token longer than 160 folded symbols (or jamo units) is not considered by
+  the weighted distance.
 - The general weighted distance rejects length differences greater than two.
 - The direct channel requires a non-zero distance; folded-exact matches are
   handled by the missing-accent channel.
