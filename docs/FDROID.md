@@ -15,17 +15,17 @@ The repository now contains the upstream metadata F-Droid expects:
   `core/data/NOTICE.md`)
 - Dependencies: Android SDK, Kotlin, Gradle and the `jni` Rust crate; no GMS,
   Firebase, ads, analytics or network services
-- Version: `version.properties` currently contains `0.3.8` / `3008`
-- Release tag: create and push `v0.3.8` so the recipe can check out a tagged
-  release commit
+- Version: the current name and code in `version.properties`
+- Release tag: create and push the current release tag so the recipe can
+  check out a tagged release commit
 
 ## Submit
 
 F-Droid's main repository accepts build metadata through
 [fdroiddata](https://gitlab.com/fdroid/fdroiddata). Fork it, copy
 `fdroid/fr.type1.keyboard.yml` to `metadata/fr.type1.keyboard.yml`, replace the
-`commit:` tag with the full commit hash of the `v0.3.8` release, and open a
-merge request labelled **New App**. The recipe builds the Rust core with
+`commit:` tag with the full commit hash of the release you are submitting, and
+open a merge request labelled **New App**. The recipe builds the Rust core with
 `cargo-ndk`; `gradleprops: requireRust=true` makes the build fail instead of
 silently producing an APK without native libraries.
 

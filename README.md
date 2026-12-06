@@ -609,22 +609,6 @@ PersonaChat CC BY 4.0, CORMA CC BY 4.0, Claire CC BY-SA 4.0/3.0, gest-IT CC0,
 TWITTIRÒ CC BY-SA 4.0); see `core/tests/data/NOTICE.md`. Regenerate them with
 `python scripts/build-daily-corpora.py`.
 
-## F-Droid
-
-The application is prepared for the official F-Droid repository:
-
-- GPL-3.0 application, with Lexique 3.83 and wordfreq data under CC BY-SA 4.0.
-- No ads, tracking, network access or proprietary dependencies.
-- Upstream Fastlane metadata under `fastlane/metadata/android/` for English and
-  French, including descriptions, a 512x512 icon and six phone screenshots.
-- A ready-to-copy `fdroid/fr.type1.keyboard.yml` build recipe and submission
-  checklist in [docs/FDROID.md](docs/FDROID.md).
-- Checked-in `version.properties` plus release tags for update checking.
-
-Create and push the `v0.3.8` tag after this commit, then follow
-[docs/FDROID.md](docs/FDROID.md) to open the fdroiddata merge request. Actual
-publication requires that external submission and review.
-
 ## Releases
 
 Pushing a tag that starts with `v` runs `.github/workflows/release.yml`, which
