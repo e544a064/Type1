@@ -99,8 +99,6 @@ class KeyboardView(
 	private val corner = dp(8f)
 
 	private var expanded = false
-	/** The mode actually drawn; forced compact while a drag preview is active. */
-	private var realExpanded = false
 	private var letterAlpha = 1f
 	private var letterAnimator: ValueAnimator? = null
 
@@ -119,7 +117,7 @@ class KeyboardView(
 	private val suggestionTop get() = padding
 	private val letterTop get() = padding + suggestionHeight + bandGap
 	private val letterBandHeight: Float
-		get() = if (realExpanded) expandedBandHeight else letterHeight
+		get() = if (expanded) expandedBandHeight else letterHeight
 	private val expandedBandHeight: Float
 		get() = expandedLetterHeight * 3f + bandGap * 2f
 	private val compactContentHeight: Float
@@ -481,7 +479,6 @@ class KeyboardView(
 		cancelDragPreview()
 		val changed = this.expanded != expanded
 		this.expanded = expanded
-		realExpanded = expanded
 		letterAlpha = 1f
 		model?.let { layoutBands(it) }
 		requestLayout()
@@ -497,27 +494,24 @@ class KeyboardView(
 		if (dragActive || dragTransitioning) return
 		val startExpanded = expanded
 		val startBand = if (startExpanded) expandedBandHeight else letterHeight
-		val down = layoutDragStartY
-		val band = rubberBand(startBand + down - y)
 		val overlay = createDragOverlay() ?: return
 
 		dragActive = true
 		dragStartExpanded = startExpanded
 		dragStartBandHeight = startBand
-		dragDownY = down
-		dragBandHeight = band
+		// The drag starts where the threshold was crossed, not at the press,
+		// so the preview appears exactly at the current height instead of
+		// jumping by the threshold distance.
+		dragDownY = y
+		dragBandHeight = startBand
 		dragOverlay = overlay
-		overlay.view.ghostBandHeight = band
+		overlay.view.ghostBandHeight = startBand
 		dismissAltPopup()
 		dismissSuggestionPopup()
 
 		val location = IntArray(2)
 		getLocationOnScreen(location)
 		val inset = effectiveBottomInset()
-
-		// From expanded, start the ghost at full height so the snapshot covers
-		// the real three-row keyboard before it is snapped compact.
-		overlay.view.ghostBandHeight = if (startExpanded) expandedBandHeight else band
 
 		if (!showDragOverlay(overlay, location, inset)) {
 			dismissDragOverlay()
@@ -530,21 +524,6 @@ class KeyboardView(
 			{ if (dragOverlay === overlay) setPreviewTransparent(true) },
 			PREVIEW_TRANSPARENT_DELAY_MS,
 		)
-
-		if (startExpanded) {
-			// Hide the real three-row keyboard under the expanded preview.
-			// Snapping the view down moves its top by the content-height
-			// difference, so rebase the view-local drag origin to keep the
-			// ghost under the finger.
-			val shift = expandedContentHeight - compactContentHeight
-			realExpanded = false
-			model?.let { layoutBands(it) }
-			requestLayout()
-			invalidate()
-			dragDownY -= shift
-			layoutDragStartY -= shift
-			overlay.view.ghostBandHeight = band
-		}
 		animateLetterAlpha(0f, DRAG_LETTER_FADE_MS)
 	}
 
@@ -636,9 +615,8 @@ class KeyboardView(
 
 	private fun commitDragMode(targetExpanded: Boolean) {
 		val changed = expanded != targetExpanded
-		val heightWillChange = realExpanded != targetExpanded
+		val heightWillChange = changed
 		expanded = targetExpanded
-		realExpanded = targetExpanded
 		// Draw the real letters under the opaque preview before the window
 		// resizes; the reveal is a cut, so it must land on a complete keyboard.
 		letterAnimator?.let {
@@ -796,7 +774,6 @@ class KeyboardView(
 	}
 
 	private fun ownerRestoreRealMode() {
-		realExpanded = expanded
 		letterAlpha = 1f
 		letterAnimator?.let {
 			it.removeAllListeners()
@@ -1023,7 +1000,7 @@ class KeyboardView(
 		}
 		expandedLetterTextSize = fitLetterTextSize(letters, keyWidth - dp(1f))
 
-		letterRects.addAll(if (realExpanded) expandedRects else compactRects)
+		letterRects.addAll(if (expanded) expandedRects else compactRects)
 	}
 
 	/** One text size for a row, measured on the uppercase labels. */
@@ -1378,7 +1355,7 @@ class KeyboardView(
 		if (letterAlpha <= 0f) return
 		canvas.save()
 		canvas.clipRect(0f, letterTop, width.toFloat(), letterTop + letterBandHeight)
-		if (realExpanded) {
+		if (expanded) {
 			drawLetterLayout(
 				canvas,
 				row,
@@ -1529,7 +1506,7 @@ class KeyboardView(
 			if (seen.add(entry.display)) entries += entry
 		}
 		if (mergeNeighbours) {
-			val previous = if (realExpanded) rowPrevious[index] else index - 1
+			val previous = if (expanded) rowPrevious[index] else index - 1
 			previous?.let { letters.getOrNull(it)?.alts?.forEach { alt -> addAlt(AltEntry("alt:$alt", alt)) } }
 		}
 		val baseLabel = if (model?.caps == true) letter.label else letter.label.lowercase()
@@ -1539,11 +1516,11 @@ class KeyboardView(
 		seen += baseLabel
 		letter.alts.forEach { addAlt(AltEntry("alt:$it", it)) }
 		if (mergeNeighbours) {
-			val next = if (realExpanded) rowNext[index] else index + 1
+			val next = if (expanded) rowNext[index] else index + 1
 			next?.let { letters.getOrNull(it)?.alts?.forEach { alt -> addAlt(AltEntry("alt:$alt", alt)) } }
 		}
 		if (entries.size <= 1) return false
-		return showAltEntries(entries, rect, baseIndex, if (realExpanded) rect.top else letterTop)
+		return showAltEntries(entries, rect, baseIndex, if (expanded) rect.top else letterTop)
 	}
 
 	/** Long-press popup for a bottom-row key with symbols (the period). */
