@@ -3,6 +3,9 @@ package fr.type1.keyboard
 import android.content.Intent
 import android.content.SharedPreferences
 import android.database.ContentObserver
+import android.graphics.Color
+import android.graphics.PixelFormat
+import android.graphics.drawable.ColorDrawable
 import android.icu.text.BreakIterator
 import android.inputmethodservice.InputMethodService
 import android.net.Uri
@@ -62,6 +65,11 @@ class Type1Ime : InputMethodService(), KeyboardView.Listener {
 
 	override fun onCreate() {
 		super.onCreate()
+		// The window stays translucent so the keyboard can fade its own
+		// background out during a layout drag and let the app show through
+		// instead of leaving a frozen keyboard rectangle behind the preview.
+		window?.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+		window?.window?.setFormat(PixelFormat.TRANSLUCENT)
 		Prefs.preferences(this).registerOnSharedPreferenceChangeListener(profileListener)
 		val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
 			override fun onChange(selfChange: Boolean, uri: Uri?) {

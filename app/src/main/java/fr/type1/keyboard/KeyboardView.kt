@@ -105,6 +105,8 @@ class KeyboardView(
 	private var letterAnimator: ValueAnimator? = null
 
 	private var dragOverlay: DragOverlay? = null
+	/** True while the real keyboard is drawn without its opaque background. */
+	private var previewTransparent = false
 	private var dragActive = false
 	private var dragTransitioning = false
 	private var dragStartExpanded = false
@@ -522,6 +524,12 @@ class KeyboardView(
 			dragActive = false
 			return
 		}
+		// Let the preview window reach the screen before the real keyboard
+		// turns transparent underneath it.
+		handler.postDelayed(
+			{ if (dragOverlay === overlay) setPreviewTransparent(true) },
+			PREVIEW_TRANSPARENT_DELAY_MS,
+		)
 
 		if (startExpanded) {
 			// Hide the real three-row keyboard under the expanded preview.
@@ -668,11 +676,29 @@ class KeyboardView(
 	private fun hideDragOverlay() {
 		if (!dragTransitioning) return
 		dragOverlay?.view?.alpha = 1f
+		// Restore the opaque keyboard first so removing the preview in the
+		// same frame cannot flash the app through.
+		setPreviewTransparent(false)
 		dismissDragOverlay()
 		letterAlpha = 1f
 		dragTransitioning = false
 		dragBandHeight = 0f
 		dragStartBandHeight = 0f
+		invalidate()
+	}
+
+	/**
+	 * Fade the real keyboard's background out under the preview.
+	 *
+	 * The IME window is translucent, so with no background paint the app shows
+	 * through where the preview does not cover - a downward overshoot then
+	 * looks like the keyboard shrinking instead of a frozen rectangle with the
+	 * strip sunk into it.
+	 */
+	private fun setPreviewTransparent(transparent: Boolean) {
+		if (previewTransparent == transparent) return
+		previewTransparent = transparent
+		setBackgroundColor(if (transparent) Color.TRANSPARENT else palette.keyboardBackground)
 		invalidate()
 	}
 
@@ -753,6 +779,7 @@ class KeyboardView(
 			it.cancel()
 		}
 		letterAnimator = null
+		setPreviewTransparent(false)
 		dismissDragOverlay()
 		dragActive = false
 		dragTransitioning = false
@@ -852,12 +879,7 @@ class KeyboardView(
 		override fun onDraw(canvas: Canvas) {
 			val ghostTotal = compactContentHeight + (ghostBandHeight - letterHeight)
 			val top = height - ghostTotal
-			// A downward overshoot squashes the body below the real keyboard's
-			// footprint; the frozen keyboard behind us would then show its own
-			// top edge. Keep the opaque body covering that rectangle and let
-			// only the strip dip.
-			val bodyTop = min(top, height - compactContentHeight)
-			canvas.drawRect(0f, bodyTop, width.toFloat(), height.toFloat(), backgroundPaint)
+			canvas.drawRect(0f, top, width.toFloat(), height.toFloat(), backgroundPaint)
 			suggestion?.let { canvas.drawBitmap(it, 0f, top + padding, null) }
 			bottom?.let {
 				canvas.drawBitmap(it, 0f, height - padding - utilityHeight, null)
@@ -1033,7 +1055,9 @@ class KeyboardView(
 	}
 
 	override fun onDraw(canvas: Canvas) {
-		canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), backgroundPaint)
+		if (!previewTransparent) {
+			canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), backgroundPaint)
+		}
 		val row = model ?: return
 		// The preview draws its own strip. Hide the real one so a squashed
 		// preview, which no longer covers it, cannot show a second bar.
@@ -2242,6 +2266,8 @@ class KeyboardView(
 		const val OVERSCROLL_UP_DP = 44f
 		const val OVERSCROLL_DOWN_DP = 28f
 		const val HIDE_AFTER_RESIZE_MS = 200L
+		/** Grace for the preview window to reach the screen before fading out. */
+		const val PREVIEW_TRANSPARENT_DELAY_MS = 32L
 		const val ALT_CELL_DP = 40f
 		const val ALT_HEIGHT_DP = 44f
 		const val ALT_SELECT_SLOP_DP = 6f
