@@ -22,7 +22,6 @@ import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.AttributeSet
-import android.util.Log
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
@@ -189,7 +188,6 @@ class KeyboardView(
 	private val backgroundPaint = Paint().apply {
 		color = palette.keyboardBackground
 	}
-	private val diagPaint = Paint()
 	private val keyPaint = Paint(Paint.ANTI_ALIAS_FLAG)
 	private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
 		typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
@@ -520,11 +518,6 @@ class KeyboardView(
 			dragActive = false
 			return
 		}
-		Log.d(
-			DIAG_TAG,
-			"dragStart y=$y startBand=$startBand inset=$inset viewH=$height " +
-				"loc=${location[0]},${location[1]}",
-		)
 		// Let the preview window reach the screen before the real keyboard
 		// turns transparent underneath it.
 		handler.postDelayed(
@@ -623,10 +616,6 @@ class KeyboardView(
 	private fun commitDragMode(targetExpanded: Boolean) {
 		val changed = expanded != targetExpanded
 		val heightWillChange = changed
-		Log.d(
-			DIAG_TAG,
-			"commit target=$targetExpanded changed=$changed viewH=$height band=$dragBandHeight",
-		)
 		expanded = targetExpanded
 		// Draw the real letters under the opaque preview before the window
 		// resizes; the reveal is a cut, so it must land on a complete keyboard.
@@ -665,13 +654,6 @@ class KeyboardView(
 	 */
 	private fun hideDragOverlay() {
 		if (!dragTransitioning) return
-		val loc = IntArray(2)
-		dragOverlay?.view?.getLocationOnScreen(loc)
-		Log.d(
-			DIAG_TAG,
-			"hide() viewH=$height previewLoc=${loc[0]},${loc[1]} " +
-				"previewH=${dragOverlay?.view?.height}",
-		)
 		dragOverlay?.view?.alpha = 1f
 		setPreviewTransparent(false)
 		invalidate()
@@ -682,7 +664,6 @@ class KeyboardView(
 
 	private fun finishHideDragOverlay() {
 		if (!dragTransitioning) return
-		Log.d(DIAG_TAG, "finishHide() viewH=$height")
 		dismissDragOverlay()
 		letterAlpha = 1f
 		dragTransitioning = false
@@ -918,11 +899,6 @@ class KeyboardView(
 
 	override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
 		super.onSizeChanged(w, h, oldw, oldh)
-		Log.d(
-			DIAG_TAG,
-			"onSizeChanged w=$w h=$h oldw=$oldw oldh=$oldh expanded=$expanded " +
-				"pendingHide=$pendingHideAfterLayout",
-		)
 		// Width changes mean rotation/split-screen; a height change is the
 		// real compact snap and must not cancel the preview.
 		if (w != oldw) {
@@ -934,7 +910,6 @@ class KeyboardView(
 		model?.let { layoutBands(it) }
 		if (pendingHideAfterLayout) {
 			pendingHideAfterLayout = false
-			Log.d(DIAG_TAG, "hide scheduled (viewH=$height)")
 			// This pass draws the real keyboard at the new height. Hold the
 			// preview a moment longer: the resize also makes the system
 			// navigation bar animate, and cutting into that would show the
@@ -1071,16 +1046,6 @@ class KeyboardView(
 			// does not go see-through during a drag; the content above stays
 			// transparent so an overscroll can reveal the app behind it.
 			canvas.drawRect(0f, contentHeight, width.toFloat(), height.toFloat(), backgroundPaint)
-		}
-		if (dragActive || dragTransitioning) {
-			// Diagnostic marker: identifies which buffer a frame comes from.
-			diagPaint.color = if (previewTransparent) Color.MAGENTA else Color.GREEN
-			canvas.drawRect(0f, 0f, dp(DIAG_MARKER_DP), dp(DIAG_MARKER_DP), diagPaint)
-			Log.d(
-				DIAG_TAG,
-				"draw h=$height alpha=$letterAlpha transparent=$previewTransparent " +
-					"overlay=${dragOverlay != null}",
-			)
 		}
 		val row = model ?: return
 		// The preview draws its own strip. Hide the real one so a squashed
@@ -2064,7 +2029,10 @@ class KeyboardView(
 
 			MotionEvent.ACTION_CANCEL -> {
 				if (layoutDragging) {
-					finishOverlayDrag(cancel = true)
+					// A cancel here means the pointer left the window (easy on a
+					// hard upward overshoot) or the system interrupted. Commit
+					// the nearer mode instead of throwing the gesture away.
+					finishOverlayDrag(cancel = false)
 					resetTouch()
 					return true
 				}
@@ -2292,8 +2260,6 @@ class KeyboardView(
 		const val HIDE_AFTER_RESIZE_MS = 200L
 		/** Grace for the preview window to reach the screen before fading out. */
 		const val PREVIEW_TRANSPARENT_DELAY_MS = 32L
-		const val DIAG_TAG = "Type1Diag"
-		const val DIAG_MARKER_DP = 18f
 		const val ALT_CELL_DP = 40f
 		const val ALT_HEIGHT_DP = 44f
 		const val ALT_SELECT_SLOP_DP = 6f

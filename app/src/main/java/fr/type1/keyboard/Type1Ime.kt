@@ -15,7 +15,6 @@ import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
 import android.provider.UserDictionary
-import android.util.Log
 import android.view.KeyEvent
 import android.view.View
 import android.view.WindowInsets
@@ -113,9 +112,7 @@ class Type1Ime : InputMethodService(), KeyboardView.Listener {
 		view.setExpanded(expanded)
 		applyProfile()
 		view.setOnApplyWindowInsetsListener { _, insets ->
-			val nav = navigationBarHeight(insets)
-			Log.d(DIAG_TAG, "insetsDispatch nav=$nav")
-			view.setBottomInset(nav)
+			view.setBottomInset(navigationBarHeight(insets))
 			insets
 		}
 		keyboardView = view
@@ -215,8 +212,6 @@ class Type1Ime : InputMethodService(), KeyboardView.Listener {
 
 	override fun onExpandedChanged(expanded: Boolean) {
 		this.expanded = expanded
-		val decorHeight = window?.window?.decorView?.height ?: 0
-		Log.d(DIAG_TAG, "onExpandedChanged expanded=$expanded decorH=$decorHeight")
 		// The window just resized, and the system can report the navigation
 		// bar transiently while it settles without re-sending the final value.
 		recheckNavigationInset()
@@ -288,10 +283,7 @@ class Type1Ime : InputMethodService(), KeyboardView.Listener {
 
 	private fun applyNavigationInset() {
 		val insets = window?.window?.decorView?.rootWindowInsets
-		val nav = navigationBarHeight(insets)
-		val decorHeight = window?.window?.decorView?.height ?: 0
-		Log.d(DIAG_TAG, "applyNavigationInset nav=$nav decorH=$decorHeight")
-		keyboardView?.setBottomInset(nav)
+		keyboardView?.setBottomInset(navigationBarHeight(insets))
 	}
 
 	/**
@@ -575,7 +567,6 @@ class Type1Ime : InputMethodService(), KeyboardView.Listener {
 		const val BACKSPACE_LOOKBEHIND = 64
 		const val MAX_CONTEXT_CHARS = 64
 		const val SELECTION_IGNORE_MS = 200L
-		const val DIAG_TAG = "Type1Diag"
 		/** Delays for re-reading the navigation inset after a window settles. */
 		val NAV_INSET_RECHECK_MS = longArrayOf(150L, 450L, 900L)
 	}
