@@ -773,7 +773,7 @@ impl Engine {
 			return None;
 		}
 		let lower = typed.to_lowercase();
-		let ambiguous = self.ambiguous_contraction(&lower);
+		let ambiguous = self.profile.corrector().ambiguous_contraction(&lower);
 		if ambiguous.is_some() && !self.word_starts_sentence {
 			return None;
 		}
@@ -812,26 +812,6 @@ impl Engine {
 			}
 		}
 		Some((corrected, alternatives))
-	}
-
-	/// Contraction for a typed key that is also an ordinary word (`lets` ->
-	/// `let's`). Such keys only auto-apply at the start of a sentence.
-	fn ambiguous_contraction(&self, lower: &str) -> Option<&'static str> {
-		self
-		. profile
-		. languages
-		. iter()
-		. find_map(|language| {
-			if !language.ambiguous_contractions.contains(&lower) {
-				return None;
-			}
-			language
-			. contractions
-			. iter()
-			. find_map(|&(key, contraction)| {
-				(key == lower).then_some(contraction)
-			})
-		})
 	}
 
 	fn suggestion_for(&mut self, typed: &str) -> Suggestion {

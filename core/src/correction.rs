@@ -1301,18 +1301,31 @@ impl Corrector {
 		})
 	}
 
-	/// A contraction key that is also an ordinary word (`lets`). Its ordinary
-	/// candidate is kept alongside the contraction.
-	fn is_ambiguous_contraction(&self, lower: &str) -> bool {
+	/// The contraction for a typed key that is also an ordinary word
+	/// (`lets` -> `let's`), unless another active language has the key as a
+	/// real word. Only the engine may apply such a contraction, and only at
+	/// the start of a sentence.
+	pub(crate) fn ambiguous_contraction(&self, lower: &str) -> Option<&'static str> {
 		self
 		. languages
 		. iter()
-		. any(|language| {
+		. find_map(|language| {
 			let language = *language;
-			language.ambiguous_contractions.contains(&lower)
-			&& !self.languages.iter().any(|other| {
+			if !language.ambiguous_contractions.contains(&lower) {
+				return None;
+			}
+			let conflicted = self.languages.iter().any(|other| {
 				!std::ptr::eq(*other, language)
 				&& self.exact_in(other.dictionary, lower).is_some()
+			});
+			if conflicted {
+				return None;
+			}
+			language
+			. contractions
+			. iter()
+			. find_map(|&(key, contraction)| {
+				(key == lower).then_some(contraction)
 			})
 		})
 	}
@@ -1687,7 +1700,8 @@ impl Corrector {
 		if list.is_empty() {
 			return Suggestion::empty();
 		}
-		if !self.is_ambiguous_contraction(&lower) {
+		let ambiguous_contraction = self.ambiguous_contraction(&lower);
+		if ambiguous_contraction.is_none() {
 			for text in &known_texts {
 				list.retain(|candidate| candidate.text != *text);
 			}
@@ -1752,8 +1766,9 @@ impl Corrector {
 			&& best_prob >= APPLY_POSTERIOR
 			&& best_prob >= second_prob * APPLY_RATIO
 		);
-		if self.is_ambiguous_contraction(&lower) {
-			// Curated keys such as `houldnt` can be any of several contractions.
+		if ambiguous_contraction.is_some() {
+			// `lets` is an ordinary word too; only the engine may apply the
+			// contraction, and only at the start of a sentence.
 			apply = false;
 		}
 		if apply {
