@@ -5,6 +5,19 @@
 	<string name="subtype_azerty">French (Type1 AZERTY)</string>
 	<string name="subtype_azerty_ascii">French (Type1 AZERTY, ASCII)</string>
 
+	<string name="spell_checker_name">Type1 spell checker</string>
+	<string name="subtype_en_gb">English (UK)</string>
+	<string name="subtype_fr_fr">French</string>
+	<string name="subtype_es_es">Spanish</string>
+	<string name="subtype_it_it">Italian</string>
+	<string name="subtype_ko_kr">Korean</string>
+	<string name="settings_spell_checker">Spell checker</string>
+	<string name="settings_spell_checker_summary">Underline typos and suggest corrections in every app.</string>
+	<string name="spell_checker_hint">Type1 can check your spelling in other apps. Enable it in Android settings: Languages and input → Spell checker → Type1, then choose the languages.</string>
+	<string name="spell_checker_open_settings">Open spell checker settings</string>
+	<string name="spell_checker_known_alternatives">Also suggest alternatives for correct words</string>
+	<string name="spell_checker_known_alternatives_summary">Without this, only misspelled words get suggestions.</string>
+
 	<string name="setup_title">Setup</string>
 	<string name="setup_subtitle">A keyboard that fits on one line</string>
 	<string name="setup_step_enable">1. Enable Type1 in settings</string>

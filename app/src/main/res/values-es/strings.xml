@@ -5,6 +5,19 @@
 	<string name="subtype_azerty">Francés (Type1 AZERTY)</string>
 	<string name="subtype_azerty_ascii">Francés (Type1 AZERTY, ASCII)</string>
 
+	<string name="spell_checker_name">Corrector Type1</string>
+	<string name="subtype_en_gb">Inglés (RU)</string>
+	<string name="subtype_fr_fr">Francés</string>
+	<string name="subtype_es_es">Español</string>
+	<string name="subtype_it_it">Italiano</string>
+	<string name="subtype_ko_kr">Coreano</string>
+	<string name="settings_spell_checker">Corrector ortográfico</string>
+	<string name="settings_spell_checker_summary">Subraya errores y sugiere correcciones en todas las aplicaciones.</string>
+	<string name="spell_checker_hint">Type1 puede revisar tu ortografía en otras aplicaciones. Actívalo en los ajustes de Android: Idiomas y entrada de texto → Corrector ortográfico → Type1, y elige los idiomas.</string>
+	<string name="spell_checker_open_settings">Abrir los ajustes del corrector</string>
+	<string name="spell_checker_known_alternatives">Sugerir también alternativas para palabras correctas</string>
+	<string name="spell_checker_known_alternatives_summary">Sin esto, solo las palabras mal escritas reciben sugerencias.</string>
+
 	<string name="setup_title">Configuración</string>
 	<string name="setup_subtitle">Un teclado que cabe en una línea</string>
 	<string name="setup_step_enable">1. Activa Type1 en los ajustes</string>

@@ -25,6 +25,7 @@ object Prefs {
 	private const val EXPANDED_LETTER_ROW_HEIGHT = "expanded_letter_row_height"
 	private const val UTILITY_ROW_HEIGHT = "utility_row_height"
 	private const val RECENT_EMOJIS = "recent_emojis"
+	private const val SPELL_KNOWN_ALTERNATIVES = "spell_known_alternatives"
 	const val THEME_MODE = "theme_mode"
 	const val THEME_PRIMARY = "theme_primary"
 	const val THEME_ACCENT = "theme_accent"
@@ -57,6 +58,15 @@ object Prefs {
 
 	fun setSpaceCursor(context: Context, enabled: Boolean) {
 		edit(context) { putBoolean(SPACE_CURSOR, enabled) }
+	}
+
+	/** Offer alternatives for words that are already in the dictionary. */
+	fun spellKnownAlternatives(context: Context): Boolean {
+		return preferences(context).getBoolean(SPELL_KNOWN_ALTERNATIVES, true)
+	}
+
+	fun setSpellKnownAlternatives(context: Context, enabled: Boolean) {
+		edit(context) { putBoolean(SPELL_KNOWN_ALTERNATIVES, enabled) }
 	}
 
 	/** Long-press behaviour of the backspace key. Selects text by default. */

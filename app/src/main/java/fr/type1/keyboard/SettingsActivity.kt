@@ -45,6 +45,12 @@ class SettingsActivity : SettingsPageActivity() {
 		) { startActivity(Intent(this, AppearanceActivity::class.java)) }
 		addRow(
 			rows,
+			R.drawable.ic_settings_spell,
+			R.string.settings_spell_checker,
+			R.string.settings_spell_checker_summary,
+		) { startActivity(Intent(this, SpellCheckerActivity::class.java)) }
+		addRow(
+			rows,
 			R.drawable.ic_settings_about,
 			R.string.settings_about,
 			R.string.settings_about_summary,

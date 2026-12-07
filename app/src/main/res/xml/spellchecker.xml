@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<spell-checker xmlns:android="http://schemas.android.com/apk/res/android"
+	android:label="@string/spell_checker_name"
+	android:settingsActivity="fr.type1.keyboard.SpellCheckerActivity">
+
+	<subtype
+		android:label="@string/subtype_en_gb"
+		android:subtypeExtraValue="en"
+		android:subtypeLocale="en_GB" />
+
+	<subtype
+		android:label="@string/subtype_fr_fr"
+		android:subtypeExtraValue="fr"
+		android:subtypeLocale="fr_FR" />
+
+	<subtype
+		android:label="@string/subtype_es_es"
+		android:subtypeExtraValue="es"
+		android:subtypeLocale="es_ES" />
+
+	<subtype
+		android:label="@string/subtype_it_it"
+		android:subtypeExtraValue="it"
+		android:subtypeLocale="it_IT" />
+
+	<subtype
+		android:label="@string/subtype_ko_kr"
+		android:subtypeExtraValue="ko"
+		android:subtypeLocale="ko_KR" />
+</spell-checker>

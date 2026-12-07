@@ -55,6 +55,11 @@
 			android:exported="false"
 			android:label="@string/settings_about" />
 
+		<activity
+			android:name=".SpellCheckerActivity"
+			android:exported="true"
+			android:label="@string/settings_spell_checker" />
+
 		<service
 			android:name=".Type1Ime"
 			android:exported="true"
@@ -66,6 +71,19 @@
 			<meta-data
 				android:name="android.view.im"
 				android:resource="@xml/method" />
+		</service>
+
+		<service
+			android:name=".Type1SpellCheckerService"
+			android:exported="true"
+			android:label="@string/spell_checker_name"
+			android:permission="android.permission.BIND_TEXT_SERVICE">
+			<intent-filter>
+				<action android:name="android.service.textservice.SpellCheckerService" />
+			</intent-filter>
+			<meta-data
+				android:name="android.view.textservice.scs"
+				android:resource="@xml/spellchecker" />
 		</service>
 	</application>
 
