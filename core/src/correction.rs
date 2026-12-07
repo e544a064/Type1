@@ -378,13 +378,17 @@ impl Corrector {
 		. max_by(|a, b| a.log_freq.total_cmp(&b.log_freq))
 	}
 
-	/// True when `lower` is a curated contraction key (`dont`, `lets`). Those
-	/// exact forms are trusted and may still auto-apply.
+	/// Folded lookup across the active languages, highest frequency first.
 	fn folded(&self, form: &str) -> Option<&'static Word> {
 		self.languages
 		. iter()
 		. filter_map(|language| self.folded_in(language.dictionary, form))
 		. max_by(|a, b| a.log_freq.total_cmp(&b.log_freq))
+	}
+
+	/// True when `lower` is an exact dictionary word in the active languages.
+	pub(crate) fn is_known(&self, lower: &str) -> bool {
+		self.exact(lower).is_some()
 	}
 
 	/// Exact lookup in one language. While an index is still loading, it reads

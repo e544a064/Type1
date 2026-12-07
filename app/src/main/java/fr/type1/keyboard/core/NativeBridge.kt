@@ -53,4 +53,12 @@ internal object NativeBridge {
 
 	/** JSON action list for one key press. */
 	external fun nativeKey(handle: Long, keyId: String): String
+
+	/** JSON spell result `{"known":bool,"suggestions":[...]}` for one token. */
+	external fun nativeSpellSuggest(
+		layoutId: String,
+		languages: String,
+		text: String,
+		limit: Int,
+	): String
 }

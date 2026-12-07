@@ -1419,7 +1419,7 @@ fn case_pattern(word: &str) -> CasePattern {
 	}
 }
 
-fn apply_case(typed: &str, candidate: &str) -> String {
+pub(crate) fn apply_case(typed: &str, candidate: &str) -> String {
 	match case_pattern(typed) {
 		CasePattern::AllCaps => candidate.to_uppercase(),
 		CasePattern::Capitalized => {

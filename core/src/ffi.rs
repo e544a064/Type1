@@ -15,6 +15,7 @@ use crate::engine::Engine;
 use crate::language;
 use crate::layout;
 use crate::personal::PersonalWord;
+use crate::profile::Profile;
 
 static ENGINE: Mutex<Option<Engine>> = Mutex::new(None);
 
@@ -292,6 +293,58 @@ pub extern "system" fn Java_fr_type1_keyboard_core_NativeBridge_nativeSetDefault
 			engine.set_default_profile();
 		}
 	}));
+}
+
+#[no_mangle]
+pub extern "system" fn Java_fr_type1_keyboard_core_NativeBridge_nativeSpellSuggest(
+	mut env: JNIEnv<'_>,
+	_this: JObject<'_>,
+	layout_id: JString<'_>,
+	languages: JString<'_>,
+	text: JString<'_>,
+	limit: jint,
+) -> jstring {
+	let payload = (
+		catch_unwind(AssertUnwindSafe(|| {
+			let layout_id = match env.get_string(&layout_id) {
+				Ok(value) => value.to_string_lossy().into_owned(),
+				Err(_) => return "{}".to_string(),
+			};
+			let languages = match env.get_string(&languages) {
+				Ok(value) => value.to_string_lossy().into_owned(),
+				Err(_) => return "{}".to_string(),
+			};
+			let text = match env.get_string(&text) {
+				Ok(value) => value.to_string_lossy().into_owned(),
+				Err(_) => return "{}".to_string(),
+			};
+			let language_ids: Vec<&str> = (
+				languages
+				. split(',')
+				. map(str::trim)
+				. filter(|id| !id.is_empty())
+				. collect()
+			);
+			let Some(profile) = Profile::from_ids(&layout_id, &language_ids) else {
+				return "{}".to_string();
+			};
+			let result = profile.spell_suggest(&text, limit.max(0) as usize);
+			let mut out = String::new();
+			out.push_str("{\"known\":");
+			crate::json::bool_into(&mut out, result.known);
+			out.push_str(",\"suggestions\":[");
+			for (index, candidate) in result.suggestions.iter().enumerate() {
+				if index > 0 {
+					out.push(',');
+				}
+				crate::json::string_into(&mut out, candidate);
+			}
+			out.push_str("]}");
+			out
+		}))
+		. unwrap_or_else(|_| "{}".to_string())
+	);
+	reply(&env, payload)
 }
 
 #[no_mangle]

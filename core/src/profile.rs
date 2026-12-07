@@ -31,6 +31,13 @@ pub struct Profile {
 	async_loading: bool,
 }
 
+/// A single-token spell check: whether the token is a known word and the
+/// replacement candidates, cased like the token.
+pub struct SpellSuggestion {
+	pub known: bool,
+	pub suggestions: Vec<String>,
+}
+
 impl Profile {
 	pub fn new(layout: &'static Layout, languages: Vec<&'static Language>) -> Self {
 		let spacing = if languages.iter().any(|language| language.id == "fr") {
@@ -139,6 +146,28 @@ impl Profile {
 		personal: &PersonalLexicon,
 	) -> Suggestion {
 		self.corrector().suggest_with_personal(typed, personal)
+	}
+
+	/// Correction candidates for one token, with no typing state behind them.
+	/// Used by the Android spell checker service. `known` reports an exact
+	/// dictionary hit; the candidates never repeat the token itself.
+	pub fn spell_suggest(&self, typed: &str, limit: usize) -> SpellSuggestion {
+		let lower = typed.to_lowercase();
+		let known = self.corrector().is_known(&lower);
+		let suggestion = self.suggest(typed);
+		let mut suggestions: Vec<String> = (
+			suggestion
+			. candidates
+			. iter()
+			. filter(|candidate| candidate.text.to_lowercase() != lower)
+			. map(|candidate| crate::engine::apply_case(typed, &candidate.text))
+			. collect()
+		);
+		suggestions.truncate(limit);
+		SpellSuggestion {
+			known,
+			suggestions,
+		}
 	}
 }
 
