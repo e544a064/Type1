@@ -13,6 +13,7 @@ TYPE1_STORE_FONTS to a directory containing those files.
 """
 
 import os
+import time
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
@@ -39,16 +40,16 @@ def font(name, size):
     return ImageFont.truetype(str(FONTS / name), size)
 
 
-HEAD = font('segoeuib.ttf', 66)
-HEAD_SMALL = font('segoeuib.ttf', 56)
-SUB = font('segoeui.ttf', 30)
-BRAND_TXT = font('segoeuib.ttf', 33)
-CHIP = font('segoeui.ttf', 23)
-CARD_TXT = font('segoeui.ttf', 37)
-LABEL = font('segoeuib.ttf', 27)
-SMALL = font('segoeui.ttf', 23)
-KO_CARD = font('malgun.ttf', 33)
-KO_LABEL = font('malgun.ttf', 27)
+HEAD = font('segoeuib.ttf', 70)
+HEAD_SMALL = font('segoeuib.ttf', 64)
+SUB = font('segoeui.ttf', 40)
+BRAND_TXT = font('segoeuib.ttf', 34)
+CHIP = font('segoeui.ttf', 28)
+CARD_TXT = font('segoeui.ttf', 42)
+LABEL = font('segoeuib.ttf', 33)
+SMALL = font('segoeui.ttf', 28)
+KO_CARD = font('malgun.ttf', 36)
+KO_LABEL = font('malgun.ttf', 33)
 
 
 def background():
@@ -147,7 +148,7 @@ def paste_keyboard(canvas, raw_name, expanded=False):
 
 def text_card(canvas, y, text, highlight_last=False, underline_last=False, width=980):
     draw = ImageDraw.Draw(canvas)
-    height = 150
+    height = 170
     draw.rounded_rectangle((50, y, 50 + width, y + height), radius=26, fill=CARD, outline=BORDER)
     body = text
     last = ''
@@ -157,7 +158,7 @@ def text_card(canvas, y, text, highlight_last=False, underline_last=False, width
         head = body[:index + 1]
         last = body[index + 1:]
     x = 88
-    ty = y + 47
+    ty = y + 54
     draw.text((x, ty), head, font=CARD_TXT, fill=TEXT)
     x += draw.textlength(head, font=CARD_TXT)
     if last:
@@ -210,7 +211,7 @@ def shot_autocorrect(locale, t):
     y = headline(canvas, t['auto_head'])
     subhead(canvas, t['auto_sub'], y + 24)
     kb_y = H - 556
-    text_card(canvas, kb_y - 46 - 150, t['auto_text'], highlight_last=True)
+    text_card(canvas, kb_y - 46 - 170, t['auto_text'], highlight_last=True)
     paste_keyboard(canvas, t['auto_kb'])
     return canvas
 
@@ -248,11 +249,13 @@ def shot_profiles(locale, t):
     brand_row(canvas, locale)
     y = headline(canvas, t['profiles_head'], y=150)
     y = subhead(canvas, t['profiles_sub'], y + 20)
-    top = max(430, y + 18)
-    crop = Image.open(RAW / t['profiles_raw']).convert('RGB').crop((50, 690, 1030, 1600))
-    crop = crop.resize((940, 855), Image.LANCZOS)
+    crop = Image.open(RAW / t['profiles_raw']).convert('RGB').crop((50, 540, 1030, 1120))
+    crop = crop.resize((940, 557), Image.LANCZOS)
+    card_h = 577
+    kb_top = H - 556
+    top = max(y + 40, (y + 20 + kb_top) // 2 - card_h // 2)
     draw = ImageDraw.Draw(canvas)
-    draw.rounded_rectangle((50, top, 1030, top + 875), radius=26, fill=CARD, outline=BORDER)
+    draw.rounded_rectangle((50, top, 1030, top + card_h), radius=26, fill=CARD, outline=BORDER)
     canvas.paste(crop, (70, top + 10))
     paste_keyboard(canvas, 'compact_fren.png')
     return canvas
@@ -309,59 +312,59 @@ def shot_spell(locale, t):
     y = headline(canvas, t['spell_head'])
     subhead(canvas, t['spell_sub'], y + 24)
     kb_y = H - 556
-    text_card(canvas, kb_y - 46 - 150, t['spell_text'], underline_last=True)
+    text_card(canvas, kb_y - 46 - 170, t['spell_text'], underline_last=True)
     paste_keyboard(canvas, t['spell_kb'])
     return canvas
 
 
 EN = {
     'hero_head': 'A full keyboard on one line.',
-    'hero_sub': 'Every letter on a single row: about 154 dp of screen instead of 250.',
-    'hero_chips': ['154 dp tall', 'AZERTY · QWERTY · Sebeolsik', 'on-device'],
+    'hero_sub': 'The layout you already know, in a row that leaves more room for your apps.',
+    'hero_chips': ['Nothing to relearn', 'More screen for your apps', 'On-device'],
     'hero_kb': 'theme_blue_dark.png',
     'theme_prefix': 'theme',
     'expanded_head': 'Drag for three rows.',
-    'expanded_sub': 'More room when you need it. The suggestion strip and the utility row stay put.',
+    'expanded_sub': 'More room when you need it — the suggestions and the bottom row stay put.',
     'expanded_kb': 'expanded_en.png',
-    'auto_head': 'Typos fixed before you notice.',
-    'auto_sub': 'A layout-aware model that knows the keys under your fingers.',
-    'auto_text': 'The view is breathtakng',
-    'auto_kb': 'auto_en.png',
-    'lang_head': 'Four languages, one line.',
-    'lang_sub': 'AZERTY, QWERTY and Sebeolsik, each with its own dictionary and correction rules.',
-    'profiles_head': 'One profile per language pair.',
-    'profiles_sub': 'Pick a layout, add dictionaries, switch from the comma bubble.',
-    'profiles_raw': 'profiles_en_fren.png',
-    'themes_head': 'Dark, light, or your app\u2019s colours.',
-    'themes_sub': 'Material You, a custom pair, or the palette of the app you are typing in.',
+    'auto_head': 'Even when every key is off.',
+    'auto_sub': 'One key away on every letter, and the right word still comes first.',
+    'auto_text': 'I just wanted to say ndppl',
+    'auto_kb': 'auto_typo_en.png',
+    'lang_head': 'Every language, one line.',
+    'lang_sub': 'AZERTY, QWERTY and Sebeolsik — each with its own dictionary and correction rules.',
+    'profiles_head': 'A profile for every language.',
+    'profiles_sub': 'Pick a layout, add the languages you need, and switch from the comma bubble.',
+    'profiles_raw': 'profiles3_en.png',
+    'themes_head': 'Dark, light, or your app’s colours.',
+    'themes_sub': 'Material You, your own colours, or the palette of the app you are typing in.',
     'spell_head': 'Spell checking everywhere.',
-    'spell_sub': 'Typos are underlined in any app, with Type1\u2019s corrections one tap away.',
+    'spell_sub': 'Typos are underlined in any app, with Type1’s corrections one tap away.',
     'spell_text': 'This is definately',
     'spell_kb': 'spell_en.png',
 }
 
 FR = {
     'hero_head': 'Un clavier complet sur une ligne.',
-    'hero_sub': 'Chaque lettre sur une seule rang\u00e9e : environ 154 dp d\u2019\u00e9cran au lieu de 250.',
-    'hero_chips': ['154 dp', 'AZERTY · QWERTY · Sebeolsik', 'hors ligne'],
+    'hero_sub': 'La disposition que vous connaissez déjà, sur une rangée qui laisse plus de place à vos apps.',
+    'hero_chips': ['Rien à réapprendre', 'Plus de place pour vos apps', 'Sur l’appareil'],
     'hero_kb': 'theme_fr_blue_dark.png',
     'theme_prefix': 'theme_fr',
-    'expanded_head': 'Tirez pour trois rang\u00e9es.',
-    'expanded_sub': 'Plus de place au besoin. La bande de suggestions et la rang\u00e9e utilitaire restent en place.',
+    'expanded_head': 'Tirez pour trois rangées.',
+    'expanded_sub': 'Plus de place au besoin — les suggestions et la rangée du bas restent en place.',
     'expanded_kb': 'expanded_fr.png',
-    'auto_head': 'Les fautes corrig\u00e9es sans y penser.',
-    'auto_sub': 'Un mod\u00e8le qui conna\u00eet les touches sous vos doigts.',
-    'auto_text': 'Le ciel sera magnifiqe',
-    'auto_kb': 'compact_fr.png',
-    'lang_head': 'Quatre langues, une ligne.',
-    'lang_sub': 'AZERTY, QWERTY et Sebeolsik, chacun avec son dictionnaire et ses r\u00e8gles.',
-    'profiles_head': 'Un profil par paire de langues.',
-    'profiles_sub': 'Choisissez une disposition, ajoutez des dictionnaires, changez depuis la bulle de la virgule.',
-    'profiles_raw': 'profiles_fr_fren.png',
-    'themes_head': 'Sombre, clair, ou les couleurs de l\u2019app.',
-    'themes_sub': 'Material You, une paire personnalis\u00e9e, ou la palette de l\u2019app dans laquelle vous tapez.',
+    'auto_head': 'Même quand toutes les touches sont à côté.',
+    'auto_sub': 'Une touche d’écart sur chaque lettre, et le bon mot arrive quand même en premier.',
+    'auto_text': 'Je voulais juste dire yluiljf',
+    'auto_kb': 'auto_typo_fr.png',
+    'lang_head': 'Chaque langue, une ligne.',
+    'lang_sub': 'AZERTY, QWERTY et Sebeolsik — chacun avec son dictionnaire et ses règles.',
+    'profiles_head': 'Un profil pour chaque langue.',
+    'profiles_sub': 'Choisissez une disposition, ajoutez les langues voulues, et changez depuis la bulle de la virgule.',
+    'profiles_raw': 'profiles3_fr.png',
+    'themes_head': 'Sombre, clair, ou les couleurs de l’app.',
+    'themes_sub': 'Material You, vos propres couleurs, ou la palette de l’app dans laquelle vous tapez.',
     'spell_head': 'La correction partout.',
-    'spell_sub': 'Les fautes sont soulign\u00e9es dans toutes les apps, avec les corrections Type1 \u00e0 port\u00e9e.',
+    'spell_sub': 'Les fautes sont soulignées dans toutes les apps, avec les corrections Type1 à portée.',
     'spell_text': 'La porte est fermee',
     'spell_kb': 'spell_fr.png',
 }
@@ -377,6 +380,18 @@ SHOTS = [
 ]
 
 
+def save_png(image, path):
+    # Windows can briefly lock a freshly written image while it is scanned.
+    for attempt in range(5):
+        try:
+            image.save(path, optimize=True)
+            return
+        except OSError:
+            if attempt == 4:
+                raise
+            time.sleep(0.25)
+
+
 def main():
     for out in (OUT_EN, OUT_FR):
         out.mkdir(parents=True, exist_ok=True)
@@ -384,7 +399,7 @@ def main():
         out = OUT_EN if locale == 'en' else OUT_FR
         for index, shot in enumerate(SHOTS, start=1):
             image = shot(locale, texts)
-            image.convert('RGB').save(out / f'{index}.png', optimize=True)
+            save_png(image.convert('RGB'), out / f'{index}.png')
         print('wrote', out)
 
 

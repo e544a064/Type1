@@ -31,10 +31,21 @@ adb shell ime set fr.type1.keyboard/.Type1Ime
     <string name="active_profile">en</string>
     <string name="appearance_mode">DARK</string>
     <string name="theme_mode">STATIC</string>
-    <int name="theme_primary" value="0x4C6FFF" />
-    <int name="theme_accent" value="0xFFC857" />
+    <int name="theme_primary" value="5009407" />
+    <int name="theme_accent" value="16762967" />
     <boolean name="follow_host_app" value="false" />
 </map>
+```
+
+The colour ints are decimal: Android's preference parser rejects `0x…`
+literals and then drops the whole file.
+
+The profile screenshot uses a shorter list (Korean alone, French + English
+active, Italian) so the page shows exactly the three examples:
+
+```xml
+<string name="profiles">[{"id":"ko","layout":"sebeolsik","languages":["ko"]},{"id":"fren","layout":"azerty","languages":["fr","en"]},{"id":"it","layout":"qwerty","languages":["it"]}]</string>
+<string name="active_profile">fren</string>
 ```
 
 The app parses the same profiles from its Keyboard profiles page; switching
@@ -59,6 +70,14 @@ Letter keys are evenly spaced across the screen width (1080 / 26), at
 
 The Korean shot types `저는 한굴` entirely with taps: indices 3 19 4 20 4,
 space (x 540, y 2012), then 13 22 4 9 17 10.
+
+The autocorrect shots type a garbled word whose letters are each one key off
+in the single-line order, so the model has to forgive every letter:
+
+- English: prefix `I just wanted to say ` (spaces as `%s`), then indices
+  17 7 25 25 24 (`n d p p l` for `hello`).
+- French: prefix `Je voulais juste dire `, then indices
+  15 23 18 20 23 19 10 (`y l u i l j f` for `bonjour`).
 
 To expand, drag the grip next to shift:
 `adb shell input swipe 137 1725 137 1370 600`.
@@ -86,6 +105,8 @@ adb pull /sdcard/shot.png
 The composer crops the keyboard from the bottom of the screenshot: the top is
 1664 for the compact band (1080 × 556) and 1406 for the expanded band
 (1080 × 814). The language cards use the top 281 px of a compact capture.
+The profiles page is cropped at x 50–1030, y 540–1120 and scaled to 940 px
+wide; that window holds the intro line and all three rows.
 
 The profiles pages were captured from Settings → Keyboard profiles, with the
 app locale set per set:
