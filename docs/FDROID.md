@@ -3,7 +3,7 @@
 The repository now contains the upstream metadata F-Droid expects:
 
 - `fastlane/metadata/android/en-US/` and `fr-FR/`: title, short and full
-  descriptions, icon, six phone screenshots and the `3008` changelog.
+  descriptions, icon, seven phone screenshots and the `3008` changelog.
 - `version.properties`: the checked-in version name and code used by local and
   F-Droid builds. Tagged GitHub releases still override them.
 - `fdroid/fr.type1.keyboard.yml`: a ready-to-copy fdroiddata build recipe.

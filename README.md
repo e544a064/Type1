@@ -351,6 +351,8 @@ scripts/build-korean-dialogue-corpus.py  rebuild the Korean daily-life fixture
 scripts/build-daily-corpora.py  rebuild the English/Spanish/French/Italian fixtures
 scripts/korean_sequences.tsv  ending sequences for the conjugation generator
 scripts/export-wordfreq.py  export the full English wordfreq list
+scripts/make-store-screenshots.py  compose the Fastlane screenshots from captures
+scripts/store-captures/    raw emulator captures and the capture notes
 tools/jni-smoke/          JVM smoke test for the JNI contract (no device)
 .github/workflows/release.yml  tag-triggered signed APK release
 docs/AUTOCORRECT.md       correction, ranking and auto-apply specification
