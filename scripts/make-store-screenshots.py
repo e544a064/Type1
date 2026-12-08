@@ -45,6 +45,7 @@ HEAD_SMALL = font('segoeuib.ttf', 64)
 SUB = font('segoeui.ttf', 40)
 BRAND_TXT = font('segoeuib.ttf', 34)
 CHIP = font('segoeui.ttf', 28)
+HERO_CHIP = font('segoeuib.ttf', 36)
 CARD_TXT = font('segoeui.ttf', 42)
 LABEL = font('segoeuib.ttf', 33)
 SMALL = font('segoeui.ttf', 28)
@@ -106,10 +107,28 @@ def brand_row(img, locale):
     img.paste(icon, (56, 54), mask)
     draw.text((128, 63), 'Type1', font=BRAND_TXT, fill=TEXT)
     chip = 'One-line keyboard' if locale == 'en' else 'Clavier une ligne'
-    pill_w = draw.textlength(chip, font=CHIP) + 40
+    bounds = draw.textbbox((0, 0), chip, font=CHIP)
+    text_w = bounds[2] - bounds[0]
+    text_h = bounds[3] - bounds[1]
+    pill_h = 44
+    pill_w = text_w + 44
     x = W - 56 - pill_w
-    draw.rounded_rectangle((x, 62, x + pill_w, 102), radius=20, fill=(255, 255, 255, 14), outline=BORDER)
-    draw.text((x + 20, 71), chip, font=CHIP, fill=MUTED)
+    top = 82 - pill_h // 2
+    layer = Image.new('RGBA', img.size, (0, 0, 0, 0))
+    chip_draw = ImageDraw.Draw(layer)
+    chip_draw.rounded_rectangle(
+        (x, top, x + pill_w, top + pill_h),
+        radius=18,
+        fill=(255, 255, 255, 30),
+        outline=(255, 255, 255, 80),
+    )
+    chip_draw.text(
+        (x + (pill_w - text_w) / 2 - bounds[0], top + (pill_h - text_h) / 2 - bounds[1]),
+        chip,
+        font=CHIP,
+        fill=(214, 223, 238),
+    )
+    img.alpha_composite(layer)
 
 
 def headline(img, text, y=160, face=HEAD):
@@ -184,14 +203,39 @@ def shot_hero(locale, t):
     brand_row(canvas, locale)
     y = headline(canvas, t['hero_head'])
     y = subhead(canvas, t['hero_sub'], y + 24)
-    draw = ImageDraw.Draw(canvas)
-    y += 22
-    x = 56
-    for label in t['hero_chips']:
-        w = draw.textlength(label, font=CHIP) + 36
-        draw.rounded_rectangle((x, y, x + w, y + 46), radius=16, fill=(255, 255, 255, 12), outline=BORDER)
-        draw.text((x + 18, y + 9), label, font=CHIP, fill=MUTED)
-        x += w + 14
+    layer = Image.new('RGBA', canvas.size, (0, 0, 0, 0))
+    draw = ImageDraw.Draw(layer)
+    y += 30
+    rows = t['hero_chips']
+    bounds = [draw.textbbox((0, 0), label, font=HERO_CHIP) for label in rows]
+    text_w = max(b[2] - b[0] for b in bounds)
+    row_h = 68
+    gap = 12
+    pad = 26
+    icon_r = 15
+    icon_gap = 18
+    row_w = pad + icon_r * 2 + icon_gap + text_w + pad
+    for label, b in zip(rows, bounds):
+        draw.rounded_rectangle(
+            (56, y, 56 + row_w, y + row_h),
+            radius=18,
+            fill=(255, 255, 255, 28),
+            outline=(255, 255, 255, 80),
+        )
+        cx = 56 + pad + icon_r
+        cy = y + row_h // 2
+        draw.ellipse((cx - icon_r, cy - icon_r, cx + icon_r, cy + icon_r), fill=BRAND)
+        draw.line(
+            [(cx - 7, cy), (cx - 2, cy + 6), (cx + 8, cy - 7)],
+            fill=(255, 255, 255, 255),
+            width=4,
+            joint='curve',
+        )
+        text_x = 56 + pad + icon_r * 2 + icon_gap - b[0]
+        text_y = y + (row_h - (b[3] - b[1])) / 2 - b[1]
+        draw.text((text_x, text_y), label, font=HERO_CHIP, fill=TEXT)
+        y += row_h + gap
+    canvas = Image.alpha_composite(canvas, layer)
     paste_keyboard(canvas, t['hero_kb'])
     return canvas
 
