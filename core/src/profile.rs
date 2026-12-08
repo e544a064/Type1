@@ -5,7 +5,7 @@
 
 use std::sync::OnceLock;
 
-use crate::correction::{Corrector, Suggestion};
+use crate::correction::{Corrector, SuggestContext, Suggestion};
 use crate::language::{self, Language};
 use crate::layout::{self, Layout};
 use crate::personal::PersonalLexicon;
@@ -146,6 +146,15 @@ impl Profile {
 		personal: &PersonalLexicon,
 	) -> Suggestion {
 		self.corrector().suggest_with_personal(typed, personal)
+	}
+
+	pub fn suggest_with_context(
+		&self,
+		typed: &str,
+		personal: &PersonalLexicon,
+		context: &SuggestContext,
+	) -> Suggestion {
+		self.corrector().suggest_with_context(typed, personal, context)
 	}
 
 	/// Correction candidates for one token, with no typing state behind them.

@@ -19,6 +19,9 @@ class AboutActivity : SettingsPageActivity() {
 		findViewById<TextView>(R.id.licenseWordfreq).setOnClickListener {
 			showLicense(R.string.settings_license_wordfreq, R.raw.license_wordfreq)
 		}
+		findViewById<TextView>(R.id.licenseContext).setOnClickListener {
+			showLicense(R.string.settings_license_context, R.raw.license_context)
+		}
 		findViewById<TextView>(R.id.licenseKoreanConjugations).setOnClickListener {
 			showLicense(
 				R.string.settings_license_korean_conjugations,

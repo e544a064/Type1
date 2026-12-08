@@ -9,6 +9,7 @@ use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
+use crate::context::{self, BigramModel};
 use crate::dictionary::{self, Word};
 use crate::hangul;
 use crate::language::{ElisionStyle, Language};
@@ -104,6 +105,11 @@ const CONTRACTION_LOG_FREQ: f32 = 8.0;
 /// Frequency used for a contraction key that the lexicon does not store at all
 /// and whose apostrophe surface is also absent.
 const CONTRACTION_FALLBACK_LOG_FREQ: f32 = 3.0;
+/// Weight of the sentence-context log-probability in candidate ranking.
+const CONTEXT_WEIGHT: f32 = 0.6;
+/// Log-probability used when the context row exists but the candidate is not a
+/// listed continuation.
+const CONTEXT_FLOOR: f32 = -5.541;
 /// A contraction alias is more likely than the bare key that produced it
 /// (`dont` is usually a misspelling of `don't`). The bonus applies after the
 /// ordinary candidate has been scored, so a genuinely closer word still wins.
@@ -138,6 +144,8 @@ pub struct Candidate {
 	pub span: u32,
 	/// Largest single per-unit cost in the alignment.
 	pub max_step: f32,
+	/// Sentence-context bonus added after generation (0 when unused).
+	pub context_bonus: f32,
 }
 
 impl Candidate {
@@ -148,7 +156,7 @@ impl Candidate {
 	fn apply_belief(&self) -> f32 {
 		let rate = self.cost / self.span.max(1) as f32;
 		let far_step = (self.max_step - NEIGHBOUR_COST).max(0.0);
-		self.prior - RATE_WEIGHT * rate - STEP_WEIGHT * far_step
+		self.prior - RATE_WEIGHT * rate - STEP_WEIGHT * far_step + self.context_bonus
 	}
 
 	pub fn rate(&self) -> f32 {
@@ -173,6 +181,7 @@ impl Candidate {
 			cost,
 			span,
 			max_step,
+			context_bonus: 0.0,
 		}
 	}
 
@@ -194,6 +203,7 @@ impl Candidate {
 			cost,
 			span,
 			max_step,
+			context_bonus: 0.0,
 		}
 	}
 
@@ -215,6 +225,7 @@ impl Candidate {
 			cost,
 			span,
 			max_step,
+			context_bonus: 0.0,
 		}
 	}
 }
@@ -241,6 +252,17 @@ impl Suggestion {
 			apply: false,
 		}
 	}
+}
+
+/// Sentence context used to rerank the generated candidates.
+#[derive(Default)]
+pub struct SuggestContext<'a> {
+	/// Words before the current one, oldest first.
+	pub previous: &'a [String],
+	pub sentence_start: bool,
+	/// Let the context prior influence automatic replacement as well as the
+	/// suggestion order. Off until the confidence thresholds are tuned.
+	pub rerank_apply: bool,
 }
 
 fn char_index(byte: u8) -> usize {
@@ -303,6 +325,8 @@ pub struct Corrector {
 	languages: Vec<&'static Language>,
 	hangul_languages: Vec<&'static Language>,
 	elisions: bool,
+	/// Bigram model of the first active language that has one.
+	context_model: Option<&'static BigramModel>,
 	/// Korean words grouped by decomposed jamo length, built on first use.
 	hangul_index: OnceLock<HangulIndex>,
 }
@@ -338,6 +362,10 @@ impl Corrector {
 		} else {
 			Vec::new()
 		};
+		let context_model = profile
+		. languages
+		. iter()
+		. find_map(|language| context::for_language(language.id));
 		Corrector {
 			costs,
 			hangul,
@@ -350,6 +378,7 @@ impl Corrector {
 				. iter()
 				. any(|language| language.elisions.is_some())
 			),
+			context_model,
 			hangul_index: OnceLock::new(),
 		}
 	}
@@ -1479,6 +1508,32 @@ impl Corrector {
 		}
 	}
 
+	/// Add the word-bigram prior to each candidate. Missing rows back off to the
+	/// unigram model; a known row penalises candidates that are not continuations.
+	fn apply_context(&self, list: &mut [Candidate], context: &SuggestContext) {
+		let Some(model) = self.context_model else {
+			return;
+		};
+		let key = if let Some(word) = context.previous.last() {
+			context::hash_word(word)
+		} else if context.sentence_start {
+			context::start_hash()
+		} else {
+			return;
+		};
+		let known = model.has_context(key);
+		for candidate in list {
+			let probability = model.probability(key, context::hash_word(&candidate.text));
+			let bonus = match probability {
+				Some(value) => (value as f32 / 255.0).ln(),
+				None if known => CONTEXT_FLOOR,
+				None => continue,
+			} * CONTEXT_WEIGHT;
+			candidate.context_bonus = bonus;
+			candidate.score += bonus;
+		}
+	}
+
 	/// Candidates for the strip plus the auto-apply decision. Known words are
 	/// kept unless a near-key candidate is much more likely; unknown words always
 	/// get the best near-key interpretation, even when every letter is wrong.
@@ -1493,6 +1548,16 @@ impl Corrector {
 		&self,
 		typed: &str,
 		personal: &PersonalLexicon,
+	) -> Suggestion {
+		self.suggest_with_context(typed, personal, &SuggestContext::default())
+	}
+
+	/// Same as [`Self::suggest_with_personal`], with sentence context.
+	pub fn suggest_with_context(
+		&self,
+		typed: &str,
+		personal: &PersonalLexicon,
+		context: &SuggestContext,
 	) -> Suggestion {
 		let lower = typed.to_lowercase();
 		// Korean needs the decomposed jamo for both the length gate and every
@@ -1599,6 +1664,9 @@ impl Corrector {
 		}
 
 		let mut list: Vec<Candidate> = into_candidate_list(found);
+		if context.rerank_apply {
+			self.apply_context(&mut list, context);
+		}
 		let best_tier2 = (
 			list
 			. iter()
@@ -1714,6 +1782,13 @@ impl Corrector {
 			// Generated forms may be offered, but they do not replace a word the
 			// dictionary already knows.
 			apply = false;
+		}
+		// Context only reorders suggestions by default. Automatic replacement has
+		// to prove itself against the false-correction rate before it may use
+		// the bigram prior.
+		if !context.rerank_apply && !apply {
+			self.apply_context(&mut list, context);
+			sort_candidates(&mut list);
 		}
 		Suggestion {
 			candidates: list,

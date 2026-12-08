@@ -4,7 +4,7 @@
 use std::collections::VecDeque;
 
 use crate::action::{Action, ImeActionKind};
-use crate::correction::Suggestion;
+use crate::correction::{SuggestContext, Suggestion};
 use crate::hangul;
 use crate::json;
 use crate::layout::{Letter, Page, ShiftState, STRIP_DIGITS};
@@ -149,6 +149,8 @@ pub struct Engine {
 	at_start: bool,
 	/// True when the current word began at the start of a sentence.
 	word_starts_sentence: bool,
+	/// Up to two words committed before the current word in this sentence.
+	context_words: Vec<String>,
 	last_char: Option<char>,
 	/// Letters (and inner apostrophes) committed since the last boundary.
 	word: String,
@@ -197,6 +199,7 @@ impl Engine {
 			caps: CapsMode::Sentences,
 			at_start: true,
 			word_starts_sentence: true,
+			context_words: Vec::new(),
 			last_char: None,
 			word: String::new(),
 			jamo: Vec::new(),
@@ -285,6 +288,20 @@ impl Engine {
 		}
 	}
 
+	fn remember_context_word(&mut self, word: &str, boundary: &str) {
+		if matches!(boundary, "." | "!" | "?" | "…" | "\n" | "\r") {
+			self.context_words.clear();
+			return;
+		}
+		if word.is_empty() {
+			return;
+		}
+		self.context_words.push(word.to_string());
+		if self.context_words.len() > 2 {
+			self.context_words.remove(0);
+		}
+	}
+
 	fn remembered_typed(&self, visible: &str) -> Option<&str> {
 		if self.suggestions_enabled {
 			self.correction_memory.lookup(visible)
@@ -297,6 +314,7 @@ impl Engine {
 		self.shift = ShiftState::Off;
 		self.at_start = true;
 		self.word_starts_sentence = true;
+		self.context_words.clear();
 		self.last_char = None;
 		self.word.clear();
 		self.jamo.clear();
@@ -410,6 +428,16 @@ impl Engine {
 		let next_word = next_word_skip(after, suffix.chars().count());
 		let total = prefix.chars().count() + suffix.chars().count();
 		let sentence_start = starts_sentence(before);
+		let previous = if sentence_start {
+			Vec::new()
+		} else {
+			let before_word = before.strip_suffix(&prefix).unwrap_or(before);
+			previous_words(before_word)
+		};
+		if previous != self.context_words {
+			self.context_words = previous;
+			self.suggestion_cache = None;
+		}
 		self.word.clear();
 		self.word.push_str(&prefix);
 		if self.profile.hangul() {
@@ -667,6 +695,7 @@ impl Engine {
 	fn finish_word(&mut self, boundary: &str, space_before: bool) -> Vec<Action> {
 		debug_assert!(!boundary.is_empty());
 		let mut out = Vec::new();
+		let typed_word = self.word.clone();
 		// French typography never puts a space before a comma or a period.
 		// Remove one that is already there (including the space a suggestion
 		// added automatically) before committing the punctuation.
@@ -692,6 +721,10 @@ impl Engine {
 			self.try_correction()
 		} else {
 			None
+		};
+		let visible_word = match &correction {
+			Some((corrected, _)) => corrected.clone(),
+			None => typed_word,
 		};
 		if let Some((corrected, alternatives)) = correction {
 			let original = std::mem::take(&mut self.word);
@@ -728,6 +761,7 @@ impl Engine {
 		} else {
 			self.commit_boundary(&mut out, boundary, leading_space);
 		}
+		self.remember_context_word(&visible_word, boundary);
 		self.word.clear();
 		self.jamo.clear();
 		self.suggestion_word = None;
@@ -820,7 +854,15 @@ impl Engine {
 				return suggestion.clone();
 			}
 		}
-		let suggestion = self.profile.suggest_with_personal(typed, &self.personal);
+		let suggestion = self.profile.suggest_with_context(
+			typed,
+			&self.personal,
+			&SuggestContext {
+				previous: &self.context_words,
+				sentence_start: self.word_starts_sentence,
+				rerank_apply: false,
+			},
+		);
 		self.suggestion_cache = Some((typed.to_string(), suggestion.clone()));
 		suggestion
 	}
@@ -1349,6 +1391,29 @@ fn trailing_word(text: &str) -> String {
 	);
 	chars.reverse();
 	chars.into_iter().collect()
+}
+
+/// The last two words before the current one, oldest first.
+fn previous_words(text: &str) -> Vec<String> {
+	let mut words: Vec<String> = Vec::new();
+	let mut current = String::new();
+	for character in text.chars() {
+		if is_word_char(character) {
+			current.push(character);
+		} else if !current.is_empty() {
+			words.push(std::mem::take(&mut current));
+			if words.len() > 2 {
+				words.remove(0);
+			}
+		}
+	}
+	if !current.is_empty() {
+		words.push(current);
+		if words.len() > 2 {
+			words.remove(0);
+		}
+	}
+	words
 }
 
 /// Word-starting characters after the caret.

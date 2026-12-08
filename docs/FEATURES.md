@@ -106,6 +106,9 @@ Baseline of what mainstream Android keyboards offer, and where Type1 stands.
       elisions with a mistyped clitic (`vqjmd` → `t'aime`), two-key slips
       (`bknjpur` → `bonjour`), spelling variants (`commant` → `comment`) and
       a last-resort closest-word suggestion (`bodjmur` → `bonjour`)
+- [x] Sentence-context bigram reranking for English, French, Spanish and
+      Italian suggestion order, using the previous word; automatic replacement
+      still uses the context-free confidence model
 - [x] Re-suggest corrections when the caret moves back into an existing word
 - [x] Full-word suggestions and replacement when typing inside a word
 - [ ] Next-word prediction
@@ -175,3 +178,4 @@ Baseline of what mainstream Android keyboards offer, and where Type1 stands.
 - [x] Predictive back gestures in the setup and profiles activities
 - [ ] Physical keyboard passthrough
 - [x] Settings hub: setup, profiles, behaviour, appearance and about pages
+

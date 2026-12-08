@@ -115,6 +115,9 @@ strip and release on the letter you want.
   word, the most frequent such word is offered (`geqnvx` → `beauté`,
   `vqjmd` → `t'aime`, `bknjpur` → `bonjour`). One-key candidates always rank
   first: `emps` shows `temps` before the two-key `elle`.
+- Sentence-context bigram reranking (English, French, Spanish and Italian) can
+  lift an ambiguous correction using the previous word. It reorders suggestions
+  only; automatic replacement still uses the context-free confidence model.
 - One-letter spelling variants are considered even when the letter is far from
   the key pressed: `commant` offers `comment` (frequency) and `collant`
   (two-key slip), both in the strip.
@@ -266,9 +269,10 @@ letter band with three rows. At the default 48 dp row height it is about
 - letter order, row indices and utility weights in `core/src/layout.rs`,
 - the active languages and layout in `core/src/profile.rs`,
 - `MIN_SCORE`, `RATE_WEIGHT`, `STEP_WEIGHT`, `KNOWN_KEEP_BONUS`,
-  `APPLY_POSTERIOR`, `APPLY_RATIO` and `TIER1_FALLBACK_MARGIN` in
-  `core/src/correction.rs`,
-- the dictionaries in `core/data/` (see `core/data/NOTICE.md`).
+  `APPLY_POSTERIOR`, `APPLY_RATIO`, `TIER1_FALLBACK_MARGIN` and
+  `CONTEXT_WEIGHT` in `core/src/correction.rs`,
+- the dictionaries and context models in `core/data/` (see
+  `core/data/NOTICE.md`).
 
 ## Repository layout
 
@@ -352,6 +356,7 @@ scripts/build-korean-dictionary.py  regenerate core/data/ko.tsv from wordfreq
 scripts/build-korean-conjugations.py  generate core/data/ko_conj.tsv
 scripts/build-korean-dialogue-corpus.py  rebuild the Korean daily-life fixture
 scripts/build-daily-corpora.py  rebuild the English/Spanish/French/Italian fixtures
+scripts/build-context-models.py  rebuild the compact context bigram models
 scripts/korean_sequences.tsv  ending sequences for the conjugation generator
 scripts/export-wordfreq.py  export the full English wordfreq list
 scripts/make-store-screenshots.py  compose the Fastlane screenshots from captures

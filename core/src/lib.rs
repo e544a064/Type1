@@ -8,6 +8,7 @@
 //! stays untouched.
 
 pub mod action;
+pub mod context;
 pub mod correction;
 pub mod dictionary;
 pub mod engine;

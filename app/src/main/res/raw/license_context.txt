@@ -1,0 +1,30 @@
+Context bigram models
+=====================
+
+The keyboard ships compact word-bigram models for English, French, Spanish
+and Italian. They are derived from the daily sentence fixtures used by the
+correction tests.
+
+Tatoeba
+-------
+English, French, Spanish and Italian sentence exports.
+Licence: Creative Commons Attribution 2.0 France (CC BY 2.0 FR)
+https://tatoeba.org/en/downloads
+
+English AAC sentences
+---------------------
+Vertanen, Keith (2025), Multilingual Datasets for Augmentative and
+Alternative Communication (AAC).
+Licence: Creative Commons Attribution 4.0 International (CC BY 4.0)
+https://zenodo.org/records/23565608
+
+Only the 90% training split is used for the model. The held-out sentences are
+used by the evaluation example. The model files contain no sentence text: they
+store 64-bit word hashes and 8-bit quantised probabilities only.
+
+Regenerate them with:
+
+    python scripts/build-context-models.py
+
+The generated models remain under the licences of their sources and are not
+relicensed as GPL-3.0.
