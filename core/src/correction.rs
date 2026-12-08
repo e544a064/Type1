@@ -1363,7 +1363,14 @@ impl Corrector {
 			Personal,
 			self.add_personal_candidates(typed_units, personal, &mut found)
 		);
-		if !self.hangul && length >= 2 {
+		// A known word can still be a multi-typo elision (`hh` -> `n'y`), but
+		// that is only plausible for short words. Long known words would pay a
+		// full clitic scan for nothing.
+		if (
+			!self.hangul
+			&& length >= 2
+			&& (!is_known || length <= 4)
+		) {
 			phase!(
 				AggressiveElisions,
 				self.add_aggressive_elisions(&folded, length, &mut found)
