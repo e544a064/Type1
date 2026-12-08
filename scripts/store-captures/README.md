@@ -125,3 +125,5 @@ python scripts/make-store-screenshots.py
 ```
 
 This rewrites `fastlane/metadata/android/{en-US,fr-FR}/images/phoneScreenshots/`.
+The composed layout, palette, type scale and shot map are specified in
+[`docs/STORE_SCREENSHOTS.md`](../../docs/STORE_SCREENSHOTS.md).

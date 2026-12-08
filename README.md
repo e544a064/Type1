@@ -356,6 +356,7 @@ scripts/store-captures/    raw emulator captures and the capture notes
 tools/jni-smoke/          JVM smoke test for the JNI contract (no device)
 .github/workflows/release.yml  tag-triggered signed APK release
 docs/AUTOCORRECT.md       correction, ranking and auto-apply specification
+docs/STORE_SCREENSHOTS.md  store screenshot dimensions, tokens and shot map
 docs/type1-keyboard.png   keyboard screenshot used above
 docs/FDROID.md            F-Droid submission checklist and notes
 fastlane/metadata/android/  F-Droid/store descriptions, icon and screenshots

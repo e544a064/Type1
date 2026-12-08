@@ -8,8 +8,10 @@ sentence cards and the layout around them are drawn here. Run from anywhere:
 
 It reads `scripts/store-captures/` (see the README there for how the captures
 were taken) and rewrites the seven screenshots in both Fastlane locales.
-Requires Pillow and the Segoe UI + Malgun Gothic fonts; on another OS set
-TYPE1_STORE_FONTS to a directory containing those files.
+The layout rules and design tokens are documented in
+`docs/STORE_SCREENSHOTS.md`. Requires Pillow and the Segoe UI + Malgun Gothic
+fonts; on another OS set TYPE1_STORE_FONTS to a directory containing those
+files.
 """
 
 import os
