@@ -5,6 +5,7 @@
 //! the physical keys, `P(intended)` from the word frequency.
 
 use std::borrow::Cow;
+use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
@@ -722,7 +723,7 @@ impl Corrector {
 			}
 		}
 
-		let mut list: Vec<Candidate> = found.into_values().collect();
+		let mut list: Vec<Candidate> = into_candidate_list(found);
 		sort_candidates(&mut list);
 		list.truncate(MAX_RESULTS);
 		list
@@ -1275,7 +1276,7 @@ impl Corrector {
 			self.add_contractions(&lower, &mut found);
 		}
 
-		let mut list: Vec<Candidate> = found.into_values().collect();
+		let mut list: Vec<Candidate> = into_candidate_list(found);
 		let best_tier2 = (
 			list
 			. iter()
@@ -1838,25 +1839,46 @@ fn shortest_remainder(style: ElisionStyle, clitic: &str) -> usize {
 	}
 }
 
-fn insert(found: &mut HashMap<String, Candidate>, candidate: Candidate) {
-	match found.get(&candidate.text) {
-		Some(existing) if (
-			existing.tier < candidate.tier
-			|| (
-				existing.tier == candidate.tier
-				&& (
-					existing.score > candidate.score
-					|| (
-						existing.score == candidate.score
-						&& (!existing.generated || candidate.generated)
+fn insert(found: &mut HashMap<String, Candidate>, mut candidate: Candidate) {
+	// The key owns the text while candidates are accumulated; the value's
+	// `text` is restored by `into_candidate_list`. This keeps insertion free
+	// of a String clone for every matched word.
+	let text = std::mem::take(&mut candidate.text);
+	match found.entry(text) {
+		Entry::Occupied(mut entry) => {
+			let existing = entry.get();
+			let keep_existing = (
+				existing.tier < candidate.tier
+				|| (
+					existing.tier == candidate.tier
+					&& (
+						existing.score > candidate.score
+						|| (
+							existing.score == candidate.score
+							&& (!existing.generated || candidate.generated)
+						)
 					)
 				)
-			)
-		) => {}
-		_ => {
-			found.insert(candidate.text.clone(), candidate);
+			);
+			if !keep_existing {
+				entry.insert(candidate);
+			}
+		}
+		Entry::Vacant(entry) => {
+			entry.insert(candidate);
 		}
 	}
+}
+
+/// Restore the text that [`insert`] moved into the map key.
+fn into_candidate_list(found: HashMap<String, Candidate>) -> Vec<Candidate> {
+	found
+	. into_iter()
+	. map(|(text, mut candidate)| {
+		candidate.text = text;
+		candidate
+	})
+	. collect()
 }
 
 /// Generated conjugations stay behind attested candidates during list building
