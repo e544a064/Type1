@@ -574,7 +574,9 @@ impl Corrector {
 		if lower.chars().count() < 2 || lower.contains('\'') || self.exact(&lower).is_some() {
 			return Vec::new();
 		}
-		self.candidates_inner(&lower)
+		let typed_units = self.units(&lower);
+		let folded = if self.hangul { String::new() } else { fold(&lower) };
+		self.candidates_inner(&lower, &typed_units, &folded)
 	}
 
 	fn add_elisions(
@@ -668,15 +670,18 @@ impl Corrector {
 			}
 		}
 	}
-	fn candidates_inner(&self, lower: &str) -> Vec<Candidate> {
-		let typed_units = self.units(lower);
+	fn candidates_inner(
+		&self,
+		lower: &str,
+		typed_units: &[u8],
+		folded_typed: &str,
+	) -> Vec<Candidate> {
 		debug_assert!(!typed_units.is_empty() && !lower.contains('\''));
 		let mut found: HashMap<String, Candidate> = HashMap::new();
 
 		if !self.hangul {
 			// Missing accents only (`ecole` -> `école`).
-			let folded_typed = fold(lower);
-			if let Some(word) = self.folded(&folded_typed) {
+			if let Some(word) = self.folded(folded_typed) {
 				let cost = 0.25;
 				insert(
 					&mut found,
@@ -842,8 +847,7 @@ impl Corrector {
 
 	/// Very last resort: the same-length dictionary word with the smallest
 	/// weighted edit distance. Only used when no tier-1/2 candidate exists.
-	fn last_resort_candidates(&self, lower: &str) -> Vec<Candidate> {
-		let typed_units = self.units(lower);
+	fn last_resort_candidates(&self, typed_units: &[u8]) -> Vec<Candidate> {
 		let length = typed_units.len();
 		if length < LAST_RESORT_MIN_LEN {
 			return Vec::new();
@@ -854,7 +858,7 @@ impl Corrector {
 		let mut matches: Vec<(&dictionary::Word, Match)> = Vec::new();
 		for word in self.words_of_units_len(length) {
 			let word_units = self.word_units(word);
-			let Some(distance) = self.distance_match(&typed_units, &word_units, max) else {
+			let Some(distance) = self.distance_match(typed_units, &word_units, max) else {
 				continue;
 			};
 			if distance.cost < best {
@@ -940,8 +944,7 @@ impl Corrector {
 	/// only this small set keeps the wider far-edit fallback cheap. The scored
 	/// candidate still uses the same distance, frequency and tier rules as any
 	/// other word.
-	fn add_alias_candidates(&self, lower: &str, found: &mut HashMap<String, Candidate>) {
-		let typed_units = self.units(lower);
+	fn add_alias_candidates(&self, typed_units: &[u8], found: &mut HashMap<String, Candidate>) {
 		let mut seen: HashSet<&str> = HashSet::new();
 		for language in &self.languages {
 			let language = *language;
@@ -980,7 +983,7 @@ impl Corrector {
 					}
 				};
 				let word_units = self.word_units(word);
-				let Some(distance) = self.distance_match(&typed_units, &word_units, FUZZY_COST) else {
+				let Some(distance) = self.distance_match(typed_units, &word_units, FUZZY_COST) else {
 					continue;
 				};
 				if distance.cost == 0.0 {
@@ -1061,24 +1064,23 @@ impl Corrector {
 	/// candidate flag prevents automatic replacement.
 	fn add_personal_candidates(
 		&self,
-		lower: &str,
+		typed_units: &[u8],
 		personal: &PersonalLexicon,
 		found: &mut HashMap<String, Candidate>,
 	) {
 		if personal.is_empty() {
 			return;
 		}
-		let typed_units = self.units(lower);
 		for word in personal.words() {
 			if !word.matches(&self.languages) {
 				continue;
 			}
 			let word_units = self.units(word.text());
-			if word_units == typed_units {
+			if word_units.as_slice() == typed_units {
 				continue;
 			}
 			let Some((distance, tier)) = self.candidate_distance(
-				&typed_units,
+				typed_units,
 				&word_units,
 			) else {
 				continue;
@@ -1100,12 +1102,11 @@ impl Corrector {
 	/// Words where every typed unit is one or two keys away from the intended
 	/// one, ranked by frequency. This is the narrow-keyboard rescue: an input can
 	/// be complete nonsense and still point at a common word.
-	fn add_neighbour_candidates(&self, lower: &str, found: &mut HashMap<String, Candidate>) {
-		let typed_units = self.units(lower);
+	fn add_neighbour_candidates(&self, typed_units: &[u8], found: &mut HashMap<String, Candidate>) {
 		for word in self.words_of_units_len(typed_units.len()) {
 			let word_units = self.word_units(word);
 			let Some((distance, tier)) =
-				self.candidate_distance(&typed_units, &word_units)
+				self.candidate_distance(typed_units, &word_units)
 			else {
 				continue;
 			};
@@ -1124,11 +1125,15 @@ impl Corrector {
 
 	/// Elisions whose clitic and remainder are both key slips, with the apostrophe
 	/// missing: `vqjmd` -> `t'aime`.
-	fn add_aggressive_elisions(&self, lower: &str, found: &mut HashMap<String, Candidate>) {
+	fn add_aggressive_elisions(
+		&self,
+		folded: &str,
+		typed_len: usize,
+		found: &mut HashMap<String, Candidate>,
+	) {
 		if !self.elisions {
 			return;
 		}
-		let folded = fold(lower);
 		let bytes = folded.as_bytes();
 
 		for (language, style) in (
@@ -1188,7 +1193,7 @@ impl Corrector {
 						penalty + cost,
 						tier,
 						max_step,
-						lower.chars().count(),
+						typed_len,
 					);
 				}
 			}
@@ -1211,8 +1216,11 @@ impl Corrector {
 		personal: &PersonalLexicon,
 	) -> Suggestion {
 		let lower = typed.to_lowercase();
+		// Korean needs the decomposed jamo for both the length gate and every
+		// scan below. Compute them once and borrow them for the whole token.
+		let hangul_units = if self.hangul { self.units(&lower) } else { Vec::new() };
 		let length = if self.hangul {
-			self.units(&lower).len()
+			hangul_units.len()
 		} else {
 			lower.chars().count()
 		};
@@ -1226,8 +1234,14 @@ impl Corrector {
 			return Suggestion::empty();
 		}
 
+		let folded = fold(&lower);
+		let typed_units: &[u8] = if self.hangul {
+			&hangul_units
+		} else {
+			folded.as_bytes()
+		};
 		let dictionary_known = self.exact(&lower);
-		let personal_known = personal.exact(&fold(&lower), &self.languages);
+		let personal_known = personal.exact(&folded, &self.languages);
 		let personal_exact = personal_known.is_some();
 		let mut known_texts: Vec<&str> = Vec::new();
 		let mut found: HashMap<String, Candidate> = HashMap::new();
@@ -1254,7 +1268,7 @@ impl Corrector {
 		let is_known = !known_texts.is_empty();
 
 		if !is_known {
-			for candidate in self.candidates_inner(&lower) {
+			for candidate in self.candidates_inner(&lower, typed_units, &folded) {
 				insert(&mut found, candidate);
 			}
 		} else if !self.hangul {
@@ -1264,13 +1278,13 @@ impl Corrector {
 			// the fuzzy remainder path available for suggestions.
 			self.add_elisions(&lower, &mut found, true);
 		}
-		self.add_neighbour_candidates(&lower, &mut found);
+		self.add_neighbour_candidates(typed_units, &mut found);
 		if !self.hangul {
-			self.add_alias_candidates(&lower, &mut found);
+			self.add_alias_candidates(typed_units, &mut found);
 		}
-		self.add_personal_candidates(&lower, personal, &mut found);
+		self.add_personal_candidates(typed_units, personal, &mut found);
 		if !self.hangul && length >= 2 {
-			self.add_aggressive_elisions(&lower, &mut found);
+			self.add_aggressive_elisions(&folded, length, &mut found);
 		}
 		if !self.hangul {
 			self.add_contractions(&lower, &mut found);
@@ -1293,7 +1307,7 @@ impl Corrector {
 		}
 		sort_candidates(&mut list);
 		if list.is_empty() {
-			list = self.last_resort_candidates(&lower);
+			list = self.last_resort_candidates(typed_units);
 		}
 
 		if list.is_empty() {
