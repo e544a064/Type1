@@ -250,6 +250,7 @@ class KeyboardView(
 	private data class Colors(
 		val key: Int,
 		val pressed: Int,
+		val stripKey: Int,
 		val secondary: Int,
 		val utility: Int,
 		val utilityPressed: Int,
@@ -264,6 +265,7 @@ class KeyboardView(
 		return Colors(
 			key = palette.key,
 			pressed = palette.keyPressed,
+			stripKey = palette.stripKey,
 			secondary = palette.secondary,
 			utility = palette.utility,
 			utilityPressed = palette.utilityPressed,
@@ -1388,7 +1390,7 @@ class KeyboardView(
 		keyPaint.color = when {
 			pressed -> colors.pressed
 			key.active -> colors.pressed
-			else -> colors.key
+			else -> colors.stripKey
 		}
 		canvas.drawRoundRect(rect, corner, corner, keyPaint)
 		// Shift once highlights the arrow; caps lock adds a bar under it.
