@@ -266,6 +266,33 @@ struct JamoKey {
 	y: f32,
 }
 
+/// One jamo-length bucket: the words plus their packed jamo sequences in a
+/// flat arena. `offsets[i]..offsets[i + 1]` is word `i`'s slice.
+#[derive(Debug)]
+struct HangulBucket {
+	words: Vec<&'static Word>,
+	units: Vec<u8>,
+	offsets: Vec<u32>,
+}
+
+impl HangulBucket {
+	fn new() -> Self {
+		HangulBucket {
+			words: Vec::new(),
+			units: Vec::new(),
+			offsets: vec![0],
+		}
+	}
+}
+
+/// Korean dictionary indexed by decomposed jamo length, built on first use.
+/// Retaining the decomposition costs about 9 MiB for the shipped dictionary but
+/// avoids decomposing every candidate word again in each scan.
+#[derive(Debug, Default)]
+struct HangulIndex {
+	buckets: Vec<HangulBucket>,
+}
+
 /// Correction model for one keyboard profile: its key geometry and all of its
 /// language dictionaries.
 #[derive(Debug)]
@@ -274,9 +301,10 @@ pub struct Corrector {
 	hangul: bool,
 	async_loading: bool,
 	languages: Vec<&'static Language>,
+	hangul_languages: Vec<&'static Language>,
 	elisions: bool,
 	/// Korean words grouped by decomposed jamo length, built on first use.
-	hangul_words: OnceLock<Vec<Vec<&'static Word>>>,
+	hangul_index: OnceLock<HangulIndex>,
 }
 
 impl Corrector {
@@ -300,18 +328,29 @@ impl Corrector {
 		} else {
 			cost_table(profile.layout.letters)
 		};
+		let hangul_languages = if hangul {
+			profile
+			. languages
+			. iter()
+			. copied()
+			. filter(|language| language.script == Script::Hangul)
+			. collect()
+		} else {
+			Vec::new()
+		};
 		Corrector {
 			costs,
 			hangul,
 			async_loading: profile.async_loading(),
 			languages: profile.languages.clone(),
+			hangul_languages,
 			elisions: (
 				profile
 				. languages
 				. iter()
 				. any(|language| language.elisions.is_some())
 			),
-			hangul_words: OnceLock::new(),
+			hangul_index: OnceLock::new(),
 		}
 	}
 
@@ -335,45 +374,59 @@ impl Corrector {
 		}
 	}
 
+	fn hangul_index(&self) -> &HangulIndex {
+		self.hangul_index.get_or_init(|| {
+			let mut index = HangulIndex::default();
+			for language in &self.hangul_languages {
+				let words = if self.async_loading {
+					language.dictionary.words_ready()
+				} else {
+					language.dictionary.words()
+				};
+				for word in words {
+					let jamo = hangul::decompose_keystrokes(word.text);
+					let length = jamo.len();
+					if index.buckets.len() <= length {
+						index.buckets.resize_with(length + 1, HangulBucket::new);
+					}
+					let bucket = &mut index.buckets[length];
+					bucket.words.push(word);
+					for unit in jamo {
+						bucket.units.push(jamo_unit(unit));
+					}
+					bucket.offsets.push(bucket.units.len() as u32);
+				}
+			}
+			for bucket in &mut index.buckets {
+				bucket.words.shrink_to_fit();
+				bucket.units.shrink_to_fit();
+				bucket.offsets.shrink_to_fit();
+			}
+			index
+		})
+	}
+
 	fn words_of_units_len(
 		&self,
 		length: usize,
 	) -> Box<dyn Iterator<Item = &'static Word> + '_> {
 		if self.hangul {
-			let hangul_languages: Vec<&'static Language> = (
-				self
-				. languages
-				. iter()
-				. copied()
-				. filter(|language| language.script == Script::Hangul)
-				. collect()
-			);
 			if self.async_loading && (
-				!hangul_languages
+				!self
+				. hangul_languages
 				. iter()
 				. all(|language| language.dictionary.is_ready())
 			) {
 				return Box::new(std::iter::empty());
 			}
-			let index = self.hangul_words.get_or_init(|| {
-				let mut by_len: Vec<Vec<&'static Word>> = Vec::new();
-				for language in hangul_languages {
-					let words = if self.async_loading {
-						language.dictionary.words_ready()
-					} else {
-						language.dictionary.words()
-					};
-					for word in words {
-						let len = hangul::decompose_keystrokes(word.text).len();
-						if by_len.len() <= len {
-							by_len.resize_with(len + 1, Vec::new);
-						}
-						by_len[len].push(word);
-					}
-				}
-				by_len
-			});
-			Box::new(index.get(length).into_iter().flatten().copied())
+			let index = self.hangul_index();
+			Box::new(
+				index
+				. buckets
+				. get(length)
+				. into_iter()
+				. flat_map(|bucket| bucket.words.iter().copied()),
+			)
 		} else if self.async_loading {
 			Box::new(
 				self.languages
@@ -389,6 +442,51 @@ impl Corrector {
 		}
 	}
 
+	/// Dictionary words of one unit length together with their units. Latin
+	/// words borrow the folded form; Korean words borrow the cached jamo slice.
+	fn words_with_units_of_len(
+		&self,
+		length: usize,
+	) -> Box<dyn Iterator<Item = (&'static Word, Cow<'_, [u8]>)> + '_> {
+		if self.hangul {
+			if self.async_loading && (
+				!self
+				. hangul_languages
+				. iter()
+				. all(|language| language.dictionary.is_ready())
+			) {
+				return Box::new(std::iter::empty());
+			}
+			let index = self.hangul_index();
+			let Some(bucket) = index.buckets.get(length) else {
+				return Box::new(std::iter::empty());
+			};
+			let words = &bucket.words;
+			let units = &bucket.units;
+			let offsets = &bucket.offsets;
+			Box::new((0..words.len()).map(move |index| {
+				let start = offsets[index] as usize;
+				let end = offsets[index + 1] as usize;
+				(words[index], Cow::Borrowed(&units[start..end]))
+			}))
+		} else if self.async_loading {
+			Box::new(
+				self
+				. languages
+				. iter()
+				. flat_map(move |language| language.dictionary.words_of_len_ready(length))
+				. map(|word| (word, Cow::Borrowed(word.folded.as_bytes()))),
+			)
+		} else {
+			Box::new(
+				self
+				. languages
+				. iter()
+				. flat_map(move |language| language.dictionary.words_of_len(length))
+				. map(|word| (word, Cow::Borrowed(word.folded.as_bytes()))),
+			)
+		}
+	}
 	fn exact(&self, word: &str) -> Option<&'static Word> {
 		self.languages
 		. iter()
@@ -827,7 +925,7 @@ impl Corrector {
 		let mut next_refresh = ACCUMULATION_REFRESH;
 		let mut refresh_step = ACCUMULATION_REFRESH;
 		for length in typed_len.saturating_sub(1)..=typed_len.saturating_add(1) {
-			for word in self.words_of_units_len(length) {
+			for (word, word_units) in self.words_with_units_of_len(length) {
 				let tier = word_tier(word, 1);
 				if self.hangul {
 					let prior = word.log_freq * AGGRESSIVE_WEIGHT;
@@ -835,11 +933,14 @@ impl Corrector {
 						continue;
 					}
 				}
-				let word_units = self.word_units(word);
 				if word_units.len() < 2 {
 					continue;
 				}
-				if let Some(distance) = self.distance_match(&typed_units, &word_units, MAX_COST) {
+				if let Some(distance) = self.distance_match(
+					&typed_units,
+					word_units.as_ref(),
+					MAX_COST,
+				) {
 					if distance.cost == 0.0 {
 						continue;
 					}
@@ -1001,9 +1102,12 @@ impl Corrector {
 
 		let mut best = f32::INFINITY;
 		let mut matches: Vec<(&dictionary::Word, Match)> = Vec::new();
-		for word in self.words_of_units_len(length) {
-			let word_units = self.word_units(word);
-			let Some(distance) = self.distance_match(typed_units, &word_units, max) else {
+		for (word, word_units) in self.words_with_units_of_len(length) {
+			let Some(distance) = self.distance_match(
+				typed_units,
+				word_units.as_ref(),
+				max,
+			) else {
 				continue;
 			};
 			if distance.cost < best {
@@ -1254,7 +1358,7 @@ impl Corrector {
 		}
 		let mut next_refresh = found.len().saturating_add(ACCUMULATION_REFRESH);
 		let mut refresh_step = ACCUMULATION_REFRESH;
-		for word in self.words_of_units_len(typed_units.len()) {
+		for (word, word_units) in self.words_with_units_of_len(typed_units.len()) {
 			if self.hangul {
 				let prior = word.log_freq * AGGRESSIVE_WEIGHT;
 				let generated = word.flags & dictionary::GENERATED != 0;
@@ -1266,9 +1370,8 @@ impl Corrector {
 					continue;
 				}
 			}
-			let word_units = self.word_units(word);
 			let Some((distance, tier)) =
-				self.candidate_distance(typed_units, &word_units)
+				self.candidate_distance(typed_units, word_units.as_ref())
 			else {
 				continue;
 			};
@@ -2613,6 +2716,23 @@ mod tests {
 		check_fast_paths(crate::profile::default_profile().corrector());
 		let profile = Profile::from_ids("qwerty", &["en"]).unwrap();
 		check_fast_paths(profile.corrector());
+	}
+
+	#[test]
+	fn hangul_index_units_match_word_text() {
+		let profile = Profile::from_ids("sebeolsik", &["ko"]).unwrap();
+		let corrector = profile.corrector();
+		let index = corrector.hangul_index();
+		for bucket in &index.buckets {
+			assert_eq!(bucket.words.len() + 1, bucket.offsets.len());
+			for (word, window) in bucket
+			. words
+			. iter()
+			.zip(bucket.offsets.windows(2)) {
+				let units = &bucket.units[window[0] as usize..window[1] as usize];
+				assert_eq!(units, corrector.units(word.text).as_slice(), "{}", word.text);
+			}
+		}
 	}
 
 	#[test]
