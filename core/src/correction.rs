@@ -794,6 +794,12 @@ impl Corrector {
 					peak[i] = peak[i - 2].max(TRANSPOSE_COST);
 				}
 			}
+			// The next cell can only reach back one (substitution) or two
+			// (transposition) positions. With both rows dead, every remaining
+			// cell is unreachable, so the word cannot be explained.
+			if dp[i].is_infinite() && dp[i - 1].is_infinite() {
+				return None;
+			}
 		}
 		if dp[n].is_finite() {
 			Some(Match {
