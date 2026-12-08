@@ -18,6 +18,23 @@ use crate::personal::PersonalLexicon;
 use crate::profile::Profile;
 use crate::script::Script;
 
+#[cfg(feature = "profiling")]
+macro_rules! phase {
+	($phase:ident, $body:expr) => {{
+		let started = std::time::Instant::now();
+		let value = $body;
+		crate::profiling::record(crate::profiling::Phase::$phase, started.elapsed());
+		value
+	}};
+}
+
+#[cfg(not(feature = "profiling"))]
+macro_rules! phase {
+	($phase:ident, $body:expr) => {
+		$body
+	};
+}
+
 /// Minimum score a candidate needs before it may replace the typed word.
 const MIN_SCORE: f32 = 0.5;
 const MAX_COST: f32 = 1.55;
@@ -1309,7 +1326,11 @@ impl Corrector {
 		let is_known = !known_texts.is_empty();
 
 		if !is_known {
-			for candidate in self.candidates_inner(&lower, typed_units, &folded) {
+			let candidates = phase!(
+				Candidates,
+				self.candidates_inner(&lower, typed_units, &folded)
+			);
+			for candidate in candidates {
 				insert(&mut found, candidate);
 			}
 		} else if !self.hangul {
@@ -1317,18 +1338,36 @@ impl Corrector {
 			// hide the elision that another active language can build from it.
 			// Even a known token can be a typo on a one-line keyboard, so keep
 			// the fuzzy remainder path available for suggestions.
-			self.add_elisions(&lower, &mut found, true);
+			phase!(
+				KnownElisions,
+				self.add_elisions(&lower, &mut found, true)
+			);
 		}
-		self.add_neighbour_candidates(typed_units, &mut found);
+		phase!(
+			Neighbour,
+			self.add_neighbour_candidates(typed_units, &mut found)
+		);
 		if !self.hangul {
-			self.add_alias_candidates(typed_units, &mut found);
+			phase!(
+				Alias,
+				self.add_alias_candidates(typed_units, &mut found)
+			);
 		}
-		self.add_personal_candidates(typed_units, personal, &mut found);
+		phase!(
+			Personal,
+			self.add_personal_candidates(typed_units, personal, &mut found)
+		);
 		if !self.hangul && length >= 2 {
-			self.add_aggressive_elisions(&folded, length, &mut found);
+			phase!(
+				AggressiveElisions,
+				self.add_aggressive_elisions(&folded, length, &mut found)
+			);
 		}
 		if !self.hangul {
-			self.add_contractions(&lower, &mut found);
+			phase!(
+				Contractions,
+				self.add_contractions(&lower, &mut found)
+			);
 		}
 
 		let mut list: Vec<Candidate> = into_candidate_list(found);
@@ -1348,7 +1387,10 @@ impl Corrector {
 		}
 		sort_candidates(&mut list);
 		if list.is_empty() {
-			list = self.last_resort_candidates(typed_units);
+			list = phase!(
+				LastResort,
+				self.last_resort_candidates(typed_units)
+			);
 		}
 
 		if list.is_empty() {

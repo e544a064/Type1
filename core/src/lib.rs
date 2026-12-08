@@ -20,6 +20,9 @@ pub mod personal;
 pub mod profile;
 pub mod script;
 
+#[cfg(feature = "profiling")]
+pub mod profiling;
+
 mod ffi;
 
 pub use action::{Action, ImeActionKind};
