@@ -229,9 +229,12 @@ object ThemeManager {
 			primary.h,
 		)
 
-		// Dark mode pushes every key surface as bright as white text allows;
-		// light mode mirrors it, pushing each surface as dark as black text
-		// allows. `direction` is the step away from that label-contrast edge.
+		// The letter key sits on the label-contrast edge: the brightest tone
+		// white text still reads on in dark mode, the darkest tone black text
+		// still reads on in light mode. `direction` steps the pressed and
+		// secondary surfaces away from that edge toward the background. The
+		// utility and strip tiers are handled separately below because light
+		// mode deliberately takes them past the background.
 		val direction = if (isDark) -1f else 1f
 		val keyEdge = edgeLightness(primary.h, primary.c, isDark)
 
@@ -245,15 +248,21 @@ object ThemeManager {
 		val utilityChroma = (primary.c * 1.04f).coerceAtMost(
 			if (isDark) DARK_MAX_CHROMA else LIGHT_MAX_CHROMA,
 		)
+		// Dark mode keeps the utility and strip tiers below the key surface,
+		// toward the dark background. Light mode intentionally crosses above
+		// the keyboard background instead, so the spacebar and suggestion bar
+		// read as lighter panels rather than a mirrored darker one.
+		val utilityOffset = if (isDark) DARK_UTILITY_OFFSET else LIGHT_UTILITY_OFFSET
 		val utility = ThemeColor.toColor(
-			tierLightness(keyEdge, direction * 0.03f, primary.h, utilityChroma, isDark),
+			tierLightness(keyEdge, utilityOffset, primary.h, utilityChroma, isDark),
 			utilityChroma,
 			primary.h,
 		)
 
 		val stripChroma = primary.c * 0.80f
+		val stripOffset = if (isDark) DARK_STRIP_OFFSET else LIGHT_STRIP_OFFSET
 		val suggestionStrip = ThemeColor.toColor(
-			tierLightness(keyEdge, direction * 0.15f, primary.h, stripChroma, isDark),
+			tierLightness(keyEdge, stripOffset, primary.h, stripChroma, isDark),
 			stripChroma,
 			primary.h,
 		)
@@ -444,6 +453,10 @@ object ThemeManager {
 	private const val LIGHT_MAX_CHROMA = 0.13f
 	private const val DARK_ENTER_MAX_CHROMA = 0.16f
 	private const val LIGHT_ENTER_MAX_CHROMA = 0.13f
+	private const val DARK_UTILITY_OFFSET = -0.03f
+	private const val DARK_STRIP_OFFSET = -0.15f
+	private const val LIGHT_UTILITY_OFFSET = 0.27f
+	private const val LIGHT_STRIP_OFFSET = 0.35f
 	private const val TEXT_CONTRAST = 4.55f
 	private const val MUTED_CONTRAST = 3.0f
 	private const val DARK_SETTINGS_BG = 0.18f

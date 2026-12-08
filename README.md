@@ -198,9 +198,11 @@ strip and release on the letter you want.
 - Colour themes follow Material You on Android 12+, a two-colour custom pair,
   or the foreground app's theme colour when available. Keyboard surfaces are
   tinted from the primary colour and the enter key from the second accent.
-  Dark-mode keys are as bright as white labels allow; light-mode keys mirror
-  that as dark as black labels allow. Both keyboard and settings can follow
-  system light/dark or be forced.
+  Dark-mode keys are as bright as white labels allow, with the space and
+  suggestion bars stepping down toward the dark background. Light mode keeps
+  the same label-contrast key tone but lifts those bars above the background,
+  so they read as lighter panels instead of a mirrored darker one. Both
+  keyboard and settings can follow system light/dark or be forced.
 - Shift and backspace sit at the ends of the suggestion strip; the bottom row is
   page, comma, space, period and enter. The symbols page moves `0`–`9` into the
   strip, hides the unused shift key, and keeps backspace. Long-press the period
