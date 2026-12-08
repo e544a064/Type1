@@ -467,7 +467,96 @@ impl Corrector {
 	/// Weighted Damerau-Levenshtein distance, abandoned as soon as every path is
 	/// more expensive than `max`. Operates on folded ASCII bytes or packed jamo
 	/// units, depending on the profile script.
+	///
+	/// For a Latin layout and the tighter confidence limits, at most one edit is
+	/// possible: every distinct key pair costs at least one unit, while a
+	/// transposition costs 0.6 and an insertion/deletion one. Dispatch those
+	/// cases to a linear scan.
 	fn distance_match(&self, a: &[u8], b: &[u8], max: f32) -> Option<Match> {
+		if !self.hangul && max <= MAX_COST {
+			return self.latin_distance_match(a, b, max);
+		}
+		self.distance_match_dp(a, b, max)
+	}
+
+	fn latin_distance_match(&self, a: &[u8], b: &[u8], max: f32) -> Option<Match> {
+		if a.len() > MAX_CHARS || b.len() > MAX_CHARS {
+			return None;
+		}
+		if a.len() == b.len() {
+			return self.latin_same_length_match(a, b, max);
+		}
+		if max < 1.0 || a.len().abs_diff(b.len()) != 1 {
+			return None;
+		}
+		let (longer, shorter) = if a.len() > b.len() { (a, b) } else { (b, a) };
+		let mut index = 0;
+		while index < shorter.len() && longer[index] == shorter[index] {
+			index += 1;
+		}
+		if shorter[index..] == longer[index + 1..] {
+			Some(Match {
+				cost: 1.0,
+				max_step: 1.0,
+			})
+		} else {
+			None
+		}
+	}
+
+	/// Same-length Latin match under a limit that only allows one substitution,
+	/// or one adjacent transposition.
+	fn latin_same_length_match(&self, a: &[u8], b: &[u8], limit: f32) -> Option<Match> {
+		if a.len() != b.len() || a.len() > MAX_CHARS {
+			return None;
+		}
+		let mut first = None;
+		let mut mismatches = 0;
+		for (index, (&left, &right)) in a.iter().zip(b).enumerate() {
+			if left == right {
+				continue;
+			}
+			mismatches += 1;
+			if mismatches > 2 {
+				return None;
+			}
+			if first.is_none() {
+				first = Some(index);
+			}
+		}
+		match mismatches {
+			0 => Some(Match {
+				cost: 0.0,
+				max_step: 0.0,
+			}),
+			1 => {
+				let index = first?;
+				let step = self.substitution_cost(a[index], b[index]);
+				(step <= limit).then_some(Match {
+					cost: step,
+					max_step: step,
+				})
+			}
+			2 => {
+				let index = first?;
+				if index + 1 < a.len()
+					&& a[index] == b[index + 1]
+					&& a[index + 1] == b[index]
+					&& TRANSPOSE_COST <= limit
+				{
+					Some(Match {
+						cost: TRANSPOSE_COST,
+						max_step: TRANSPOSE_COST,
+					})
+				} else {
+					None
+				}
+			}
+			_ => None,
+		}
+	}
+
+	fn distance_match_dp(&self, a: &[u8], b: &[u8], max: f32) -> Option<Match> {
 		let n = a.len();
 		let m = b.len();
 		if n.abs_diff(m) > 2 || n > MAX_CHARS || m > MAX_CHARS {
@@ -2407,5 +2496,100 @@ mod tests {
 	#[test]
 	fn garbage_has_no_candidates() {
 		assert!(candidates("xqzv").is_empty());
+	}
+
+	fn random_word(seed: &mut u64, length: usize) -> Vec<u8> {
+		(0..length)
+		. map(|_| {
+			*seed = (
+				seed
+				. wrapping_mul(6364136223846793005)
+				. wrapping_add(1442695040888963407)
+			);
+			b'a' + ((*seed >> 33) % 26) as u8
+		})
+		. collect()
+	}
+
+	fn same_match(left: Option<Match>, right: Option<Match>) -> bool {
+		match (left, right) {
+			(None, None) => true,
+			(Some(left), Some(right)) => {
+				left.cost == right.cost && left.max_step == right.max_step
+			}
+			_ => false,
+		}
+	}
+
+	fn check_fast_paths(corrector: &Corrector) {
+		let mut seed = 0x5eed_u64;
+		for length in 0..=10 {
+			for _ in 0..80 {
+				let a = random_word(&mut seed, length);
+				let b = random_word(&mut seed, length);
+				assert!(same_match(
+					corrector.distance_match(&a, &b, MAX_COST),
+					corrector.distance_match_dp(&a, &b, MAX_COST),
+				));
+
+				if length > 0 {
+					let index = (seed as usize) % length;
+					let mut substituted = a.clone();
+					substituted[index] = random_word(&mut seed, 1)[0];
+					assert!(same_match(
+						corrector.distance_match(&a, &substituted, MAX_COST),
+						corrector.distance_match_dp(&a, &substituted, MAX_COST),
+					));
+
+					let mut inserted = a.clone();
+					inserted.insert(index, random_word(&mut seed, 1)[0]);
+					assert!(same_match(
+						corrector.distance_match(&a, &inserted, MAX_COST),
+						corrector.distance_match_dp(&a, &inserted, MAX_COST),
+					));
+
+					let mut deleted = a.clone();
+					deleted.remove(index);
+					assert!(same_match(
+						corrector.distance_match(&a, &deleted, MAX_COST),
+						corrector.distance_match_dp(&a, &deleted, MAX_COST),
+					));
+				}
+				if length > 1 {
+					let index = (seed as usize) % (length - 1);
+					let mut transposed = a.clone();
+					transposed.swap(index, index + 1);
+					assert!(same_match(
+						corrector.distance_match(&a, &transposed, MAX_COST),
+						corrector.distance_match_dp(&a, &transposed, MAX_COST),
+					));
+				}
+			}
+		}
+	}
+
+	#[test]
+	fn latin_fast_paths_match_the_dp() {
+		check_fast_paths(crate::profile::default_profile().corrector());
+		let profile = Profile::from_ids("qwerty", &["en"]).unwrap();
+		check_fast_paths(profile.corrector());
+	}
+
+	#[test]
+	fn latin_key_costs_keep_two_errors_outside_the_one_edit_limits() {
+		for profile in [
+			Profile::from_ids("azerty", &["fr"]).unwrap(),
+			Profile::from_ids("qwerty", &["en"]).unwrap(),
+		] {
+			let corrector = profile.corrector();
+			for left in b'a'..=b'z' {
+				for right in b'a'..=b'z' {
+					if left != right {
+						let cost = corrector.substitution_cost(left, right);
+						assert!(cost >= 1.0, "{} -> {} cost {cost}", left as char, right as char);
+					}
+				}
+			}
+		}
 	}
 }
