@@ -694,6 +694,10 @@ impl Corrector {
 		if !self.elisions {
 			return;
 		}
+		let mut caps = TierCaps::new();
+		caps.refresh(found);
+		let mut next_refresh = found.len().saturating_add(ACCUMULATION_REFRESH);
+		let mut refresh_step = ACCUMULATION_REFRESH;
 		for (language, style) in (
 			self
 			. languages
@@ -736,6 +740,11 @@ impl Corrector {
 							APOSTROPHE_COST,
 							lower.chars().count(),
 						);
+						caps.checkpoint(
+							found,
+							&mut next_refresh,
+							&mut refresh_step,
+						);
 					}
 				}
 
@@ -748,6 +757,13 @@ impl Corrector {
 					if !elision_allowed(clitic, word, style) {
 						continue;
 					}
+					let (remainder, log_freq) = (
+						self.elision_remainder(clitic, word, language.dictionary, style)
+					);
+					let prior = log_freq * AGGRESSIVE_WEIGHT;
+					if caps.blocks_two(prior, 1, 2) {
+						continue;
+					}
 					let Some(distance) = self.distance_match(
 						folded_rest.as_bytes(),
 						word.folded.as_bytes(),
@@ -758,9 +774,6 @@ impl Corrector {
 					if distance.cost == 0.0 {
 						continue;
 					}
-					let (remainder, log_freq) = (
-						self.elision_remainder(clitic, word, language.dictionary, style)
-					);
 					let tier = self.elision_tier(language, clitic, remainder, 1, &mut base);
 					insert_elision(
 						found,
@@ -772,6 +785,7 @@ impl Corrector {
 						distance.max_step.max(APOSTROPHE_COST),
 						lower.chars().count(),
 					);
+					caps.checkpoint(found, &mut next_refresh, &mut refresh_step);
 				}
 			}
 		}
@@ -1288,6 +1302,10 @@ impl Corrector {
 			return;
 		}
 		let bytes = folded.as_bytes();
+		let mut caps = TierCaps::new();
+		caps.refresh(found);
+		let mut next_refresh = found.len().saturating_add(ACCUMULATION_REFRESH);
+		let mut refresh_step = ACCUMULATION_REFRESH;
 
 		for (language, style) in (
 			self
@@ -1316,6 +1334,13 @@ impl Corrector {
 					if !elision_allowed(clitic, word, style) {
 						continue;
 					}
+					let (remainder, log_freq) = (
+						self.elision_remainder(clitic, word, language.dictionary, style)
+					);
+					let prior = log_freq * AGGRESSIVE_WEIGHT;
+					if caps.blocks_two(prior, 1, 2) {
+						continue;
+					}
 					let Some((rest_match, rest_tier)) =
 						self.keyboard_distance(rest, word.folded.as_bytes())
 					else {
@@ -1327,9 +1352,6 @@ impl Corrector {
 						. max_step
 						. max(rest_match.max_step)
 						. max(APOSTROPHE_COST)
-					);
-					let (remainder, log_freq) = (
-						self.elision_remainder(clitic, word, language.dictionary, style)
 					);
 					let tier = self.elision_tier(
 						language,
@@ -1348,6 +1370,7 @@ impl Corrector {
 						max_step,
 						typed_len,
 					);
+					caps.checkpoint(found, &mut next_refresh, &mut refresh_step);
 				}
 			}
 		}
@@ -2093,10 +2116,8 @@ const TIER_SLOTS: usize = 5;
 /// kept set. Floors only rise as more candidates arrive, so a stale floor is
 /// still safe (it may scan more, never skip a winner).
 ///
-/// Enabled for Hangul scans only: each Korean word has to be decomposed to
-/// jamo before the distance, so skipping pays for itself. Latin distance work
-/// is already cheap, and frequency-sorting those buckets hurt cache locality
-/// in the host benchmark.
+/// Used by the Hangul scans (where each word has to be decomposed to jamo) and
+/// by the elision scans, which walk a dictionary bucket per clitic.
 #[derive(Clone, Copy)]
 struct TierCaps {
 	worst: [f32; TIER_SLOTS],
@@ -2148,6 +2169,12 @@ impl TierCaps {
 		self.ready(tier) && prior < self.worst[tier as usize]
 	}
 
+	fn blocks_two(&self, prior: f32, first: u8, second: u8) -> bool {
+		self.ready(first)
+		&& self.ready(second)
+		&& prior < self.worst[first as usize].min(self.worst[second as usize])
+	}
+
 	fn blocks_three(&self, prior: f32, first: u8, second: u8, third: u8) -> bool {
 		self.ready(first)
 		&& self.ready(second)
@@ -2157,6 +2184,19 @@ impl TierCaps {
 			. min(self.worst[second as usize])
 			. min(self.worst[third as usize])
 		)
+	}
+
+	fn checkpoint(
+		&mut self,
+		found: &HashMap<String, Candidate>,
+		next_refresh: &mut usize,
+		refresh_step: &mut usize,
+	) {
+		if found.len() >= *next_refresh {
+			self.refresh(found);
+			*next_refresh = found.len().saturating_add(*refresh_step);
+			*refresh_step = (*refresh_step).saturating_mul(2);
+		}
 	}
 }
 
