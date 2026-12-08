@@ -703,8 +703,18 @@ impl Corrector {
 
 		// Typographical and neighbouring-key errors.
 		let typed_len = typed_units.len();
+		let mut caps = TierCaps::new();
+		let mut next_refresh = ACCUMULATION_REFRESH;
+		let mut refresh_step = ACCUMULATION_REFRESH;
 		for length in typed_len.saturating_sub(1)..=typed_len.saturating_add(1) {
 			for word in self.words_of_units_len(length) {
+				let tier = word_tier(word, 1);
+				if self.hangul {
+					let prior = word.log_freq * AGGRESSIVE_WEIGHT;
+					if caps.blocks(prior, tier) {
+						continue;
+					}
+				}
 				let word_units = self.word_units(word);
 				if word_units.len() < 2 {
 					continue;
@@ -718,13 +728,22 @@ impl Corrector {
 						&mut found,
 						Candidate::from_word(
 							word,
-							word_tier(word, 1),
+							tier,
 							distance.cost + LENGTH_PENALTY * length_diff,
 							typed_units.len().max(word_units.len()) as u32,
 							distance.max_step,
 						),
 					);
+					if self.hangul && found.len() >= next_refresh {
+						caps.refresh(&found);
+						next_refresh = found.len().saturating_add(refresh_step);
+						refresh_step = refresh_step.saturating_mul(2);
+					}
 				}
+			}
+			if self.hangul {
+				caps.refresh(&found);
+				next_refresh = found.len().saturating_add(refresh_step);
 			}
 		}
 
@@ -1103,7 +1122,24 @@ impl Corrector {
 	/// one, ranked by frequency. This is the narrow-keyboard rescue: an input can
 	/// be complete nonsense and still point at a common word.
 	fn add_neighbour_candidates(&self, typed_units: &[u8], found: &mut HashMap<String, Candidate>) {
+		let mut caps = TierCaps::new();
+		if self.hangul {
+			caps.refresh(found);
+		}
+		let mut next_refresh = found.len().saturating_add(ACCUMULATION_REFRESH);
+		let mut refresh_step = ACCUMULATION_REFRESH;
 		for word in self.words_of_units_len(typed_units.len()) {
+			if self.hangul {
+				let prior = word.log_freq * AGGRESSIVE_WEIGHT;
+				let generated = word.flags & dictionary::GENERATED != 0;
+				if generated {
+					if caps.blocks(prior, 4) {
+						continue;
+					}
+				} else if caps.blocks_three(prior, 1, 2, 3) {
+					continue;
+				}
+			}
 			let word_units = self.word_units(word);
 			let Some((distance, tier)) =
 				self.candidate_distance(typed_units, &word_units)
@@ -1120,6 +1156,11 @@ impl Corrector {
 					distance.max_step,
 				),
 			);
+			if self.hangul && found.len() >= next_refresh {
+				caps.refresh(found);
+				next_refresh = found.len().saturating_add(refresh_step);
+				refresh_step = refresh_step.saturating_mul(2);
+			}
 		}
 	}
 
@@ -1893,6 +1934,86 @@ fn into_candidate_list(found: HashMap<String, Candidate>) -> Vec<Candidate> {
 		candidate
 	})
 	. collect()
+}
+
+/// How many candidates per tier the accumulator needs to keep for the final
+/// sort. The result list is at most 18; the margin absorbs later filters that
+/// remove known words or low-confidence entries.
+const ACCUMULATION_KEEP: usize = 24;
+/// First checkpoint after this many accumulated candidates. The interval then
+/// doubles so refresh scans stay linear in the number of matches.
+const ACCUMULATION_REFRESH: usize = 32;
+const TIER_SLOTS: usize = 5;
+
+/// Per-tier score floors used to skip dictionary words that cannot enter the
+/// kept set. Floors only rise as more candidates arrive, so a stale floor is
+/// still safe (it may scan more, never skip a winner).
+///
+/// Enabled for Hangul scans only: each Korean word has to be decomposed to
+/// jamo before the distance, so skipping pays for itself. Latin distance work
+/// is already cheap, and frequency-sorting those buckets hurt cache locality
+/// in the host benchmark.
+#[derive(Clone, Copy)]
+struct TierCaps {
+	worst: [f32; TIER_SLOTS],
+	full: [bool; TIER_SLOTS],
+}
+
+impl TierCaps {
+	fn new() -> Self {
+		TierCaps {
+			worst: [f32::NEG_INFINITY; TIER_SLOTS],
+			full: [false; TIER_SLOTS],
+		}
+	}
+
+	fn keep(tier: usize) -> usize {
+		// Only the single best generated form is ever promoted.
+		if tier == 4 { 1 } else { ACCUMULATION_KEEP }
+	}
+
+	fn refresh(&mut self, found: &HashMap<String, Candidate>) {
+		let mut scores: [Vec<f32>; TIER_SLOTS] = std::array::from_fn(|_| Vec::new());
+		for candidate in found.values() {
+			if let Some(bucket) = scores.get_mut(candidate.tier as usize) {
+				bucket.push(candidate.score);
+			}
+		}
+		for (tier, mut bucket) in scores.into_iter().enumerate() {
+			let keep = Self::keep(tier);
+			if bucket.len() >= keep {
+				let (_, kth, _) = bucket.select_nth_unstable_by(
+					keep - 1,
+					|a, b| b.total_cmp(a),
+				);
+				self.worst[tier] = *kth;
+				self.full[tier] = true;
+			} else {
+				self.worst[tier] = f32::NEG_INFINITY;
+				self.full[tier] = false;
+			}
+		}
+	}
+
+	fn ready(&self, tier: u8) -> bool {
+		let index = tier as usize;
+		index < TIER_SLOTS && self.full[index]
+	}
+
+	fn blocks(&self, prior: f32, tier: u8) -> bool {
+		self.ready(tier) && prior < self.worst[tier as usize]
+	}
+
+	fn blocks_three(&self, prior: f32, first: u8, second: u8, third: u8) -> bool {
+		self.ready(first)
+		&& self.ready(second)
+		&& self.ready(third)
+		&& prior < (
+			self.worst[first as usize]
+			. min(self.worst[second as usize])
+			. min(self.worst[third as usize])
+		)
+	}
 }
 
 /// Generated conjugations stay behind attested candidates during list building
