@@ -1234,6 +1234,53 @@ candidates with no ranked regression. Because the generated candidate is marked
   (§5.12). It closes the real-word confusion gap with no ranked regression in
   the held-out confusion set, while leaving the automatic decision unchanged.
 
+### 14.5 Accuracy diagnostic (Phase 0)
+
+`core/examples/context_accuracy.rs` measures the context-free decision that a
+contextual model must improve. It holds out every tenth sentence and reports:
+
+- clean-text corrections: how often a known or unknown token is changed when it
+  was already correct;
+- applied/correct/wrong counts for realistic error classes;
+- `rerank`: wrong applies where the intended word was a candidate but ranked
+  below the winner, so a better model can fix it;
+- `recall`: wrong applies where the intended word was absent from the candidate
+  list, so only candidate generation can fix it;
+- `suppressed-right`: the top candidate was correct but the engine did not
+  apply it.
+
+The error classes are adjacent-key substitution, adjacent transposition,
+doubled letter, missing accent, and a substitution that happens to produce
+another valid dictionary word. Results are capped at 6,000 cases per class and
+20,000 clean tokens per language.
+
+| Class | Cases | Present | Applied | Correct | Wrong | Rerank | Recall | Suppressed-right | Precision |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Adjacent | 24,000 | 17,620 | 15,242 | 10,872 | 4,370 | 2,903 | 1,467 | 3,845 | 71.3% |
+| Transpose | 24,000 | 22,866 | 20,629 | 19,769 | 860 | 848 | 12 | 2,249 | 95.8% |
+| Double | 24,000 | 16,301 | 17,165 | 15,152 | 2,013 | 904 | 1,109 | 245 | 88.3% |
+| Accent | 9,816 | 9,187 | 2,594 | 2,333 | 261 | 260 | 1 | 6,594 | 89.9% |
+| Valid word | 24,000 | 13,631 | 6,279 | 4,623 | 1,656 | 1,052 | 604 | 7,956 | 73.6% |
+| All | 105,816 | 79,605 | 71,909 | 52,749 | 9,160 | 5,967 | 3,193 | 20,889 | 73.4% |
+
+Clean held-out text, sampled to 20,000 tokens per language:
+
+| Language | Tokens | Known | False corrections | Per 10k | Known false | Unknown false |
+|---|---:|---:|---:|---:|---:|---:|
+| English | 20,000 | 19,855 | 51 | 25.5 | 6 | 45 |
+| French | 20,000 | 19,695 | 150 | 75.0 | 19 | 131 |
+| Spanish | 20,000 | 19,914 | 182 | 91.0 | 146 | 36 |
+| Italian | 18,021 | 17,908 | 55 | 30.5 | 33 | 22 |
+| All | 78,021 | 77,372 | 438 | 56.1 | 204 | 234 |
+
+Two findings shape the next step. First, most wrong applies are rerankable
+rather than recall-limited (5,967 vs 3,193), so ranking and the keep decision
+are the first target. Second, the engine already suppresses 20,889 cases where
+the top candidate was correct; a context model should be able to promote those
+when the typed word is implausible, not just veto corrections. The clean pass
+also exposes language-specific false corrections, especially Spanish
+accentually distinct words such as `él → el`.
+
 ## 15. Performance and memory
 
 The correction path is bounded and allocation-conscious:
@@ -1257,13 +1304,20 @@ build successfully with this change.
 
 ## 16. Future work
 
-- Evaluate context on more confusion sets, especially homophones that differ by
-  more than one edit (`affect`/`effect`).
-- Decide whether a narrow auto-apply policy is worth it; current held-out
-  numbers are not positive enough for Spanish and Italian.
+- Make the keep decision contextual: score `P(typed | context)` against
+  `P(candidate | context)` with a signed log-likelihood ratio, so context can
+  promote a suppressed correction or defend a valid typed word. The Phase 0
+  data in §14.5 shows both directions are needed.
+- Replace the small bigram with a trigram/backoff model if the accuracy
+  diagnostic shows a clear gain; the current 20,000-pair table is too sparse to
+  move auto-apply precision on its own.
+- Raise candidate recall with a reverse hash-to-word asset and a character
+  n-gram index, so the intended word is present more often for valid-word and
+  doubled-letter errors.
+- Calibrate the apply threshold on held-out typo data plus clean text instead
+  of hand-tuned constants.
+- Keep valid-word confusions suggestion-only until their auto-apply precision
+  is proven; English coverage is still the limiting factor.
 - Extend context to Korean particle/spacing errors, where morphology is more
   valuable than a word bigram.
-- Consider a reverse hash-to-word index as a generated asset so candidate
-  generation does not depend on scanning the active dictionary.
-- Retrain the models when the sentence fixtures grow, keeping the 20,000-pair
-  cap and the coverage-first selection.
+- Retrain the models when the sentence fixtures grow.

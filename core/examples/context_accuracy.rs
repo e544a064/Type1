@@ -1,0 +1,504 @@
+//! Phase 0 accuracy diagnostic for automatic correction.
+//!
+//! This does not evaluate context; it measures the context-free production
+//! decision that Phase 1 will change. It answers three questions:
+//!
+//! * On clean held-out text, how often does the engine change a word that was
+//!   already right?
+//! * For realistic typing errors, when it auto-applies, is the intended word
+//!   in the list at all? `rerank` can be fixed by a better model, `recall`
+//!   needs candidate generation.
+//! * How many correct corrections are suppressed because the engine decides
+//!   not to apply them?
+//!
+//! Run from `core/`:
+//!
+//! ```text
+//! cargo run --release --example context_accuracy
+//! ```
+
+use std::fs;
+
+use type1_core::correction::{Candidate, Suggestion};
+use type1_core::layout::Layout;
+use type1_core::Profile;
+
+/// Maximum evaluated cases per error class per language.
+const CLASS_CAP: usize = 6_000;
+/// Maximum clean tokens per language.
+const CLEAN_CAP: usize = 20_000;
+
+#[derive(Clone, Copy)]
+enum Kind {
+	Adjacent,
+	Transpose,
+	Double,
+	Accent,
+	ValidWord,
+}
+
+const KINDS: [Kind; 5] = [
+	Kind::Adjacent,
+	Kind::Transpose,
+	Kind::Double,
+	Kind::Accent,
+	Kind::ValidWord,
+];
+
+impl Kind {
+	fn name(self) -> &'static str {
+		match self {
+			Kind::Adjacent => "adjacent",
+			Kind::Transpose => "transpose",
+			Kind::Double => "double",
+			Kind::Accent => "accent",
+			Kind::ValidWord => "valid-word",
+		}
+	}
+}
+
+#[derive(Clone, Copy)]
+struct Stats {
+	cases: usize,
+	applied: usize,
+	correct: usize,
+	wrong_present: usize,
+	wrong_absent: usize,
+	suppressed_right: usize,
+	suppressed_wrong: usize,
+}
+
+impl Stats {
+	const fn new() -> Self {
+		Stats {
+			cases: 0,
+			applied: 0,
+			correct: 0,
+			wrong_present: 0,
+			wrong_absent: 0,
+			suppressed_right: 0,
+			suppressed_wrong: 0,
+		}
+	}
+
+	fn record(&mut self, suggestion: &Suggestion, target: &str) {
+		let rank = rank(&suggestion.candidates, target);
+		self.cases += 1;
+		if suggestion.apply {
+			self.applied += 1;
+			match rank {
+				Some(0) => self.correct += 1,
+				Some(_) => self.wrong_present += 1,
+				None => self.wrong_absent += 1,
+			}
+		} else if rank == Some(0) {
+			self.suppressed_right += 1;
+		} else {
+			self.suppressed_wrong += 1;
+		}
+	}
+
+	fn present(&self) -> usize {
+		self.correct + self.wrong_present + self.suppressed_right
+	}
+
+	fn wrong(&self) -> usize {
+		self.wrong_present + self.wrong_absent
+	}
+
+	fn add(&mut self, other: &Stats) {
+		self.cases += other.cases;
+		self.applied += other.applied;
+		self.correct += other.correct;
+		self.wrong_present += other.wrong_present;
+		self.wrong_absent += other.wrong_absent;
+		self.suppressed_right += other.suppressed_right;
+		self.suppressed_wrong += other.suppressed_wrong;
+	}
+}
+
+struct CleanStats {
+	tokens: usize,
+	known: usize,
+	applied: usize,
+	applied_known: usize,
+	applied_unknown: usize,
+	examples: Vec<String>,
+}
+
+impl CleanStats {
+	fn new() -> Self {
+		CleanStats {
+			tokens: 0,
+			known: 0,
+			applied: 0,
+			applied_known: 0,
+			applied_unknown: 0,
+			examples: Vec::new(),
+		}
+	}
+
+	fn record(&mut self, lower: &str, known: bool, suggestion: &Suggestion) {
+		self.tokens += 1;
+		if known {
+			self.known += 1;
+		}
+		if !suggestion.apply {
+			return;
+		}
+		let Some(best) = suggestion.candidates.first() else {
+			return;
+		};
+		if best.text.to_lowercase() == lower {
+			return;
+		}
+		self.applied += 1;
+		if known {
+			self.applied_known += 1;
+		} else {
+			self.applied_unknown += 1;
+		}
+		if self.examples.len() < 8 {
+			self.examples.push(format!("{lower}->{}", best.text));
+		}
+	}
+
+	fn add(&mut self, other: &CleanStats) {
+		self.tokens += other.tokens;
+		self.known += other.known;
+		self.applied += other.applied;
+		self.applied_known += other.applied_known;
+		self.applied_unknown += other.applied_unknown;
+		for example in &other.examples {
+			if self.examples.len() >= 8 {
+				break;
+			}
+			self.examples.push(example.clone());
+		}
+	}
+
+	fn report(&self, language: &str) {
+		let per_ten_thousand = if self.tokens == 0 {
+			0.0
+		} else {
+			self.applied as f64 * 10_000.0 / self.tokens as f64
+		};
+		println!(
+			"{language:<3} clean      tokens={} known={} false={} ({per_ten_thousand:.1}/10k) known={} unknown={} examples={:?}",
+			self.tokens,
+			self.known,
+			self.applied,
+			self.applied_known,
+			self.applied_unknown,
+			self.examples
+		);
+	}
+}
+
+/// Physical key ring for the active layout. The letter table is stored in
+/// column order; each column has a top, home and bottom row when present.
+struct Keys {
+	grid: Vec<[Option<char>; 3]>,
+}
+
+impl Keys {
+	fn new(layout: &Layout) -> Self {
+		let mut grid: Vec<[Option<char>; 3]> = Vec::new();
+		for letter in layout.letters {
+			if !letter.letter {
+				continue;
+			}
+			let Some(character) = letter.commit.chars().next() else {
+				continue;
+			};
+			if !character.is_ascii_alphabetic() {
+				continue;
+			}
+			let row = letter.row as usize;
+			if row >= 3 {
+				continue;
+			}
+			if row == 0 || grid.is_empty() {
+				grid.push([None; 3]);
+			}
+			let column = grid.len() - 1;
+			grid[column][row] = Some(character.to_ascii_lowercase());
+		}
+		Keys { grid }
+	}
+
+	fn locate(&self, character: char) -> Option<(usize, usize)> {
+		let lower = character.to_ascii_lowercase();
+		for (column, keys) in self.grid.iter().enumerate() {
+			for (row, key) in keys.iter().enumerate() {
+				if *key == Some(lower) {
+					return Some((column, row));
+				}
+			}
+		}
+		None
+	}
+
+	fn neighbours(&self, character: char) -> Vec<char> {
+		let Some((column, row)) = self.locate(character) else {
+			return Vec::new();
+		};
+		let mut result = Vec::new();
+		for delta_column in -1i32..=1 {
+			for delta_row in -1i32..=1 {
+				if delta_column == 0 && delta_row == 0 {
+					continue;
+				}
+				let next_column = column as i32 + delta_column;
+				let next_row = row as i32 + delta_row;
+				if next_column < 0 || next_row < 0 {
+					continue;
+				}
+				let Some(keys) = self.grid.get(next_column as usize) else {
+					continue;
+				};
+				let Some(Some(key)) = keys.get(next_row as usize) else {
+					continue;
+				};
+				if *key != character.to_ascii_lowercase() {
+					result.push(*key);
+				}
+			}
+		}
+		result
+	}
+}
+
+fn words(text: &str) -> Vec<String> {
+	let mut result = Vec::new();
+	let mut current = String::new();
+	for character in text.chars() {
+		if character.is_alphabetic() || (character == '\'' && !current.is_empty()) {
+			current.push(character);
+		} else if !current.is_empty() {
+			result.push(std::mem::take(&mut current));
+		}
+	}
+	if !current.is_empty() {
+		result.push(current);
+	}
+	result
+}
+
+fn eval_token(lower: &str) -> bool {
+	lower.chars().count() >= 2 && lower.chars().all(char::is_alphabetic)
+}
+
+fn is_known(profile: &Profile, word: &str) -> bool {
+	let lower = word.to_lowercase();
+	profile
+	.languages
+	.iter()
+	.any(|language| language.dictionary.exact(&lower).is_some())
+}
+
+fn rank(candidates: &[Candidate], target: &str) -> Option<usize> {
+	candidates
+	.iter()
+	.position(|candidate| candidate.text.eq_ignore_ascii_case(target))
+}
+
+fn seed(word: &str, kind: Kind) -> u64 {
+	let mut value = 0xCBF29CE484222325u64 ^ (kind as u64);
+	for byte in word.as_bytes() {
+		value ^= *byte as u64;
+		value = value.wrapping_mul(0x100000001B3);
+	}
+	value
+}
+
+fn pick(seed: u64, length: usize) -> usize {
+	if length == 0 {
+		return 0;
+	}
+	let mut value = seed;
+	value ^= value >> 33;
+	value = value.wrapping_mul(0xFF51AFD7ED558CCD);
+	value ^= value >> 33;
+	(value % length as u64) as usize
+}
+
+fn base_letter(character: char) -> Option<char> {
+	match character {
+		'à' | 'á' | 'â' | 'ä' | 'ã' | 'å' => Some('a'),
+		'ç' => Some('c'),
+		'è' | 'é' | 'ê' | 'ë' => Some('e'),
+		'ì' | 'í' | 'î' | 'ï' => Some('i'),
+		'ñ' => Some('n'),
+		'ò' | 'ó' | 'ô' | 'ö' | 'õ' => Some('o'),
+		'ù' | 'ú' | 'û' | 'ü' => Some('u'),
+		'ý' | 'ÿ' => Some('y'),
+		_ => None,
+	}
+}
+
+/// Build one error for `word`. Returns `None` when the class does not apply.
+fn generate(kind: Kind, word: &str, keys: &Keys, profile: &Profile) -> Option<String> {
+	let characters: Vec<char> = word.chars().collect();
+	let value = seed(word, kind);
+	match kind {
+		Kind::Adjacent => {
+			let positions: Vec<usize> = (0..characters.len())
+			.filter(|&index| {
+				characters[index].is_ascii_lowercase()
+				&& !keys.neighbours(characters[index]).is_empty()
+			})
+			.collect();
+			let index = *positions.get(pick(value, positions.len()))?;
+			let neighbours = keys.neighbours(characters[index]);
+			let replacement = *neighbours.get(pick(value ^ 0x9E3779B97F4A7C15, neighbours.len()))?;
+			let mut result = characters;
+			result[index] = replacement;
+			Some(result.into_iter().collect())
+		}
+		Kind::Transpose => {
+			let positions: Vec<usize> = (0..characters.len().saturating_sub(1))
+			.filter(|&index| {
+				characters[index] != characters[index + 1]
+				&& characters[index].is_ascii_lowercase()
+				&& characters[index + 1].is_ascii_lowercase()
+			})
+			.collect();
+			let index = *positions.get(pick(value, positions.len()))?;
+			let mut result = characters;
+			result.swap(index, index + 1);
+			Some(result.into_iter().collect())
+		}
+		Kind::Double => {
+			let positions: Vec<usize> = (0..characters.len())
+			.filter(|&index| characters[index].is_ascii_lowercase())
+			.collect();
+			let index = *positions.get(pick(value, positions.len()))?;
+			let mut result = characters;
+			let character = result[index];
+			result.insert(index, character);
+			Some(result.into_iter().collect())
+		}
+		Kind::Accent => {
+			let positions: Vec<usize> = (0..characters.len())
+			.filter(|&index| base_letter(characters[index]).is_some())
+			.collect();
+			let index = *positions.get(pick(value, positions.len()))?;
+			let mut result = characters;
+			let base = base_letter(result[index])?;
+			result[index] = base;
+			Some(result.into_iter().collect())
+		}
+		Kind::ValidWord => {
+			let mut options = Vec::new();
+			for index in 0..characters.len() {
+				if !characters[index].is_ascii_lowercase() {
+					continue;
+				}
+				for neighbour in keys.neighbours(characters[index]) {
+					let mut result = characters.clone();
+					result[index] = neighbour;
+					let candidate: String = result.into_iter().collect();
+					if candidate != word && is_known(profile, &candidate) {
+						options.push(candidate);
+					}
+				}
+			}
+			options.get(pick(value, options.len())).cloned()
+		}
+	}
+}
+
+fn report(language: &str, kind: Kind, stats: &Stats) {
+	let precision = if stats.applied == 0 {
+		0.0
+	} else {
+		100.0 * stats.correct as f64 / stats.applied as f64
+	};
+	println!(
+		"{language:<3} {:<10} n={:<6} present={:<6} applied={:<6} correct={:<6} wrong={:<5} rerank={:<5} recall={:<5} suppressed-right={:<5} precision={precision:.1}%",
+		kind.name(),
+		stats.cases,
+		stats.present(),
+		stats.applied,
+		stats.correct,
+		stats.wrong(),
+		stats.wrong_present,
+		stats.wrong_absent,
+		stats.suppressed_right
+	);
+}
+
+fn evaluate(
+	language: &str,
+	layout: &str,
+	path: &str,
+	totals: &mut [Stats; 5],
+	clean_totals: &mut CleanStats,
+) {
+	let profile = Profile::from_ids(layout, &[language]).unwrap();
+	let keys = Keys::new(profile.layout);
+	let source = fs::read_to_string(path).unwrap();
+	let mut stats: [Stats; 5] = [Stats::new(); 5];
+	let mut clean = CleanStats::new();
+	let mut sentence_index = 0usize;
+	for line in source.lines() {
+		if line.starts_with('#') {
+			continue;
+		}
+		let held_out = sentence_index % 10 == 9;
+		sentence_index += 1;
+		if !held_out {
+			continue;
+		}
+		let text = line.split('\t').next_back().unwrap_or("");
+		for token in words(text) {
+			let lower = token.to_lowercase();
+			if !eval_token(&lower) {
+				continue;
+			}
+			let known = is_known(&profile, &lower);
+			if clean.tokens < CLEAN_CAP {
+				let suggestion = profile.suggest(&lower);
+				clean.record(&lower, known, &suggestion);
+			}
+			if !known {
+				continue;
+			}
+			for (index, kind) in KINDS.iter().enumerate() {
+				if stats[index].cases >= CLASS_CAP {
+					continue;
+				}
+				let Some(error) = generate(*kind, &lower, &keys, &profile) else {
+					continue;
+				};
+				let suggestion = profile.suggest(&error);
+				stats[index].record(&suggestion, &lower);
+			}
+		}
+	}
+	for (index, kind) in KINDS.iter().enumerate() {
+		report(language, *kind, &stats[index]);
+		totals[index].add(&stats[index]);
+	}
+	clean.report(language);
+	clean_totals.add(&clean);
+}
+
+fn main() {
+	let mut totals: [Stats; 5] = [Stats::new(); 5];
+	let mut clean_totals = CleanStats::new();
+	for (language, layout, file) in [
+		("en", "qwerty", "tests/data/en_daily_sentences.tsv"),
+		("fr", "azerty", "tests/data/fr_daily_sentences.tsv"),
+		("es", "qwerty", "tests/data/es_daily_sentences.tsv"),
+		("it", "qwerty", "tests/data/it_daily_sentences.tsv"),
+	] {
+		evaluate(language, layout, file, &mut totals, &mut clean_totals);
+	}
+	println!();
+	for (index, kind) in KINDS.iter().enumerate() {
+		report("ALL", *kind, &totals[index]);
+	}
+	clean_totals.report("ALL");
+}
