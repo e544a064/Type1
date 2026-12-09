@@ -149,6 +149,9 @@ pub struct Candidate {
 	pub max_step: f32,
 	/// Sentence-context bonus added after generation (0 when unused).
 	pub context_bonus: f32,
+	/// True for a word added only by the context model. These are never
+	/// auto-applied.
+	pub context_only: bool,
 }
 
 impl Candidate {
@@ -185,6 +188,7 @@ impl Candidate {
 			span,
 			max_step,
 			context_bonus: 0.0,
+			context_only: false,
 		}
 	}
 
@@ -207,6 +211,7 @@ impl Candidate {
 			span,
 			max_step,
 			context_bonus: 0.0,
+			context_only: false,
 		}
 	}
 
@@ -229,6 +234,7 @@ impl Candidate {
 			span,
 			max_step,
 			context_bonus: 0.0,
+			context_only: false,
 		}
 	}
 }
@@ -330,6 +336,10 @@ pub struct Corrector {
 	elisions: bool,
 	/// Bigram model of the first active language that has one.
 	context_model: Option<&'static BigramModel>,
+	/// Language that owns `context_model`.
+	context_language: Option<&'static Language>,
+	/// Words whose hashes appear in the context model, built on first use.
+	context_words: OnceLock<HashMap<u64, &'static Word>>,
 	/// Korean words grouped by decomposed jamo length, built on first use.
 	hangul_index: OnceLock<HangulIndex>,
 }
@@ -365,10 +375,12 @@ impl Corrector {
 		} else {
 			Vec::new()
 		};
-		let context_model = profile
+		let context_language = profile
 		. languages
 		. iter()
-		. find_map(|language| context::for_language(language.id));
+		. copied()
+		. find(|language| context::for_language(language.id).is_some());
+		let context_model = context_language.and_then(|language| context::for_language(language.id));
 		Corrector {
 			costs,
 			hangul,
@@ -382,6 +394,8 @@ impl Corrector {
 				. any(|language| language.elisions.is_some())
 			),
 			context_model,
+			context_language,
+			context_words: OnceLock::new(),
 			hangul_index: OnceLock::new(),
 		}
 	}
@@ -1568,6 +1582,102 @@ impl Corrector {
 		changed
 	}
 
+	/// Dictionary words whose hash appears in the context model.
+	fn context_word_map(&self) -> Option<&HashMap<u64, &'static Word>> {
+		let model = self.context_model?;
+		let language = self.context_language?;
+		// Never cache a partial map while the dictionary is still loading.
+		if self.async_loading && !language.dictionary.is_ready() {
+			return None;
+		}
+		Some(self.context_words.get_or_init(|| {
+			let mut missing = model.continuation_hashes();
+			let mut words = HashMap::new();
+			for word in language.dictionary.words() {
+				let hash = context::hash_word(word.text);
+				if missing.remove(&hash) {
+					words.insert(hash, word);
+					if missing.is_empty() {
+						break;
+					}
+				}
+			}
+			words
+		}))
+	}
+
+	/// Likely next words that are close to the typed valid word. These are
+	/// suggestion-only and are added after the automatic decision.
+	fn context_candidates(
+		&self,
+		lower: &str,
+		context: &SuggestContext,
+	) -> Vec<Candidate> {
+		let mut result = Vec::new();
+		let Some(model) = self.context_model else {
+			return result;
+		};
+		let key = if let Some(word) = context.previous.last() {
+			context::hash_word(word)
+		} else if context.sentence_start {
+			context::start_hash()
+		} else {
+			return result;
+		};
+		let Some(words) = self.context_word_map() else {
+			return result;
+		};
+		let typed = fold(lower);
+		let typed_probability = model.probability(key, context::hash_word(lower));
+		let mut best: Option<Candidate> = None;
+		for (hash, probability) in model.continuations(key) {
+			let Some(word) = words.get(&hash) else {
+				continue;
+			};
+			if word.text.eq_ignore_ascii_case(lower) {
+				continue;
+			}
+			let candidate = fold(&word.text.to_lowercase());
+			if typed.chars().count() <= 3 && candidate != typed {
+				continue;
+			}
+			let distance = levenshtein(&typed, &candidate);
+			let limit = if typed.chars().count() <= 4 { 1 } else { 2 };
+			if distance > limit || typed.len().abs_diff(candidate.len()) > 1 {
+				continue;
+			}
+			if distance == 2 && typed.chars().next() != candidate.chars().next() {
+				continue;
+			}
+			let mut entry = Candidate::from_word(
+				word,
+				1,
+				distance as f32,
+				typed.len().max(candidate.len()) as u32,
+				distance as f32,
+			);
+			entry.context_only = true;
+			if entry.score < MIN_SCORE {
+				continue;
+			}
+			let strong = match typed_probability {
+				Some(current) => probability.saturating_sub(current) >= 16,
+				None => probability >= 24,
+			};
+			if strong && (
+				best
+				. as_ref()
+				. is_none_or(|existing| entry.score > existing.score)
+			) {
+				best = Some(entry);
+			}
+		}
+		if let Some(candidate) = best {
+			result.push(candidate);
+		}
+		result
+	}
+
 	/// Candidates for the strip plus the auto-apply decision. Known words are
 	/// kept unless a near-key candidate is much more likely; unknown words always
 	/// get the best near-key interpretation, even when every letter is wrong.
@@ -1696,7 +1806,6 @@ impl Corrector {
 				self.add_contractions(&lower, &mut found)
 			);
 		}
-
 		let mut list: Vec<Candidate> = into_candidate_list(found);
 		if context.rerank_apply {
 			self.apply_context(&mut list, context);
@@ -1812,6 +1921,9 @@ impl Corrector {
 		if personal_exact || best.personal {
 			apply = false;
 		}
+		if best.context_only {
+			apply = false;
+		}
 		if is_known && best.generated {
 			// Generated forms may be offered, but they do not replace a word the
 			// dictionary already knows.
@@ -1820,8 +1932,36 @@ impl Corrector {
 		// Context only reorders suggestions by default. Automatic replacement has
 		// to prove itself against the false-correction rate before it may use
 		// the bigram prior.
-		if !context.rerank_apply && !apply && self.apply_context(&mut list, context) {
-			sort_candidates(&mut list);
+		if !apply {
+			let mut added = false;
+			if is_known {
+				for candidate in self.context_candidates(&lower, context) {
+					if (
+						list
+						. iter()
+						. any(|existing| existing.text.eq_ignore_ascii_case(&candidate.text))
+					) {
+						continue;
+					}
+					list.push(candidate);
+					added = true;
+				}
+			}
+			if added {
+				sort_candidates(&mut list);
+				list.truncate(MAX_RESULTS);
+			}
+			// Known words only gain a context candidate; their existing order
+			// is left alone. Unknown typos use the context reranker. When the
+			// caller already reranked for auto-apply, do not apply it twice.
+			if (
+				!is_known
+				&& !context.rerank_apply
+				&& lower.chars().count() >= 4
+				&& self.apply_context(&mut list, context)
+			) {
+				sort_candidates(&mut list);
+			}
 		}
 		Suggestion {
 			candidates: list,
@@ -2462,6 +2602,24 @@ fn candidates(typed: &str) -> Vec<Candidate> {
 	. candidates(typed)
 }
 
+fn levenshtein(left: &str, right: &str) -> usize {
+	let left: Vec<char> = left.chars().collect();
+	let right: Vec<char> = right.chars().collect();
+	let mut previous: Vec<usize> = (0..=right.len()).collect();
+	let mut current = vec![0usize; right.len() + 1];
+	for (i, left_char) in left.iter().enumerate() {
+		current[0] = i + 1;
+		for (j, right_char) in right.iter().enumerate() {
+			let substitution = previous[j] + usize::from(left_char != right_char).min(1);
+			let deletion = previous[j + 1] + 1;
+			let insertion = current[j] + 1;
+			current[j + 1] = substitution.min(deletion).min(insertion);
+		}
+		std::mem::swap(&mut previous, &mut current);
+	}
+	previous[right.len()]
+}
+
 fn sort_candidates(list: &mut [Candidate]) {
 	list.sort_by(|a, b| {
 		a.tier
@@ -2616,6 +2774,41 @@ mod tests {
 		assert_eq!(best("daccord").as_deref(), Some("d'accord"));
 		assert_eq!(best("quil").as_deref(), Some("qu'il"));
 		assert_eq!(best("jusqua").as_deref(), Some("jusqu'à"));
+	}
+
+	#[test]
+	fn context_adds_a_suggestion_only_candidate_for_a_valid_word() {
+		let profile = crate::profile::Profile::from_ids("qwerty", &["en"]).unwrap();
+		let personal = crate::personal::PersonalLexicon::default();
+		let previous = vec!["over".to_string()];
+		let suggestion = profile.suggest_with_context(
+			"their",
+			&personal,
+			&SuggestContext {
+				previous: &previous,
+				sentence_start: false,
+				rerank_apply: false,
+			},
+		);
+		let contextual: Vec<_> = (
+			suggestion
+			. candidates
+			. iter()
+			. filter(|candidate| candidate.context_only)
+			. collect()
+		);
+		assert_eq!(
+			contextual.len(),
+			1,
+			"candidates={:?}",
+			suggestion
+			. candidates
+			. iter()
+			. map(|candidate| (&candidate.text, candidate.tier, candidate.context_only))
+			. collect::<Vec<_>>()
+		);
+		assert_eq!(contextual[0].text, "there");
+		assert!(!suggestion.apply, "context candidates are suggestion-only");
 	}
 
 	#[test]

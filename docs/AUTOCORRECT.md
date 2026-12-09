@@ -21,11 +21,13 @@ For a typed token `t`:
 6. Generate candidate words from the active language dictionaries.
 7. Merge duplicates, order the candidates, and keep at most eighteen.
 8. Decide whether the best candidate is confident enough to replace `t`
-   automatically.
-9. During typing, show the ordered candidates in the suggestion strip.
-   Automatic replacement happens only when a word boundary is committed
-   (space, punctuation or an editor action), or when the user taps a
-   suggestion.
+   automatically. This decision uses the context-free confidence model.
+9. If the word is not auto-applied, let the sentence context add candidates
+   for known words and reorder ambiguous suggestions.
+10. During typing, show the ordered candidates in the suggestion strip.
+    Automatic replacement happens only when a word boundary is committed
+    (space, punctuation or an editor action), or when the user taps a
+    suggestion.
 
 Autocorrection can be disabled by the host for non-prose fields. In URL,
 email, name, address and search/filter fields the suggestion strip stays
@@ -40,7 +42,9 @@ pipeline entirely.
 In one sentence: every multi-character candidate is a dictionary word or an
 apostrophe-restored form of one; ranking uses `1.5 × log-frequency` minus a
 layout-aware error cost, while auto-apply uses a separate length-normalized
-posterior that includes the “keep what I typed” hypothesis.
+posterior that includes the “keep what I typed” hypothesis. Non-auto
+suggestions can additionally receive a compact sentence-bigram boost and, for
+known words, context-generated candidates (§5.12, §6.4).
 
 ## 2. Inputs and terminology
 
@@ -687,6 +691,32 @@ into the final list, and only one generated candidate is kept. A generated
 candidate may auto-apply for an unknown word, but never replaces a word already
 known to the dictionary.
 
+### 5.12 Sentence-context candidates
+
+The Latin bigram model can also propose a word the normal channels miss. When
+the typed token is a valid word and automatic replacement is not being applied,
+the model looks at the previous word's continuations. Each continuation that is
+a dictionary word and is close to the typed token becomes a candidate.
+
+- The candidate is tier 1, with its edit distance as both cost and step.
+- It is marked `context_only`, so it never triggers automatic replacement even
+  if it ranks first.
+- At most one such candidate is added: the listed continuation with the highest
+  quantised probability that passes the strength gate.
+- The strength gate requires the continuation to be clearly more probable than
+  the typed word itself (`≥ 16` quantised units above it when the typed word is
+  listed, or a probability of at least `24` when it is not).
+- Short tokens (three symbols or fewer) may only use context to restore an
+  accent. Four-symbol tokens allow one edit and longer tokens two; the length
+  may change by at most one symbol, and a two-edit match must keep the first
+  letter.
+
+This channel exists because real-word confusions such as `their`/`there` or
+`your`/`you` are valid words, so the typo channels never generate the intended
+token. The context candidate is suggestion-only: it widens the strip and the
+popup without changing the automatic-correction decision. See §14 for measured
+availability and §6.4 for the separate reranking path.
+
 ## 6. Merging and ranking
 
 ### 6.1 Duplicate handling
@@ -738,6 +768,38 @@ known-word confidence filter, the strip is empty.
 The tier is a confidence class, not a channel order. Within tier 1, a very
 frequent neighbour can outrank a rare direct edit.
 
+### 6.4 Sentence-context reranking
+
+Latin suggestions can be reordered by a compact word-bigram prior. The prior is
+applied only after the ordinary ranking and only when the list is genuinely
+ambiguous:
+
+1. the previous word (or the sentence start marker) must have a row in the
+   model;
+2. there must be at least two candidates;
+3. the candidates at the best tier must number at least two, and the gap between
+   the two best scores must be at most `3.0`;
+4. at least one of those top-tier candidates must be a listed continuation.
+
+When the gates pass, every listed candidate receives
+
+```
+bonus = 0.4 × (ln(p / 255) − ln(1 / 255))
+```
+
+where `p` is the 8-bit continuation probability. The floor `ln(1 / 255)` is the
+probability of an unlisted continuation, so unlisted candidates back off
+neutrally instead of being penalised. The implementation uses the rounded
+constant `−5.541`. The bonus is added to the strip score and to the candidate's
+apply belief, but auto-apply still uses the context-free decision described in
+§8.2.
+
+For known words the context is used only to add the candidate from §5.12; the
+existing order is left untouched, because a valid word should not be demoted by
+a single bigram. Unknown typos (four symbols or longer) may be reordered by the
+prior. `SuggestContext::rerank_apply` is reserved for evaluation; the engine
+passes `false`, so production auto-correction never depends on context.
+
 ## 7. Multi-language behaviour
 
 The active dictionaries are pooled:
@@ -750,6 +812,12 @@ The active dictionaries are pooled:
 
 The contraction conflict rule in §5.7 prevents a contraction key from
 overriding a valid word in another active language.
+
+Sentence context is available for English, French, Spanish and Italian. The
+corrector uses the model of the first active language that ships one, so a
+mixed profile still gets a single consistent prior. Korean has no bigram model;
+its particle and spacing behaviour is left to the dictionary and morphology
+channels.
 
 ## 8. Automatic correction
 
@@ -994,6 +1062,14 @@ The correction memory:
 | Contraction fallback log-frequency | 3.0 |
 | Personal word base score | 8.0 |
 | Personal frequency bonus | 0.01 per frequency unit |
+| Context ranking weight | 0.4 |
+| Context unlisted log-floor | −5.541 (ln 1/255) |
+| Context rerank maximum gap | 3.0 |
+| Context candidate strength (typed listed) | +16 |
+| Context candidate strength (typed unlisted) | probability ≥ 24 |
+| Context candidate maximum length change | 1 symbol |
+| Context model continuations per row | 8 |
+| Context model pairs per language | 20,000 |
 | Correction memory entries | 1000 |
 | Correction memory bytes | 256 KiB |
 
@@ -1077,3 +1153,117 @@ The all-word sweeps are report-only diagnostics: the corpus is large, Korean
 candidate generation scans every word of the same jamo length, and a full
 matrix is hours of release-mode work. The fixture is CC BY-SA 2.0 KR; see
 `core/tests/data/NOTICE.md`.
+
+## 14. Context model assets and evaluation
+
+### 14.1 Model format
+
+Each language ships one `core/data/context/<lang>.bin` file. The format is
+fixed-width and contains no strings:
+
+- 12-byte header: magic `T1BG`, format byte `1`, then the row count;
+- 14-byte rows: 64-bit context hash, 32-bit first-continuation index, 16-bit
+  continuation count;
+- 9-byte continuations: 64-bit word hash and an 8-bit probability.
+
+Rows are sorted by context hash, so lookup is a binary search. Words and
+contexts use FNV-1a over the lower-case, apostrophe-normalised UTF-8 bytes,
+which is why the assets need no vocabulary map. The models are generated by
+`scripts/build-context-models.py`; the selection is coverage-first: up to
+15,000 slots come from mined ambiguous typo pairs and the rest from corpus
+frequency.
+
+| Model | Pairs | Rows | Size |
+|---|---:|---:|---:|
+| English | 20,000 | 3,549 | 224 KiB |
+| French | 20,000 | 4,029 | 231 KiB |
+| Spanish | 20,000 | 4,010 | 231 KiB |
+| Italian | 20,000 | 5,177 | 247 KiB |
+
+The training sentences come from the Tatoeba-derived daily-sentence fixtures in
+`core/tests/data/`. The licence notice is in `core/data/NOTICE.md`; the About
+screen displays the same attribution.
+
+### 14.2 Held-out typo evaluation
+
+`core/examples/context_eval.rs` holds out every tenth sentence, injects one-key
+typos, and compares the suggestion order with and without the prior. On the
+shipped models and the gated reranker:
+
+| Language | Evaluated | Baseline top-1/top-3 | Context top-1/top-3 | Improved | Regressed |
+|---|---:|---:|---:|---:|---:|
+| English | 2,644 | 2,255 / 2,606 | 2,298 / 2,606 | 43 | 0 |
+| French | 1,351 | 1,195 / 1,345 | 1,226 / 1,345 | 32 | 1 |
+| Spanish | 2,258 | 2,022 / 2,251 | 2,024 / 2,252 | 4 | 1 |
+| Italian | 667 | 593 / 667 | 597 / 667 | 5 | 1 |
+
+The same harness applies the contextual reranker during automatic replacement
+as an experiment. Results are mixed (`EN` fixed 17 / lost 5, `FR` 1 / 0, `ES`
+1 / 10, `IT` 1 / 1), so the engine keeps `rerank_apply: false`.
+
+### 14.3 Real-word confusion evaluation
+
+`core/examples/context_confusions.rs` measures the harder case: the typed token
+is itself valid. It replaces each occurrence of a curated confusion set
+(`their`/`there`, `your`/`you`, `a`/`à`, `si`/`sí`, `e`/`è`, ...) with the other
+member and measures whether the intended word appears and where it ranks.
+
+| Language | Cases | Baseline candidates | Context candidates | Added | Baseline top-1 | Context top-1 | Regressed |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| English | 5,962 | 91 | 1,015 | 924 | 1 | 925 | 0 |
+| French | 3,125 | 1,957 | 2,088 | 131 | 1,738 | 1,869 | 0 |
+| Spanish | 5,873 | 5,780 | 5,780 | 0 | 5,780 | 5,780 | 0 |
+| Italian | 1,309 | 1,005 | 1,005 | 0 | 984 | 984 | 0 |
+
+Spanish and Italian pairs are mostly produced by the baseline channels already,
+and the rest are not strong enough context continuations, so context adds
+nothing there. English and French gain a large number of suggestion-only
+candidates with no ranked regression. Because the generated candidate is marked
+`context_only`, it can never be applied automatically.
+
+### 14.4 Rollout history
+
+- The first context model was a 20,000-pair, coverage-selected bigram table per
+  language, hash-only with 8-bit probabilities.
+- Reranking was initially applied to every suggestion list. It gained top-1
+  accuracy but produced a few regressions, so it was gated to an ambiguous
+  same-tier list (§6.4).
+- Contextual automatic replacement was measured and rejected: the fixed/lost
+  ratio was not consistently positive (§14.2).
+- The current change adds suggestion-only context candidates for valid words
+  (§5.12). It closes the real-word confusion gap with no ranked regression in
+  the held-out confusion set, while leaving the automatic decision unchanged.
+
+## 15. Performance and memory
+
+The correction path is bounded and allocation-conscious:
+
+- Candidate generation reuses the folded token and reuses candidate floors in
+  elision scans instead of rescanning the dictionary.
+- Latin one-edit matching has a linear fast path that matches the dynamic
+  programming result.
+- Hangul jamo sequences are cached by length, and a dead row aborts the
+  `near_distance` scan early.
+- Korean candidate generation is capped per tier, and long known Latin words
+  skip the aggressive-elision scan.
+- The context word map is built once on first use and contains only the
+  dictionary words whose hashes occur in the model.
+- Context lookups are a binary search over hash-sorted rows; the reranker runs
+  only on an ambiguous top tier, and the candidate channel runs only for known
+  words when auto-apply is off.
+
+The full Rust suite (296 tests) passes, and `lintDebug` and `assembleDebug`
+build successfully with this change.
+
+## 16. Future work
+
+- Evaluate context on more confusion sets, especially homophones that differ by
+  more than one edit (`affect`/`effect`).
+- Decide whether a narrow auto-apply policy is worth it; current held-out
+  numbers are not positive enough for Spanish and Italian.
+- Extend context to Korean particle/spacing errors, where morphology is more
+  valuable than a word bigram.
+- Consider a reverse hash-to-word index as a generated asset so candidate
+  generation does not depend on scanning the active dictionary.
+- Retrain the models when the sentence fixtures grow, keeping the 20,000-pair
+  cap and the coverage-first selection.

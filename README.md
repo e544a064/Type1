@@ -116,8 +116,10 @@ strip and release on the letter you want.
   `vqjmd` → `t'aime`, `bknjpur` → `bonjour`). One-key candidates always rank
   first: `emps` shows `temps` before the two-key `elle`.
 - Sentence-context bigram reranking (English, French, Spanish and Italian) can
-  lift an ambiguous correction using the previous word. It reorders suggestions
-  only; automatic replacement still uses the context-free confidence model.
+  lift an ambiguous correction using the previous word. For a valid word it can
+  also add a suggestion-only alternative the typo channels miss
+  (`there`/`their`). Automatic replacement still uses the context-free
+  confidence model.
 - One-letter spelling variants are considered even when the letter is far from
   the key pressed: `commant` offers `comment` (frequency) and `collant`
   (two-key slip), both in the strip.
@@ -217,7 +219,7 @@ strip and release on the letter you want.
   action: return, arrow, search, send, check).
 - Sounds, haptics, pressed-letter highlight.
 
-Not in the MVP: next-word prediction (context model), an in-app
+Not in the MVP: next-word prediction, an in-app
 personal-dictionary editor, dictionary imports, glide typing, clipboard
 manager, voice input, physical keyboard.
 
@@ -524,7 +526,7 @@ keyboard switcher.
 ### 3. Test without a device
 
 ```powershell
-# core logic: 287 tests, over 200,000 daily-life sentences across five
+# core logic: 296 tests, over 200,000 daily-life sentences across five
 # languages, 16,195 typo/contraction fixture rows, ~30,000 full interaction
 # sessions, 1,836 exact contraction cases, 7,695 fuzzy contraction executions
 # and 1,488 single-letter checks
@@ -668,7 +670,7 @@ otherwise `assembleRelease` produces an unsigned APK.
 
 This snapshot was built and linted on Windows with:
 
-- Rust 1.101 (nightly), `cargo test`: 287 tests, 14 ignored slow/report layers,
+- Rust 1.101 (nightly), `cargo test`: 296 tests, 14 ignored slow/report layers,
   over 200,000 daily-life sentences across the five supported languages, plus
   the 16,195 typo/contraction fixture rows, ~30,000 generated interaction
   sessions, 1,836 exact contraction cases, 7,695 fuzzy contraction executions
@@ -704,7 +706,7 @@ untested.
 
 ## Roadmap
 
-1. **Prediction** — next-word model and context-aware ranking, so the strip
+1. **Prediction** — next-word prediction and a wider context model, so the strip
    earns its space.
 2. **Typing comfort** — magnification popup above the strip, per-letter touch
    model, haptic strength setting.

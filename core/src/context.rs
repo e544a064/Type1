@@ -5,6 +5,7 @@
 //! strings and need no vocabulary map. A context row stores at most eight
 //! continuations with an 8-bit probability.
 
+use std::collections::HashSet;
 use std::sync::OnceLock;
 
 const MAGIC: &[u8; 4] = b"T1BG";
@@ -66,7 +67,36 @@ impl BigramModel {
 		self.find(context).is_some()
 	}
 
-	/// Quantised probability (1-255) of `next` after `context`.
+	/// Continuations of one context as `(word hash, quantised probability)`.
+	pub fn continuations(&self, context: u64) -> Vec<(u64, u8)> {
+		let Some((start, count)) = self.find(context) else {
+			return Vec::new();
+		};
+		let base = HEADER + self.contexts * ROW + start as usize * CONTINUATION;
+		(0..count as usize)
+		. map(|index| {
+			let offset = base + index * CONTINUATION;
+			let hash = u64::from_le_bytes(
+				self.bytes[offset..offset + 8].try_into().unwrap(),
+			);
+			(hash, self.bytes[offset + 8])
+		})
+		. collect()
+	}
+
+	/// Every word hash that appears as a continuation.
+	pub fn continuation_hashes(&self) -> HashSet<u64> {
+		let total = self.bytes.len().saturating_sub(HEADER + self.contexts * ROW)
+			/ CONTINUATION;
+		let base = HEADER + self.contexts * ROW;
+		(0..total)
+		. map(|index| {
+			let offset = base + index * CONTINUATION;
+			u64::from_le_bytes(self.bytes[offset..offset + 8].try_into().unwrap())
+		})
+		. collect()
+	}
+
 	pub fn probability(&self, context: u64, next: u64) -> Option<u8> {
 		let (start, count) = self.find(context)?;
 		let base = HEADER + self.contexts * ROW + start as usize * CONTINUATION;

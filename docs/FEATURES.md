@@ -107,8 +107,9 @@ Baseline of what mainstream Android keyboards offer, and where Type1 stands.
       (`bknjpur` → `bonjour`), spelling variants (`commant` → `comment`) and
       a last-resort closest-word suggestion (`bodjmur` → `bonjour`)
 - [x] Sentence-context bigram reranking for English, French, Spanish and
-      Italian suggestion order, using the previous word; automatic replacement
-      still uses the context-free confidence model
+      Italian suggestion order, using the previous word, plus context-generated
+      suggestion-only candidates for real-word confusions (`their`/`there`);
+      automatic replacement still uses the context-free confidence model
 - [x] Re-suggest corrections when the caret moves back into an existing word
 - [x] Full-word suggestions and replacement when typing inside a word
 - [ ] Next-word prediction
