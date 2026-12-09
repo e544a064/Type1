@@ -109,7 +109,8 @@ Baseline of what mainstream Android keyboards offer, and where Type1 stands.
 - [x] Sentence-context bigram reranking for English, French, Spanish and
       Italian suggestion order, using the previous word, plus context-generated
       suggestion-only candidates for real-word confusions (`their`/`there`);
-      automatic replacement still uses the context-free confidence model
+      the same prior joins the automatic keep/replace decision as a signed
+      term
 - [x] Re-suggest corrections when the caret moves back into an existing word
 - [x] Full-word suggestions and replacement when typing inside a word
 - [ ] Next-word prediction

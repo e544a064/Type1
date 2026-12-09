@@ -113,6 +113,10 @@ const CONTEXT_FLOOR: f32 = -5.541;
 /// Largest gap between the two best same-tier candidates before context is
 /// allowed to rescore the list.
 const CONTEXT_MAX_GAP: f32 = 3.0;
+/// Weight of the signed context log-ratio in the automatic-apply belief.
+/// Unlike the suggestion bonus this can be negative, so context may defend the
+/// typed word instead of only promoting candidates.
+const CONTEXT_APPLY_WEIGHT: f32 = 1.0;
 /// A contraction alias is more likely than the bare key that produced it
 /// (`dont` is usually a misspelling of `don't`). The bonus applies after the
 /// ordinary candidate has been scored, so a genuinely closer word still wins.
@@ -270,7 +274,7 @@ pub struct SuggestContext<'a> {
 	pub previous: &'a [String],
 	pub sentence_start: bool,
 	/// Let the context prior influence automatic replacement as well as the
-	/// suggestion order. Off until the confidence thresholds are tuned.
+	/// suggestion order.
 	pub rerank_apply: bool,
 }
 
@@ -1205,6 +1209,17 @@ impl Corrector {
 		surfaces
 	}
 
+	/// True when the typed form is within one edit of a curated contraction key.
+	/// This is the signal that the user is aiming at a contraction, not an
+	/// ordinary word that merely happens to sit near one.
+	fn near_contraction_key(&self, lower: &str) -> bool {
+		self.languages.iter().any(|language| {
+			language.contractions.iter().any(|&(key, _)| {
+				key.eq_ignore_ascii_case(lower) || levenshtein(lower, key) <= 1
+			})
+		})
+	}
+
 	/// The contraction for a typed key that is also an ordinary word
 	/// (`lets` -> `let's`), unless another active language has the key as a
 	/// real word. Only the engine may apply such a contraction, and only at
@@ -1525,21 +1540,43 @@ impl Corrector {
 		}
 	}
 
-	/// Boost candidates that the previous word makes likely. Only the top tier
-	/// is considered, and only when its first two entries are close enough for
-	/// context to change the answer. Unlisted candidates back off neutrally.
-	fn apply_context(&self, list: &mut [Candidate], context: &SuggestContext) -> bool {
-		let Some(model) = self.context_model else {
-			return false;
-		};
+	/// Row key for the current context, or `None` when the model has no row.
+	fn context_key(&self, context: &SuggestContext) -> Option<u64> {
+		let model = self.context_model?;
 		let key = if let Some(word) = context.previous.last() {
 			context::hash_word(word)
 		} else if context.sentence_start {
 			context::start_hash()
 		} else {
+			return None;
+		};
+		model.has_context(key).then_some(key)
+	}
+
+	/// Log-probability of `word` after `key`. Unlisted words use the same
+	/// neutral floor as the suggestion reranker, so only relative evidence
+	/// matters.
+	fn context_log_probability(&self, key: u64, word: &str) -> f32 {
+		let Some(model) = self.context_model else {
+			return CONTEXT_FLOOR;
+		};
+		match model.probability(key, context::hash_word(word)) {
+			Some(probability) => (probability as f32 / 255.0).ln(),
+			None => CONTEXT_FLOOR,
+		}
+	}
+
+	/// Boost candidates that the previous word makes likely. Only the top tier
+	/// is considered, and only when its first two entries are close enough for
+	/// context to change the answer. Unlisted candidates back off neutrally.
+	fn apply_context(&self, list: &mut [Candidate], context: &SuggestContext) -> bool {
+		let Some(key) = self.context_key(context) else {
 			return false;
 		};
-		if !model.has_context(key) || list.len() < 2 {
+		let Some(model) = self.context_model else {
+			return false;
+		};
+		if list.len() < 2 {
 			return false;
 		}
 		sort_candidates(list);
@@ -1807,9 +1844,6 @@ impl Corrector {
 			);
 		}
 		let mut list: Vec<Candidate> = into_candidate_list(found);
-		if context.rerank_apply {
-			self.apply_context(&mut list, context);
-		}
 		let best_tier2 = (
 			list
 			. iter()
@@ -1879,8 +1913,25 @@ impl Corrector {
 			. map_or(UNKNOWN_KEEP_SCORE, |score| score + KNOWN_KEEP_BONUS)
 		);
 		// Evaluate each candidate's apply belief once; the posterior needs it
-		// for the normalizer, the winner and the runner-up.
-		let mut weights: Vec<f32> = list.iter().map(Candidate::apply_belief).collect();
+		// for the normalizer, the winner and the runner-up. The context ratio is
+		// signed: it can defend the typed word as well as promote a candidate.
+		let context_key = if context.rerank_apply {
+			self.context_key(context)
+		} else {
+			None
+		};
+		let typed_context = context_key.map(|key| self.context_log_probability(key, &lower));
+		let mut weights: Vec<f32> = list
+			.iter()
+			.map(|candidate| {
+				let mut belief = candidate.apply_belief();
+				if let (Some(key), Some(typed_log)) = (context_key, typed_context) {
+					let candidate_log = self.context_log_probability(key, &candidate.text);
+					belief += CONTEXT_APPLY_WEIGHT * (candidate_log - typed_log);
+				}
+				belief
+			})
+			.collect();
 		let max_belief = weights.iter().copied().fold(keep_score, f32::max);
 		for weight in &mut weights {
 			*weight = (*weight - max_belief).exp();
@@ -1905,18 +1956,37 @@ impl Corrector {
 		if apply {
 			// Do not pick between a contraction and a nearby contraction
 			// explanation: `houldnt` can be any of should/could/would, and a
-			// normal word must not beat a nearby contraction either.
+			// normal word must not beat a contraction when the typed form is
+			// one edit from that contraction's key or the two are close in the
+			// strip. Context can otherwise promote `you` over `you'd`.
 			let contraction_surfaces = self.contraction_surfaces();
-			let best_rank = best.score;
-			let close_contraction = list.iter().any(|candidate| {
+			let best_is_contraction = contraction_surfaces.contains(&best.text.to_lowercase());
+			let contractions: Vec<&Candidate> = list
+			.iter()
+			.filter(|candidate| {
 				candidate.tier < 3
-				&& candidate.text != best.text
 				&& contraction_surfaces.contains(&candidate.text.to_lowercase())
-				&& best_rank - candidate.score < CONTRACTION_APPLY_MARGIN
+			})
+			.collect();
+			let close = contractions.iter().any(|candidate| {
+				candidate.text != best.text
+				&& best.score - candidate.score < CONTRACTION_APPLY_MARGIN
 			});
-			if close_contraction {
+			if !best_is_contraction {
+				let near_key = !contractions.is_empty() && self.near_contraction_key(&lower);
+				if close || near_key {
+					apply = false;
+				}
+			} else if close {
 				apply = false;
 			}
+		}
+		// Accent-only variants of a word that is already valid cannot be
+		// separated by a word bigram: the more frequent unaccented form wins
+		// almost every row even when the sentence needs the accented one.
+		// Keep the typed form; both forms remain available in the suggestions.
+		if is_known && accent_only(&best.text, &lower) {
+			apply = false;
 		}
 		if personal_exact || best.personal {
 			apply = false;
@@ -1929,9 +1999,8 @@ impl Corrector {
 			// dictionary already knows.
 			apply = false;
 		}
-		// Context only reorders suggestions by default. Automatic replacement has
-		// to prove itself against the false-correction rate before it may use
-		// the bigram prior.
+		// When the decision keeps the typed word, context only adds suggestions
+		// or reranks unknown typos.
 		if !apply {
 			let mut added = false;
 			if is_known {
@@ -2602,6 +2671,10 @@ fn candidates(typed: &str) -> Vec<Candidate> {
 	. candidates(typed)
 }
 
+fn accent_only(candidate: &str, typed: &str) -> bool {
+	candidate != typed && fold(candidate) == fold(typed)
+}
+
 fn levenshtein(left: &str, right: &str) -> usize {
 	let left: Vec<char> = left.chars().collect();
 	let right: Vec<char> = right.chars().collect();
@@ -2774,6 +2847,15 @@ mod tests {
 		assert_eq!(best("daccord").as_deref(), Some("d'accord"));
 		assert_eq!(best("quil").as_deref(), Some("qu'il"));
 		assert_eq!(best("jusqua").as_deref(), Some("jusqu'à"));
+	}
+
+	#[test]
+	fn accent_only_known_words_are_not_auto_corrected() {
+		let profile = crate::profile::Profile::from_ids("qwerty", &["es"]).unwrap();
+		for word in ["el", "él"] {
+			let suggestion = profile.suggest(word);
+			assert!(!suggestion.apply, "{word} must stay as typed");
+		}
 	}
 
 	#[test]

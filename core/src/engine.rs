@@ -860,7 +860,7 @@ impl Engine {
 			&SuggestContext {
 				previous: &self.context_words,
 				sentence_start: self.word_starts_sentence,
-				rerank_apply: false,
+				rerank_apply: true,
 			},
 		);
 		self.suggestion_cache = Some((typed.to_string(), suggestion.clone()));

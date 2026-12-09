@@ -21,7 +21,8 @@ For a typed token `t`:
 6. Generate candidate words from the active language dictionaries.
 7. Merge duplicates, order the candidates, and keep at most eighteen.
 8. Decide whether the best candidate is confident enough to replace `t`
-   automatically. This decision uses the context-free confidence model.
+   automatically. When a sentence prior is available it joins the keep/replace
+   comparison as a signed term (§6.4).
 9. If the word is not auto-applied, let the sentence context add candidates
    for known words and reorder ambiguous suggestions.
 10. During typing, show the ordered candidates in the suggestion strip.
@@ -42,9 +43,9 @@ pipeline entirely.
 In one sentence: every multi-character candidate is a dictionary word or an
 apostrophe-restored form of one; ranking uses `1.5 × log-frequency` minus a
 layout-aware error cost, while auto-apply uses a separate length-normalized
-posterior that includes the “keep what I typed” hypothesis. Non-auto
-suggestions can additionally receive a compact sentence-bigram boost and, for
-known words, context-generated candidates (§5.12, §6.4).
+posterior that includes the “keep what I typed” hypothesis. When a sentence
+prior is available, a signed bigram ratio joins that posterior and the
+suggestion order (§5.12, §6.4).
 
 ## 2. Inputs and terminology
 
@@ -713,9 +714,10 @@ a dictionary word and is close to the typed token becomes a candidate.
 
 This channel exists because real-word confusions such as `their`/`there` or
 `your`/`you` are valid words, so the typo channels never generate the intended
-token. The context candidate is suggestion-only: it widens the strip and the
-popup without changing the automatic-correction decision. See §14 for measured
-availability and §6.4 for the separate reranking path.
+token. The generated candidate is suggestion-only: it widens the strip and the
+popup but is never auto-applied, even if it ranks first. The sentence prior can
+still influence which ordinary candidate is applied (§6.4). See §14 for measured
+availability.
 
 ## 6. Merging and ranking
 
@@ -768,11 +770,14 @@ known-word confidence filter, the strip is empty.
 The tier is a confidence class, not a channel order. Within tier 1, a very
 frequent neighbour can outrank a rare direct edit.
 
-### 6.4 Sentence-context reranking
+### 6.4 Sentence-context reranking and the keep decision
 
-Latin suggestions can be reordered by a compact word-bigram prior. The prior is
-applied only after the ordinary ranking and only when the list is genuinely
-ambiguous:
+Context has two roles: suggestion ordering and the automatic keep/replace
+comparison.
+
+**Suggestion ordering.** Latin suggestions can be reordered by a compact
+word-bigram prior. The prior is applied only after the ordinary ranking and only
+when the list is genuinely ambiguous:
 
 1. the previous word (or the sentence start marker) must have a row in the
    model;
@@ -790,15 +795,34 @@ bonus = 0.4 × (ln(p / 255) − ln(1 / 255))
 where `p` is the 8-bit continuation probability. The floor `ln(1 / 255)` is the
 probability of an unlisted continuation, so unlisted candidates back off
 neutrally instead of being penalised. The implementation uses the rounded
-constant `−5.541`. The bonus is added to the strip score and to the candidate's
-apply belief, but auto-apply still uses the context-free decision described in
-§8.2.
+constant `−5.541`. This bonus changes the suggestion order only.
 
-For known words the context is used only to add the candidate from §5.12; the
-existing order is left untouched, because a valid word should not be demoted by
-a single bigram. Unknown typos (four symbols or longer) may be reordered by the
-prior. `SuggestContext::rerank_apply` is reserved for evaluation; the engine
-passes `false`, so production auto-correction never depends on context.
+**Keep decision.** When the engine supplies context (`rerank_apply: true`), the
+apply posterior adds a signed term to every candidate:
+
+```
+belief += 1.0 × (ln P(candidate | previous) − ln P(typed | previous))
+```
+
+Unlisted words use the same `ln(1 / 255)` floor. Unlike the suggestion bonus,
+this term can be negative: a candidate that is less likely than the typed word
+in the sentence is demoted, while a candidate the sentence strongly supports can
+be promoted even when the context-free decision would have left the word alone.
+The "keep what I typed" hypothesis therefore competes against the sentence prior
+as well as the dictionary prior.
+
+Two guards keep this conservative:
+
+- Accent-only variants of an already-known word (`el`/`él`, `plait`/`plaît`)
+  are never auto-replaced. A word bigram cannot separate them reliably: the
+  unaccented form is more frequent in almost every row, even when the sentence
+  needs the accented one. The typed form is kept and both forms remain in the
+  suggestions. Missing-accent restoration for an unknown typed form
+  (`ecole → école`) is unaffected.
+- A normal word does not beat a plausible contraction. If the typed form is one
+  edit from a contraction key, or a contraction candidate is close in the strip,
+  the decision stays in the suggestion strip. Ambiguous contractions
+  (`houldnt`) also stay suggestions.
 
 ## 7. Multi-language behaviour
 
@@ -839,7 +863,11 @@ The following tokens are never corrected:
 - tokens shorter than two characters;
 - mixed-case tokens;
 - tokens for which correction is disabled by the host;
-- tokens marked as already reverted by an undo.
+- tokens marked as already reverted by an undo;
+- a known word whose best correction differs only by accents (`él`/`el`,
+  `plait`/`plaît`); both forms stay in the suggestions;
+- a normal word competing with a plausible contraction (`youc` near `you'd`,
+  `houldnt` near `shouldn't`).
 
 The best candidate is not applied if it is identical to the typed token.
 
@@ -860,6 +888,11 @@ belief     = 1.5 × L − 5 × rate − 7 × far_step
 `max_step` is the largest single change in the alignment. The average rate keeps
 a long word from being punished for having more letters; the `far_step` term
 keeps one far-off letter from hiding inside a good average.
+
+When sentence context is available, every candidate also receives the signed
+bigram term from §6.4. Because that term subtracts the typed word's context
+probability, it is equivalent to giving the keep hypothesis its own contextual
+prior: the candidate must be both a plausible typo and a plausible next word.
 
 “Keep exactly what I typed” is also a hypothesis. An unknown typed token gets a
 belief of `-2.0`. A known dictionary or personal word gets its real prior plus a
@@ -1063,6 +1096,7 @@ The correction memory:
 | Personal word base score | 8.0 |
 | Personal frequency bonus | 0.01 per frequency unit |
 | Context ranking weight | 0.4 |
+| Context apply weight | 1.0 |
 | Context unlisted log-floor | −5.541 (ln 1/255) |
 | Context rerank maximum gap | 3.0 |
 | Context candidate strength (typed listed) | +16 |
@@ -1192,14 +1226,15 @@ shipped models and the gated reranker:
 
 | Language | Evaluated | Baseline top-1/top-3 | Context top-1/top-3 | Improved | Regressed |
 |---|---:|---:|---:|---:|---:|
-| English | 2,644 | 2,255 / 2,606 | 2,298 / 2,606 | 43 | 0 |
+| English | 2,893 | 2,492 / 2,855 | 2,535 / 2,855 | 43 | 0 |
 | French | 1,351 | 1,195 / 1,345 | 1,226 / 1,345 | 32 | 1 |
 | Spanish | 2,258 | 2,022 / 2,251 | 2,024 / 2,252 | 4 | 1 |
 | Italian | 667 | 593 / 667 | 597 / 667 | 5 | 1 |
 
-The same harness applies the contextual reranker during automatic replacement
-as an experiment. Results are mixed (`EN` fixed 17 / lost 5, `FR` 1 / 0, `ES`
-1 / 10, `IT` 1 / 1), so the engine keeps `rerank_apply: false`.
+The harness also reports a narrow auto-apply slice: only cases the baseline
+already applied. That slice is no longer the acceptance test because it ignores
+the cases context newly promotes; the full baseline-versus-context comparison is
+in §14.6.
 
 ### 14.3 Real-word confusion evaluation
 
@@ -1228,11 +1263,12 @@ candidates with no ranked regression. Because the generated candidate is marked
 - Reranking was initially applied to every suggestion list. It gained top-1
   accuracy but produced a few regressions, so it was gated to an ambiguous
   same-tier list (§6.4).
-- Contextual automatic replacement was measured and rejected: the fixed/lost
-  ratio was not consistently positive (§14.2).
-- The current change adds suggestion-only context candidates for valid words
-  (§5.12). It closes the real-word confusion gap with no ranked regression in
-  the held-out confusion set, while leaving the automatic decision unchanged.
+- Contextual automatic replacement was first tried as a positive-only rerank
+  and rejected: it could promote a candidate but never defend the typed word.
+- Phase 1 adds suggestion-only context candidates for valid words (§5.12) and
+  replaces the positive-only apply bonus with a signed keep term (§6.4). It
+  gains 1,335 correct applies and removes 520 wrong ones on the Phase 0 harness
+  (§14.6), with 12 extra clean-text false corrections.
 
 ### 14.5 Accuracy diagnostic (Phase 0)
 
@@ -1281,6 +1317,40 @@ when the typed word is implausible, not just veto corrections. The clean pass
 also exposes language-specific false corrections, especially Spanish
 accentually distinct words such as `él → el`.
 
+### 14.6 Phase 1 contextual keep decision
+
+The engine now passes `rerank_apply: true`, so the signed context ratio from
+§6.4 joins the apply posterior. The Phase 0 harness reports the context-free
+baseline and the contextual decision on the same cases. This is the acceptance
+comparison.
+
+| Class | Correct (base → ctx) | Wrong (base → ctx) | Applied (base → ctx) | Precision |
+|---|---|---|---|---|
+| Adjacent | 10,859 → 11,140 | 4,357 → 4,219 | 15,216 → 15,359 | 71.4% → 72.5% |
+| Transpose | 19,694 → 20,213 | 859 → 811 | 20,553 → 21,024 | 95.8% → 96.1% |
+| Double | 15,116 → 15,160 | 2,013 → 1,771 | 17,129 → 16,931 | 88.2% → 89.5% |
+| Accent | 2,091 → 2,105 | 259 → 241 | 2,350 → 2,346 | 89.0% → 89.7% |
+| Valid word | 4,599 → 5,076 | 1,644 → 1,570 | 6,243 → 6,646 | 73.7% → 76.4% |
+| All | 52,359 → 53,694 | 9,132 → 8,612 | 61,491 → 62,306 | 85.2% → 86.2% |
+
+Clean held-out text moves from 286 to 298 false corrections (36.7 to 38.2 per
+10k tokens); known-word false corrections move from 52 to 67. So the change adds
+1,335 correct applies and removes 520 wrong ones, while adding 12 false
+corrections across 78,021 clean tokens. The remaining clean errors are mostly
+proper nouns and English spelling variants (`color → colour`).
+
+The accent-only guard is why the context-free baseline improved from the Phase 0
+numbers in §14.5 (438 → 286 false corrections). Letting the bigram decide
+accent-only pairs again raised Spanish false corrections from 40 to 135, so that
+path is deliberately closed: the model cannot separate `él` from `el` reliably.
+A trigram or morphology-aware model is needed before it can be reopened.
+
+Context can also promote a bare word over a contraction typo (`youc → you`), so
+the contraction guard now refuses to apply when the typed form is one edit from
+a contraction key, or when two contraction candidates are close in the strip.
+This keeps the fuzzy-contraction fixtures passing without giving up the context
+gains elsewhere.
+
 ## 15. Performance and memory
 
 The correction path is bounded and allocation-conscious:
@@ -1295,22 +1365,19 @@ The correction path is bounded and allocation-conscious:
   skip the aggressive-elision scan.
 - The context word map is built once on first use and contains only the
   dictionary words whose hashes occur in the model.
-- Context lookups are a binary search over hash-sorted rows; the reranker runs
-  only on an ambiguous top tier, and the candidate channel runs only for known
-  words when auto-apply is off.
+- Context lookups are a binary search over hash-sorted rows. The suggestion
+  reranker only touches an ambiguous top tier; the apply term scores each
+  candidate once when `rerank_apply` is on, and the candidate channel runs only
+  for known words when auto-apply is off.
 
-The full Rust suite (296 tests) passes, and `lintDebug` and `assembleDebug`
+The full Rust suite (297 tests) passes, and `lintDebug` and `assembleDebug`
 build successfully with this change.
 
 ## 16. Future work
 
-- Make the keep decision contextual: score `P(typed | context)` against
-  `P(candidate | context)` with a signed log-likelihood ratio, so context can
-  promote a suppressed correction or defend a valid typed word. The Phase 0
-  data in §14.5 shows both directions are needed.
-- Replace the small bigram with a trigram/backoff model if the accuracy
-  diagnostic shows a clear gain; the current 20,000-pair table is too sparse to
-  move auto-apply precision on its own.
+- Replace the small bigram with a trigram/backoff model. The signed keep term is
+  in place, but the 20,000-pair table is too sparse to handle accent-only pairs
+  and long-range grammar reliably.
 - Raise candidate recall with a reverse hash-to-word asset and a character
   n-gram index, so the intended word is present more often for valid-word and
   doubled-letter errors.

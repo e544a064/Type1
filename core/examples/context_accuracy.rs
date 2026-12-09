@@ -1,7 +1,7 @@
-//! Phase 0 accuracy diagnostic for automatic correction.
+//! Phase 0/1 accuracy diagnostic for automatic correction.
 //!
-//! This does not evaluate context; it measures the context-free production
-//! decision that Phase 1 will change. It answers three questions:
+//! This measures the context-free decision against the contextual keep
+//! decision on the same held-out data. It answers:
 //!
 //! * On clean held-out text, how often does the engine change a word that was
 //!   already right?
@@ -19,8 +19,9 @@
 
 use std::fs;
 
-use type1_core::correction::{Candidate, Suggestion};
+use type1_core::correction::{Candidate, SuggestContext, Suggestion};
 use type1_core::layout::Layout;
+use type1_core::personal::PersonalLexicon;
 use type1_core::Profile;
 
 /// Maximum evaluated cases per error class per language.
@@ -177,21 +178,32 @@ impl CleanStats {
 		}
 	}
 
-	fn report(&self, language: &str) {
+	fn report(&self, language: &str, label: &str, show_examples: bool) {
 		let per_ten_thousand = if self.tokens == 0 {
 			0.0
 		} else {
 			self.applied as f64 * 10_000.0 / self.tokens as f64
 		};
-		println!(
-			"{language:<3} clean      tokens={} known={} false={} ({per_ten_thousand:.1}/10k) known={} unknown={} examples={:?}",
-			self.tokens,
-			self.known,
-			self.applied,
-			self.applied_known,
-			self.applied_unknown,
-			self.examples
-		);
+		if show_examples {
+			println!(
+				"{language:<3} clean {label:<4} tokens={} known={} false={} ({per_ten_thousand:.1}/10k) known={} unknown={} examples={:?}",
+				self.tokens,
+				self.known,
+				self.applied,
+				self.applied_known,
+				self.applied_unknown,
+				self.examples
+			);
+		} else {
+			println!(
+				"{language:<3} clean {label:<4} tokens={} known={} false={} ({per_ten_thousand:.1}/10k) known={} unknown={}",
+				self.tokens,
+				self.known,
+				self.applied,
+				self.applied_known,
+				self.applied_unknown
+			);
+		}
 	}
 }
 
@@ -269,18 +281,27 @@ impl Keys {
 	}
 }
 
-fn words(text: &str) -> Vec<String> {
+/// Tokens with a flag that is true when the token starts a sentence. The
+/// separator pass treats `.`, `!` and `?` as sentence boundaries.
+fn tokens(text: &str) -> Vec<(String, bool)> {
 	let mut result = Vec::new();
 	let mut current = String::new();
+	let mut starts_sentence = true;
 	for character in text.chars() {
 		if character.is_alphabetic() || (character == '\'' && !current.is_empty()) {
 			current.push(character);
-		} else if !current.is_empty() {
-			result.push(std::mem::take(&mut current));
+		} else {
+			if !current.is_empty() {
+				result.push((std::mem::take(&mut current), starts_sentence));
+				starts_sentence = false;
+			}
+			if matches!(character, '.' | '!' | '?') {
+				starts_sentence = true;
+			}
 		}
 	}
 	if !current.is_empty() {
-		result.push(current);
+		result.push((current, starts_sentence));
 	}
 	result
 }
@@ -409,14 +430,14 @@ fn generate(kind: Kind, word: &str, keys: &Keys, profile: &Profile) -> Option<St
 	}
 }
 
-fn report(language: &str, kind: Kind, stats: &Stats) {
+fn report(language: &str, kind: Kind, label: &str, stats: &Stats) {
 	let precision = if stats.applied == 0 {
 		0.0
 	} else {
 		100.0 * stats.correct as f64 / stats.applied as f64
 	};
 	println!(
-		"{language:<3} {:<10} n={:<6} present={:<6} applied={:<6} correct={:<6} wrong={:<5} rerank={:<5} recall={:<5} suppressed-right={:<5} precision={precision:.1}%",
+		"{language:<3} {:<10} {label:<4} n={:<6} present={:<6} applied={:<6} correct={:<6} wrong={:<5} rerank={:<5} recall={:<5} suppressed-right={:<5} precision={precision:.1}%",
 		kind.name(),
 		stats.cases,
 		stats.present(),
@@ -433,14 +454,20 @@ fn evaluate(
 	language: &str,
 	layout: &str,
 	path: &str,
-	totals: &mut [Stats; 5],
-	clean_totals: &mut CleanStats,
+	baseline_totals: &mut [Stats; 5],
+	context_totals: &mut [Stats; 5],
+	baseline_clean_totals: &mut CleanStats,
+	context_clean_totals: &mut CleanStats,
 ) {
 	let profile = Profile::from_ids(layout, &[language]).unwrap();
 	let keys = Keys::new(profile.layout);
+	let personal = PersonalLexicon::default();
 	let source = fs::read_to_string(path).unwrap();
-	let mut stats: [Stats; 5] = [Stats::new(); 5];
-	let mut clean = CleanStats::new();
+	let mut baseline: [Stats; 5] = [Stats::new(); 5];
+	let mut contextual: [Stats; 5] = [Stats::new(); 5];
+	let mut clean_baseline = CleanStats::new();
+	let mut clean_context = CleanStats::new();
+	let mut last_word: Option<String> = None;
 	let mut sentence_index = 0usize;
 	for line in source.lines() {
 		if line.starts_with('#') {
@@ -452,53 +479,97 @@ fn evaluate(
 			continue;
 		}
 		let text = line.split('\t').next_back().unwrap_or("");
-		for token in words(text) {
+		for (token, starts_sentence) in tokens(text) {
 			let lower = token.to_lowercase();
+			let previous: Vec<String> = if starts_sentence {
+				Vec::new()
+			} else {
+				last_word.iter().cloned().collect()
+			};
+			last_word = Some(lower.clone());
 			if !eval_token(&lower) {
 				continue;
 			}
 			let known = is_known(&profile, &lower);
-			if clean.tokens < CLEAN_CAP {
+			if clean_baseline.tokens < CLEAN_CAP {
 				let suggestion = profile.suggest(&lower);
-				clean.record(&lower, known, &suggestion);
+				clean_baseline.record(&lower, known, &suggestion);
+				let suggestion = profile.suggest_with_context(
+					&lower,
+					&personal,
+					&SuggestContext {
+						previous: &previous,
+						sentence_start: starts_sentence,
+						rerank_apply: true,
+					},
+				);
+				clean_context.record(&lower, known, &suggestion);
 			}
 			if !known {
 				continue;
 			}
 			for (index, kind) in KINDS.iter().enumerate() {
-				if stats[index].cases >= CLASS_CAP {
+				if baseline[index].cases >= CLASS_CAP {
 					continue;
 				}
 				let Some(error) = generate(*kind, &lower, &keys, &profile) else {
 					continue;
 				};
 				let suggestion = profile.suggest(&error);
-				stats[index].record(&suggestion, &lower);
+				baseline[index].record(&suggestion, &lower);
+				let suggestion = profile.suggest_with_context(
+					&error,
+					&personal,
+					&SuggestContext {
+						previous: &previous,
+						sentence_start: starts_sentence,
+						rerank_apply: true,
+					},
+				);
+				contextual[index].record(&suggestion, &lower);
 			}
 		}
 	}
 	for (index, kind) in KINDS.iter().enumerate() {
-		report(language, *kind, &stats[index]);
-		totals[index].add(&stats[index]);
+		report(language, *kind, "base", &baseline[index]);
+		report(language, *kind, "ctx", &contextual[index]);
+		baseline_totals[index].add(&baseline[index]);
+		context_totals[index].add(&contextual[index]);
 	}
-	clean.report(language);
-	clean_totals.add(&clean);
+	clean_baseline.report(language, "base", false);
+	clean_context.report(language, "ctx", true);
+	baseline_clean_totals.add(&clean_baseline);
+	context_clean_totals.add(&clean_context);
 }
 
+/// The TSV files use one sentence per line; the held-out counter is a loop
+/// index rather than the file line number so comment lines do not shift it.
 fn main() {
-	let mut totals: [Stats; 5] = [Stats::new(); 5];
-	let mut clean_totals = CleanStats::new();
+	let mut baseline_totals: [Stats; 5] = [Stats::new(); 5];
+	let mut context_totals: [Stats; 5] = [Stats::new(); 5];
+	let mut baseline_clean_totals = CleanStats::new();
+	let mut context_clean_totals = CleanStats::new();
 	for (language, layout, file) in [
 		("en", "qwerty", "tests/data/en_daily_sentences.tsv"),
 		("fr", "azerty", "tests/data/fr_daily_sentences.tsv"),
 		("es", "qwerty", "tests/data/es_daily_sentences.tsv"),
 		("it", "qwerty", "tests/data/it_daily_sentences.tsv"),
 	] {
-		evaluate(language, layout, file, &mut totals, &mut clean_totals);
+		evaluate(
+			language,
+			layout,
+			file,
+			&mut baseline_totals,
+			&mut context_totals,
+			&mut baseline_clean_totals,
+			&mut context_clean_totals,
+		);
 	}
 	println!();
 	for (index, kind) in KINDS.iter().enumerate() {
-		report("ALL", *kind, &totals[index]);
+		report("ALL", *kind, "base", &baseline_totals[index]);
+		report("ALL", *kind, "ctx", &context_totals[index]);
 	}
-	clean_totals.report("ALL");
+	baseline_clean_totals.report("ALL", "base", false);
+	context_clean_totals.report("ALL", "ctx", true);
 }
