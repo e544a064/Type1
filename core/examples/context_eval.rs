@@ -7,6 +7,7 @@
 
 use std::fs;
 
+use type1_core::context;
 use type1_core::correction::SuggestContext;
 use type1_core::layout;
 use type1_core::personal::PersonalLexicon;
@@ -14,6 +15,10 @@ use type1_core::Profile;
 
 struct Stats {
 	eligible: usize,
+	rows_present: usize,
+	rows_missing: usize,
+	targets_present: usize,
+	targets_missing: usize,
 	auto_applied: usize,
 	auto_correct: usize,
 	auto_wrong: usize,
@@ -35,6 +40,10 @@ impl Stats {
 	fn new() -> Self {
 		Stats {
 			eligible: 0,
+			rows_present: 0,
+			rows_missing: 0,
+			targets_present: 0,
+			targets_missing: 0,
 			auto_applied: 0,
 			auto_correct: 0,
 			auto_wrong: 0,
@@ -133,6 +142,22 @@ fn evaluate(language: &str, layout_id: &str, path: &str) -> Stats {
 			};
 			stats.eligible += 1;
 			let previous = vec![tokens[index - 1].clone()];
+			let model = context::for_language(language).expect("context model");
+			let previous_hash = context::hash_word(&previous[0]);
+			if model.has_context(previous_hash) {
+				stats.rows_present += 1;
+				if (
+					model
+					. probability(previous_hash, context::hash_word(target))
+					. is_some()
+				) {
+					stats.targets_present += 1;
+				} else {
+					stats.targets_missing += 1;
+				}
+			} else {
+				stats.rows_missing += 1;
+			}
 			if baseline.apply {
 				stats.auto_applied += 1;
 				if baseline_rank == 0 {
@@ -215,8 +240,12 @@ fn main() {
 	] {
 		let stats = evaluate(language, layout_id, file);
 		println!(
-			"{language}: eligible {}, auto {}/{} wrong, auto apply: kept {}, lost {}, fixed {}, still wrong {}; evaluated {}, baseline top1/top3 {}/{}, context top1/top3 {}/{}, reordered {}, improved {}, regressed {}",
+			"{language}: eligible {}, row {}/{}, target {}/{}; auto {}/{} wrong, auto apply: kept {}, lost {}, fixed {}, still wrong {}; evaluated {}, baseline top1/top3 {}/{}, context top1/top3 {}/{}, reordered {}, improved {}, regressed {}",
 			stats.eligible,
+			stats.rows_present,
+			stats.rows_present + stats.rows_missing,
+			stats.targets_present,
+			stats.targets_present + stats.targets_missing,
 			stats.auto_correct,
 			stats.auto_applied,
 			stats.auto_kept,

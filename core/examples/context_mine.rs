@@ -1,0 +1,118 @@
+//! Mine `(previous word, intended word)` pairs from the training split of the
+//! daily sentence fixtures. These pairs are the utility signal for the 20k
+//! context-model selection: they are the corrections that context actually has
+//! to choose between.
+//!
+//! Run from `core/`:
+//!
+//! ```text
+//! cargo run --release --example context_mine -- en qwerty tests/data/en_daily_sentences.tsv data/context/mined-en.tsv
+//! ```
+//!
+//! Pass an optional final `max_cases` argument to stop after a sample.
+
+use std::fs::File;
+use std::io::{BufWriter, Write};
+
+use type1_core::layout;
+use type1_core::Profile;
+
+fn words(text: &str) -> Vec<String> {
+	let mut result = Vec::new();
+	let mut current = String::new();
+	for character in text.chars() {
+		if character.is_alphabetic() || (character == '\'' && !current.is_empty()) {
+			current.push(character);
+		} else if !current.is_empty() {
+			result.push(std::mem::take(&mut current).to_lowercase());
+		}
+	}
+	if !current.is_empty() {
+		result.push(current.to_lowercase());
+	}
+	result
+}
+
+fn one_key_typo(word: &str, letters: &[char]) -> Option<String> {
+	let mut chars: Vec<char> = word.chars().collect();
+	let index = chars.iter().position(|c| c.is_ascii_lowercase())?;
+	let key = letters.iter().position(|c| *c == chars[index])?;
+	let mut target = key + 1;
+	while target < letters.len() && letters[target] == chars[index] {
+		target += 1;
+	}
+	if target >= letters.len() {
+		target = key.saturating_sub(1);
+	}
+	if target == key {
+		return None;
+	}
+	chars[index] = letters[target];
+	Some(chars.into_iter().collect())
+}
+
+fn main() {
+	let args: Vec<String> = std::env::args().collect();
+	if args.len() < 5 {
+		eprintln!("usage: context_mine <lang> <layout> <sentences.tsv> <out.tsv> [max_cases]");
+		std::process::exit(1);
+	}
+	let max_cases = args.get(5).and_then(|value| value.parse().ok()).unwrap_or(usize::MAX);
+	let language = &args[1];
+	let profile = Profile::from_ids(&args[2], &[language.as_str()]).unwrap();
+	let letters: Vec<char> = (
+		layout::find(&args[2])
+		. unwrap()
+		. letters
+		. iter()
+		. filter_map(|letter| letter.commit.chars().next())
+		. collect()
+	);
+	let source = std::fs::read_to_string(&args[3]).unwrap();
+	let output = File::create(&args[4]).unwrap();
+	let mut writer = BufWriter::new(output);
+	let mut sentence_index = 0usize;
+	let mut cases = 0usize;
+	for line in source.lines() {
+		if line.starts_with('#') {
+			continue;
+		}
+		let training = sentence_index % 10 != 9;
+		sentence_index += 1;
+		if !training {
+			continue;
+		}
+		let text = line.split('\t').last().unwrap_or("");
+		let tokens = words(text);
+		for index in 1..tokens.len() {
+			let target = &tokens[index];
+			if target.chars().count() < 4 || !target.chars().all(|c| c.is_ascii_alphabetic()) {
+				continue;
+			}
+			let Some(typo) = one_key_typo(target, &letters) else {
+				continue;
+			};
+			let suggestion = profile.suggest(&typo);
+			if suggestion.apply {
+				continue;
+			}
+			if (
+				!suggestion
+				. candidates
+				. iter()
+				. any(|candidate| candidate.text.eq_ignore_ascii_case(target))
+			) {
+				continue;
+			}
+			writeln!(writer, "{}\t{}", tokens[index - 1], target).unwrap();
+			cases += 1;
+			if cases >= max_cases {
+				break;
+			}
+		}
+		if cases >= max_cases {
+			break;
+		}
+	}
+	eprintln!("{language}: {cases} useful typo cases");
+}

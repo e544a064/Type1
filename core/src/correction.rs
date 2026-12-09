@@ -106,7 +106,7 @@ const CONTRACTION_LOG_FREQ: f32 = 8.0;
 /// and whose apostrophe surface is also absent.
 const CONTRACTION_FALLBACK_LOG_FREQ: f32 = 3.0;
 /// Weight of the sentence-context log-probability in candidate ranking.
-const CONTEXT_WEIGHT: f32 = 0.6;
+const CONTEXT_WEIGHT: f32 = 0.4;
 /// Log-probability used when the context row exists but the candidate is not a
 /// listed continuation.
 const CONTEXT_FLOOR: f32 = -5.541;
