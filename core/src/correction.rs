@@ -110,6 +110,9 @@ const CONTEXT_WEIGHT: f32 = 0.4;
 /// Log-probability used when the context row exists but the candidate is not a
 /// listed continuation.
 const CONTEXT_FLOOR: f32 = -5.541;
+/// Largest gap between the two best same-tier candidates before context is
+/// allowed to rescore the list.
+const CONTEXT_MAX_GAP: f32 = 3.0;
 /// A contraction alias is more likely than the bare key that produced it
 /// (`dont` is usually a misspelling of `don't`). The bonus applies after the
 /// ordinary candidate has been scored, so a genuinely closer word still wins.
@@ -1508,30 +1511,61 @@ impl Corrector {
 		}
 	}
 
-	/// Add the word-bigram prior to each candidate. Missing rows back off to the
-	/// unigram model; a known row penalises candidates that are not continuations.
-	fn apply_context(&self, list: &mut [Candidate], context: &SuggestContext) {
+	/// Boost candidates that the previous word makes likely. Only the top tier
+	/// is considered, and only when its first two entries are close enough for
+	/// context to change the answer. Unlisted candidates back off neutrally.
+	fn apply_context(&self, list: &mut [Candidate], context: &SuggestContext) -> bool {
 		let Some(model) = self.context_model else {
-			return;
+			return false;
 		};
 		let key = if let Some(word) = context.previous.last() {
 			context::hash_word(word)
 		} else if context.sentence_start {
 			context::start_hash()
 		} else {
-			return;
+			return false;
 		};
-		let known = model.has_context(key);
+		if !model.has_context(key) || list.len() < 2 {
+			return false;
+		}
+		sort_candidates(list);
+		let top_tier = list[0].tier;
+		let mut top = Vec::new();
+		for candidate in list.iter() {
+			if candidate.tier != top_tier {
+				break;
+			}
+			top.push(candidate);
+		}
+		if top.len() < 2 || top[0].score - top[1].score > CONTEXT_MAX_GAP {
+			return false;
+		}
+		let mut listed = false;
+		for candidate in &top {
+			if (
+				model
+				. probability(key, context::hash_word(&candidate.text))
+				. is_some()
+			) {
+				listed = true;
+				break;
+			}
+		}
+		if !listed {
+			return false;
+		}
+		let mut changed = false;
 		for candidate in list {
-			let probability = model.probability(key, context::hash_word(&candidate.text));
-			let bonus = match probability {
-				Some(value) => (value as f32 / 255.0).ln(),
-				None if known => CONTEXT_FLOOR,
-				None => continue,
-			} * CONTEXT_WEIGHT;
+			let Some(probability) = model.probability(key, context::hash_word(&candidate.text)) else {
+				continue;
+			};
+			let log_probability = (probability as f32 / 255.0).ln();
+			let bonus = CONTEXT_WEIGHT * (log_probability - CONTEXT_FLOOR);
 			candidate.context_bonus = bonus;
 			candidate.score += bonus;
+			changed = true;
 		}
+		changed
 	}
 
 	/// Candidates for the strip plus the auto-apply decision. Known words are
@@ -1786,8 +1820,7 @@ impl Corrector {
 		// Context only reorders suggestions by default. Automatic replacement has
 		// to prove itself against the false-correction rate before it may use
 		// the bigram prior.
-		if !context.rerank_apply && !apply {
-			self.apply_context(&mut list, context);
+		if !context.rerank_apply && !apply && self.apply_context(&mut list, context) {
 			sort_candidates(&mut list);
 		}
 		Suggestion {
