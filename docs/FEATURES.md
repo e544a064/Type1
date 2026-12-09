@@ -106,11 +106,11 @@ Baseline of what mainstream Android keyboards offer, and where Type1 stands.
       elisions with a mistyped clitic (`vqjmd` → `t'aime`), two-key slips
       (`bknjpur` → `bonjour`), spelling variants (`commant` → `comment`) and
       a last-resort closest-word suggestion (`bodjmur` → `bonjour`)
-- [x] Sentence-context bigram reranking for English, French, Spanish and
-      Italian suggestion order, using the previous word, plus context-generated
-      suggestion-only candidates for real-word confusions (`their`/`there`);
-      the same prior joins the automatic keep/replace decision as a signed
-      term
+- [x] Sentence-context n-gram reranking for English, French, Spanish and
+      Italian suggestion order, using the previous two words with trigram
+      backoff, plus context-generated suggestion-only candidates for real-word
+      confusions (`their`/`there`); the same prior joins the automatic
+      keep/replace decision as a signed term
 - [x] Re-suggest corrections when the caret moves back into an existing word
 - [x] Full-word suggestions and replacement when typing inside a word
 - [ ] Next-word prediction

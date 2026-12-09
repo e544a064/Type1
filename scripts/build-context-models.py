@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Build the compact word-bigram context models.
+"""Build the compact word-bigram and word-trigram context models.
 
-Each language stores exactly 20,000 `(previous, next)` pairs. The selection is
-coverage-first: pairs mined from ambiguous typo cases by
-`core/examples/context_mine.rs` get the first 15,000 slots, then the most
+Each language stores exactly 20,000 `(previous, next)` bigram pairs and a
+pruned trigram table. Selection is coverage-first: pairs mined from ambiguous
+typo cases by `core/examples/context_mine.rs` get the first slots, then the most
 frequent corpus pairs fill the rest. Pairs are stored as 64-bit hashes plus
 8-bit quantised probabilities, so the binary contains no strings.
 
-Layout:
+Bigram layout:
 
     magic      4 bytes   b"T1BG"
     version    1 byte    1
@@ -15,6 +15,9 @@ Layout:
     contexts   u32      number of context rows
     rows       contexts * (u64 hash, u32 continuation offset, u16 count)
     conts      (u64 next_hash, u8 quantised probability)
+
+The trigram file uses the same layout with magic `T1TG`. Its context hash is
+FNV-1a over `previous2 + "\\x1f" + previous1`.
 
 Invoked from the repository root:
 
@@ -31,6 +34,9 @@ OUT = ROOT / "core/data/context"
 TARGET_PAIRS = 20_000
 MINED_BUDGET = 15_000
 MAX_CONTINUATIONS = 64
+TRIGRAM_TARGET_PAIRS = 100_000
+TRIGRAM_MINED_BUDGET = 40_000
+TRIGRAM_MAX_CONTINUATIONS = 16
 START = "<s>"
 
 LANGUAGES = {
@@ -87,6 +93,31 @@ def read_mined(language):
             if len(parts) == 2:
                 counts[(parts[0], parts[1])] += 1
     return counts
+
+
+def read_mined_trigrams(language):
+    path = OUT / f"mined-{language}-tri.tsv"
+    counts = Counter()
+    if not path.exists():
+        return counts
+    with path.open(encoding="utf-8") as handle:
+        for line in handle:
+            parts = line.rstrip("\n").split("\t")
+            if len(parts) == 3:
+                counts[(parts[0], parts[1], parts[2])] += 1
+    return counts
+
+
+def write_table(path, magic, rows, continuations):
+    buffer = bytearray()
+    buffer += magic
+    buffer += struct.pack("<B3xI", 1, len(rows))
+    for context, offset, count in rows:
+        buffer += struct.pack("<QIH", context, offset, count)
+    for word, probability in continuations:
+        buffer += struct.pack("<QB", word, probability)
+    path.write_bytes(buffer)
+    return len(buffer)
 
 
 def build(language, path):
@@ -160,29 +191,102 @@ def build(language, path):
         rows.append((fnv1a(context), offset, len(entries)))
 
     rows.sort(key=lambda row: row[0])
-
-    buffer = bytearray()
-    buffer += b"T1BG"
-    buffer += struct.pack("<B3xI", 1, len(rows))
-    for context, offset, count in rows:
-        buffer += struct.pack("<QIH", context, offset, count)
-    for word, probability in continuations:
-        buffer += struct.pack("<QB", word, probability)
-
     OUT.mkdir(parents=True, exist_ok=True)
-    target = OUT / f"{language}.bin"
-    target.write_bytes(buffer)
+    size = write_table(OUT / f"{language}.bin", b"T1BG", rows, continuations)
     distinct = sum(len(counts) for counts in by_previous.values())
     print(
-        f"{language}: {pair_count} pairs, {len(rows)} contexts, "
-        f"{mined_used} mined pairs, {distinct} available, "
-        f"{len(buffer) / 1024:.0f} KiB"
+        f"{language}: {pair_count} bigram pairs, {len(rows)} contexts, "
+        f"{mined_used} mined pairs, {distinct} available, {size / 1024:.0f} KiB"
+    )
+
+
+def build_trigram(language, path):
+    by_context = defaultdict(Counter)
+    for text in read_sentences(path, held_out=False):
+        words = tokens(text)
+        if len(words) < 3:
+            continue
+        for index in range(2, len(words)):
+            by_context[(words[index - 2], words[index - 1])][words[index]] += 1
+
+    mined = read_mined_trigrams(language)
+    selected = {}
+    per_context = Counter()
+
+    def add(context, word):
+        counts = by_context.get(context)
+        if not counts or word not in counts:
+            return False
+        if per_context[context] >= TRIGRAM_MAX_CONTINUATIONS:
+            return False
+        words = selected.setdefault(context, set())
+        if word in words:
+            return False
+        words.add(word)
+        per_context[context] += 1
+        return True
+
+    mined_used = 0
+    selected_count = 0
+    for (previous2, previous1, word), _ in mined.most_common(TRIGRAM_MINED_BUDGET):
+        if selected_count >= TRIGRAM_MINED_BUDGET:
+            break
+        if add((previous2, previous1), word):
+            mined_used += 1
+            selected_count += 1
+
+    frequency = []
+    for context, counts in by_context.items():
+        for word, count in counts.items():
+            frequency.append((count, context[0], context[1], word))
+    frequency.sort(key=lambda item: (-item[0], item[1], item[2], item[3]))
+
+    for _, previous2, previous1, word in frequency:
+        if selected_count >= TRIGRAM_TARGET_PAIRS:
+            break
+        if add((previous2, previous1), word):
+            selected_count += 1
+
+    rows = []
+    continuations = []
+    pair_count = 0
+    for context in sorted(selected):
+        words = selected[context]
+        counts = by_context.get(context)
+        if not counts:
+            continue
+        total = sum(counts.values())
+        if total == 0:
+            continue
+        entries = sorted(
+            ((counts[word], word) for word in words if word in counts),
+            key=lambda item: (-item[0], item[1]),
+        )
+        if not entries:
+            continue
+        offset = len(continuations)
+        for count, word in entries:
+            probability = max(1, round(255 * count / total))
+            continuations.append((fnv1a(word), probability))
+            pair_count += 1
+        rows.append((fnv1a(f"{context[0]}\x1f{context[1]}"), offset, len(entries)))
+
+    rows.sort(key=lambda row: row[0])
+    OUT.mkdir(parents=True, exist_ok=True)
+    size = write_table(
+        OUT / f"{language}.tri.bin", b"T1TG", rows, continuations
+    )
+    distinct = sum(len(counts) for counts in by_context.values())
+    print(
+        f"{language}: {pair_count} trigram pairs, {len(rows)} contexts, "
+        f"{mined_used} mined pairs, {distinct} available, {size / 1024:.0f} KiB"
     )
 
 
 def main():
     for language, path in LANGUAGES.items():
         build(language, path)
+        build_trigram(language, path)
 
 
 if __name__ == "__main__":

@@ -139,7 +139,7 @@ fn evaluate(
 				let previous: Vec<String> = if index == 0 {
 					Vec::new()
 				} else {
-					vec![tokens[index - 1].clone()]
+					tokens[index.saturating_sub(2)..index].to_vec()
 				};
 				stats.cases += 1;
 				let baseline = profile.suggest(typed);

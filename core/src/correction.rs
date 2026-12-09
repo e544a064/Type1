@@ -9,7 +9,7 @@ use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
-use crate::context::{self, BigramModel};
+use crate::context::{self, BigramModel, TrigramModel};
 use crate::dictionary::{self, Word};
 use crate::hangul;
 use crate::language::{ElisionStyle, Language};
@@ -110,6 +110,8 @@ const CONTEXT_WEIGHT: f32 = 0.4;
 /// Log-probability used when the context row exists but the candidate is not a
 /// listed continuation.
 const CONTEXT_FLOOR: f32 = -5.541;
+/// Log-space penalty when a trigram row exists but backs off to the bigram.
+const TRIGRAM_BACKOFF_PENALTY: f32 = -0.7;
 /// Largest gap between the two best same-tier candidates before context is
 /// allowed to rescore the list.
 const CONTEXT_MAX_GAP: f32 = 3.0;
@@ -328,6 +330,14 @@ struct HangulIndex {
 	buckets: Vec<HangulBucket>,
 }
 
+/// Resolved n-gram rows for one suggestion. A trigram row takes precedence and
+/// backs off to the bigram row for unlisted words.
+#[derive(Clone, Copy)]
+struct ContextKeys {
+	trigram: Option<u64>,
+	bigram: Option<u64>,
+}
+
 /// Correction model for one keyboard profile: its key geometry and all of its
 /// language dictionaries.
 #[derive(Debug)]
@@ -340,6 +350,8 @@ pub struct Corrector {
 	elisions: bool,
 	/// Bigram model of the first active language that has one.
 	context_model: Option<&'static BigramModel>,
+	/// Trigram model of the same language, when present.
+	context_trigram: Option<&'static TrigramModel>,
 	/// Language that owns `context_model`.
 	context_language: Option<&'static Language>,
 	/// Words whose hashes appear in the context model, built on first use.
@@ -383,8 +395,13 @@ impl Corrector {
 		. languages
 		. iter()
 		. copied()
-		. find(|language| context::for_language(language.id).is_some());
+		. find(|language| {
+			context::for_language(language.id).is_some()
+			|| context::trigram_for_language(language.id).is_some()
+		});
 		let context_model = context_language.and_then(|language| context::for_language(language.id));
+		let context_trigram =
+			context_language.and_then(|language| context::trigram_for_language(language.id));
 		Corrector {
 			costs,
 			hangul,
@@ -398,6 +415,7 @@ impl Corrector {
 				. any(|language| language.elisions.is_some())
 			),
 			context_model,
+			context_trigram,
 			context_language,
 			context_words: OnceLock::new(),
 			hangul_index: OnceLock::new(),
@@ -1540,8 +1558,9 @@ impl Corrector {
 		}
 	}
 
-	/// Row key for the current context, or `None` when the model has no row.
-	fn context_key(&self, context: &SuggestContext) -> Option<u64> {
+	/// Bigram row key for the current context, or `None` when the model has no
+	/// row. Used by the candidate channel, which still draws from bigrams.
+	fn context_bigram_key(&self, context: &SuggestContext) -> Option<u64> {
 		let model = self.context_model?;
 		let key = if let Some(word) = context.previous.last() {
 			context::hash_word(word)
@@ -1553,27 +1572,65 @@ impl Corrector {
 		model.has_context(key).then_some(key)
 	}
 
-	/// Log-probability of `word` after `key`. Unlisted words use the same
-	/// neutral floor as the suggestion reranker, so only relative evidence
-	/// matters.
-	fn context_log_probability(&self, key: u64, word: &str) -> f32 {
-		let Some(model) = self.context_model else {
-			return CONTEXT_FLOOR;
-		};
-		match model.probability(key, context::hash_word(word)) {
-			Some(probability) => (probability as f32 / 255.0).ln(),
-			None => CONTEXT_FLOOR,
+	/// Resolved trigram and bigram rows for the current sentence context.
+	fn context_keys(&self, context: &SuggestContext) -> Option<ContextKeys> {
+		let trigram = (
+			context::trigram_key(context.previous)
+			. filter(|key| self.context_trigram.is_some_and(|model| model.has_context(*key)))
+		);
+		let bigram = self.context_bigram_key(context);
+		if trigram.is_none() && bigram.is_none() {
+			return None;
 		}
+		Some(ContextKeys { trigram, bigram })
 	}
 
-	/// Boost candidates that the previous word makes likely. Only the top tier
+	/// True when the n-gram table lists `word` for these keys, even after a
+	/// trigram-to-bigram backoff.
+	fn context_has_evidence(&self, keys: &ContextKeys, word: &str) -> bool {
+		let hash = context::hash_word(word);
+		if let (Some(key), Some(model)) = (keys.trigram, self.context_trigram) {
+			if model.probability(key, hash).is_some() {
+				return true;
+			}
+		}
+		if let (Some(key), Some(model)) = (keys.bigram, self.context_model) {
+			if model.probability(key, hash).is_some() {
+				return true;
+			}
+		}
+		false
+	}
+
+	/// Log-probability of `word` after the resolved context. A trigram miss
+	/// backs off to the bigram with a penalty; a total miss uses the neutral
+	/// floor, so only relative evidence matters.
+	fn context_log_probability(&self, keys: &ContextKeys, word: &str) -> f32 {
+		let hash = context::hash_word(word);
+		if let (Some(key), Some(model)) = (keys.trigram, self.context_trigram) {
+			if let Some(probability) = model.probability(key, hash) {
+				return (probability as f32 / 255.0).ln();
+			}
+			if let (Some(key), Some(model)) = (keys.bigram, self.context_model) {
+				if let Some(probability) = model.probability(key, hash) {
+					return (probability as f32 / 255.0).ln() + TRIGRAM_BACKOFF_PENALTY;
+				}
+			}
+			return CONTEXT_FLOOR;
+		}
+		if let (Some(key), Some(model)) = (keys.bigram, self.context_model) {
+			if let Some(probability) = model.probability(key, hash) {
+				return (probability as f32 / 255.0).ln();
+			}
+		}
+		CONTEXT_FLOOR
+	}
+
+	/// Boost candidates that the previous words make likely. Only the top tier
 	/// is considered, and only when its first two entries are close enough for
-	/// context to change the answer. Unlisted candidates back off neutrally.
+	/// context to change the answer. This pass changes suggestion order only.
 	fn apply_context(&self, list: &mut [Candidate], context: &SuggestContext) -> bool {
-		let Some(key) = self.context_key(context) else {
-			return false;
-		};
-		let Some(model) = self.context_model else {
+		let Some(keys) = self.context_keys(context) else {
 			return false;
 		};
 		if list.len() < 2 {
@@ -1591,26 +1648,21 @@ impl Corrector {
 		if top.len() < 2 || top[0].score - top[1].score > CONTEXT_MAX_GAP {
 			return false;
 		}
-		let mut listed = false;
-		for candidate in &top {
-			if (
-				model
-				. probability(key, context::hash_word(&candidate.text))
-				. is_some()
-			) {
-				listed = true;
-				break;
-			}
-		}
+		let listed = top
+		.iter()
+		. any(|candidate| self.context_has_evidence(&keys, &candidate.text));
 		if !listed {
 			return false;
 		}
 		let mut changed = false;
 		for candidate in list {
-			let Some(probability) = model.probability(key, context::hash_word(&candidate.text)) else {
+			if !self.context_has_evidence(&keys, &candidate.text) {
 				continue;
-			};
-			let log_probability = (probability as f32 / 255.0).ln();
+			}
+			let log_probability = self.context_log_probability(&keys, &candidate.text);
+			if log_probability <= CONTEXT_FLOOR {
+				continue;
+			}
 			let bonus = CONTEXT_WEIGHT * (log_probability - CONTEXT_FLOOR);
 			candidate.context_bonus = bonus;
 			candidate.score += bonus;
@@ -1629,6 +1681,9 @@ impl Corrector {
 		}
 		Some(self.context_words.get_or_init(|| {
 			let mut missing = model.continuation_hashes();
+			if let Some(trigram) = self.context_trigram {
+				missing.extend(trigram.continuation_hashes());
+			}
 			let mut words = HashMap::new();
 			for word in language.dictionary.words() {
 				let hash = context::hash_word(word.text);
@@ -1915,18 +1970,18 @@ impl Corrector {
 		// Evaluate each candidate's apply belief once; the posterior needs it
 		// for the normalizer, the winner and the runner-up. The context ratio is
 		// signed: it can defend the typed word as well as promote a candidate.
-		let context_key = if context.rerank_apply {
-			self.context_key(context)
+		let context_keys = if context.rerank_apply {
+			self.context_keys(context)
 		} else {
 			None
 		};
-		let typed_context = context_key.map(|key| self.context_log_probability(key, &lower));
+		let typed_context = context_keys.map(|keys| self.context_log_probability(&keys, &lower));
 		let mut weights: Vec<f32> = list
 			.iter()
 			.map(|candidate| {
 				let mut belief = candidate.apply_belief();
-				if let (Some(key), Some(typed_log)) = (context_key, typed_context) {
-					let candidate_log = self.context_log_probability(key, &candidate.text);
+				if let (Some(keys), Some(typed_log)) = (context_keys, typed_context) {
+					let candidate_log = self.context_log_probability(&keys, &candidate.text);
 					belief += CONTEXT_APPLY_WEIGHT * (candidate_log - typed_log);
 				}
 				belief

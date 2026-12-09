@@ -1,7 +1,7 @@
-//! Mine `(previous word, intended word)` pairs from the training split of the
-//! daily sentence fixtures. These pairs are the utility signal for the 20k
-//! context-model selection: they are the corrections that context actually has
-//! to choose between.
+//! Mine `(previous word, intended word)` and `(previous2, previous, intended)`
+//! pairs from the training split of the daily sentence fixtures. These pairs
+//! are the utility signal for the context-model selection: they are the
+//! corrections that context actually has to choose between.
 //!
 //! Run from `core/`:
 //!
@@ -9,7 +9,9 @@
 //! cargo run --release --example context_mine -- en qwerty tests/data/en_daily_sentences.tsv data/context/mined-en.tsv
 //! ```
 //!
-//! Pass an optional final `max_cases` argument to stop after a sample.
+//! The bigram pairs go to the output path; the trigram pairs go to a sibling
+//! `*-tri.tsv`. Pass an optional final `max_cases` argument to stop after a
+//! sample.
 
 use std::fs::File;
 use std::io::{BufWriter, Write};
@@ -71,8 +73,16 @@ fn main() {
 	let source = std::fs::read_to_string(&args[3]).unwrap();
 	let output = File::create(&args[4]).unwrap();
 	let mut writer = BufWriter::new(output);
+	let tri_path = if let Some(stem) = args[4].strip_suffix(".tsv") {
+		format!("{stem}-tri.tsv")
+	} else {
+		format!("{}-tri.tsv", args[4])
+	};
+	let tri_output = File::create(&tri_path).unwrap();
+	let mut tri_writer = BufWriter::new(tri_output);
 	let mut sentence_index = 0usize;
 	let mut cases = 0usize;
+	let mut trigram_cases = 0usize;
 	for line in source.lines() {
 		if line.starts_with('#') {
 			continue;
@@ -105,6 +115,17 @@ fn main() {
 				continue;
 			}
 			writeln!(writer, "{}\t{}", tokens[index - 1], target).unwrap();
+			if index >= 2 {
+				writeln!(
+					tri_writer,
+					"{}\t{}\t{}",
+					tokens[index - 2],
+					tokens[index - 1],
+					target
+				)
+				. unwrap();
+				trigram_cases += 1;
+			}
 			cases += 1;
 			if cases >= max_cases {
 				break;
@@ -114,5 +135,5 @@ fn main() {
 			break;
 		}
 	}
-	eprintln!("{language}: {cases} useful typo cases");
+	eprintln!("{language}: {cases} useful typo cases, {trigram_cases} trigram cases");
 }

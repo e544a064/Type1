@@ -141,9 +141,9 @@ fn evaluate(language: &str, layout_id: &str, path: &str) -> Stats {
 				continue;
 			};
 			stats.eligible += 1;
-			let previous = vec![tokens[index - 1].clone()];
+			let previous: Vec<String> = tokens[index.saturating_sub(2)..index].to_vec();
 			let model = context::for_language(language).expect("context model");
-			let previous_hash = context::hash_word(&previous[0]);
+			let previous_hash = context::hash_word(previous.last().unwrap());
 			if model.has_context(previous_hash) {
 				stats.rows_present += 1;
 				if (

@@ -1,7 +1,9 @@
-//! Phase 0/1 accuracy diagnostic for automatic correction.
+//! Phase 0/1/2 accuracy diagnostic for automatic correction.
 //!
 //! This measures the context-free decision against the contextual keep
-//! decision on the same held-out data. It answers:
+//! decision on the same held-out data. The contextual pass carries two
+//! previous words, so the trigram/backoff model is exercised exactly as the
+//! engine uses it. It answers:
 //!
 //! * On clean held-out text, how often does the engine change a word that was
 //!   already right?
@@ -467,7 +469,7 @@ fn evaluate(
 	let mut contextual: [Stats; 5] = [Stats::new(); 5];
 	let mut clean_baseline = CleanStats::new();
 	let mut clean_context = CleanStats::new();
-	let mut last_word: Option<String> = None;
+	let mut recent: Vec<String> = Vec::new();
 	let mut sentence_index = 0usize;
 	for line in source.lines() {
 		if line.starts_with('#') {
@@ -484,9 +486,15 @@ fn evaluate(
 			let previous: Vec<String> = if starts_sentence {
 				Vec::new()
 			} else {
-				last_word.iter().cloned().collect()
+				recent.clone()
 			};
-			last_word = Some(lower.clone());
+			if starts_sentence {
+				recent.clear();
+			}
+			recent.push(lower.clone());
+			if recent.len() > 2 {
+				recent.remove(0);
+			}
 			if !eval_token(&lower) {
 				continue;
 			}
