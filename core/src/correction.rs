@@ -119,6 +119,9 @@ const CONTEXT_MAX_GAP: f32 = 3.0;
 /// Unlike the suggestion bonus this can be negative, so context may defend the
 /// typed word instead of only promoting candidates.
 const CONTEXT_APPLY_WEIGHT: f32 = 1.0;
+/// Minimum context log-ratio before a strongly supported continuation may be
+/// promoted from suggestion-only to an automatic real-word correction.
+const CONTEXT_AUTO_PROMOTE_MARGIN: f32 = 4.5;
 /// Minimum context log-ratio before an accent-only interrogative form may
 /// replace a known typed word inside a `¿...?` or `¡...!` clause.
 const ACCENT_QUESTION_MARGIN: f32 = 1.5;
@@ -2080,6 +2083,41 @@ impl Corrector {
 			// Generated forms may be offered, but they do not replace a word the
 			// dictionary already knows.
 			apply = false;
+		}
+		// Promote a strongly supported context continuation for a valid typed
+		// word. The typo channels cannot generate the intended word because the
+		// typed token is itself valid. The typed word must be absent from the
+		// context and the candidate must be strongly listed, so the promotion
+		// cannot override a word the sentence already supports.
+		if !apply && is_known && context.rerank_apply {
+			if let Some(keys) = self.context_keys(context) {
+				let typed_log = self.context_log_probability(&keys, &lower);
+				if !self.context_has_evidence(&keys, &lower) {
+					if let Some(mut candidate) = (
+						self
+						. context_candidates(&lower, context)
+						. into_iter()
+						. next()
+					) {
+						let candidate_log = self.context_log_probability(&keys, &candidate.text);
+						let ratio = candidate_log - typed_log;
+						let safe = (
+							candidate.tier < 3
+							&& candidate.rate() <= MAX_APPLY_RATE
+							&& candidate.max_step <= MAX_APPLY_STEP
+							&& self.context_has_evidence(&keys, &candidate.text)
+							&& candidate_log > CONTEXT_FLOOR + 2.0
+							&& !accent_only(&candidate.text, &lower)
+							&& !self.near_contraction_key(&lower)
+						);
+						if safe && ratio >= CONTEXT_AUTO_PROMOTE_MARGIN {
+							candidate.context_only = false;
+							list.insert(0, candidate);
+							apply = true;
+						}
+					}
+				}
+			}
 		}
 		// When the decision keeps the typed word, context only adds suggestions
 		// or reranks unknown typos.

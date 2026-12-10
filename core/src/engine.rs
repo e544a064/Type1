@@ -292,16 +292,26 @@ impl Engine {
 	}
 
 	fn remember_context_word(&mut self, word: &str, boundary: &str) {
+		let boundary = boundary.trim();
 		if matches!(boundary, "." | "!" | "?" | "…" | "\n" | "\r") {
 			self.context_words.clear();
+			self.question = false;
 			return;
 		}
-		if word.is_empty() {
-			return;
+		if matches!(boundary, "¿" | "¡") {
+			self.question = true;
 		}
-		self.context_words.push(word.to_string());
-		if self.context_words.len() > 2 {
-			self.context_words.remove(0);
+		if !word.is_empty() {
+			self.context_words.push(word.to_string());
+			if self.context_words.len() > 2 {
+				self.context_words.remove(0);
+			}
+		}
+		if matches!(boundary, "," | ";" | ":" | "¿" | "¡") {
+			self.context_words.push(boundary.to_string());
+			if self.context_words.len() > 2 {
+				self.context_words.remove(0);
+			}
 		}
 	}
 

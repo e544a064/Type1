@@ -1409,13 +1409,35 @@ The shipped trigram tables total about 6.5 MiB across the four languages. That
 is the main cost of this phase. A future size pass can trade contexts for app
 size if needed.
 
-A recall experiment was also tried: promoting a strongly context-supported
-one-edit real-word continuation from suggestion-only to automatic. It added many
-correct applies but also produced unacceptable false corrections on clean text
-(`peut → peu`, `once → one`, `than → that`) and broke interaction fixtures. It
-was removed. The punctuation stream fixes the `petit, peut` class of errors, but
-candidate recall still needs a frequency gate or a stronger model before it can
-be enabled.
+### 14.8 Context-evidence-gated real-word promotion
+
+The earlier real-word promotion was too permissive. It is now enabled only when
+all of the following hold:
+
+- the normal apply decision kept the typed word;
+- the typed word is absent from the resolved context row;
+- the promoted continuation is itself a listed continuation;
+- its quantised probability is above `CONTEXT_FLOOR + 2.0`;
+- the signed context ratio is at least `4.5`;
+- the candidate is tier 1 or 2, its edit rate is at most `1.5`, its largest step
+  is at most `2.3`, and it is neither an accent-only variant nor a contraction
+  typo.
+
+| | Pre-promotion | With promotion |
+|---|---:|---:|
+| Correct applies | 54,431 | **54,578** |
+| Wrong applies | 8,414 | **8,419** |
+| Total applies | 62,845 | **62,997** |
+| Precision | 86.61% | **86.64%** |
+| Clean false / 78,021 | 298 | **304** |
+| Known-word clean false | 70 | **76** |
+
+The promotion adds 147 correct applies and 5 wrong ones, at the cost of 6 extra
+clean-text false corrections. The interaction suite, including `petit ; peut`,
+passes because clause punctuation is now part of the engine's internal context.
+The remaining clean false examples are common-word substitutions such as
+`hate → have`, `than → that`, `altri → alberi` and `questa → questo`. A
+dictionary-frequency gate or a stronger model is the next way to target them.
 
 ## 15. Performance and memory
 
@@ -1441,9 +1463,12 @@ build successfully with this change.
 
 ## 16. Future work
 
-- Raise candidate recall with a selective design: a reverse hash-to-word asset,
-  a character n-gram index, and a frequency gate for real-word neighbours.
-  English valid-word coverage is still the limiting factor.
+- Refine the real-word promotion with a dictionary-frequency gate for the
+  remaining common-word false corrections (`hate → have`, `than → that`,
+  `altri → alberi`, `questa → questo`) without giving up the context-evidence
+  gains.
+- Raise candidate recall further with a reverse hash-to-word asset and a
+  character n-gram index if valid-word coverage is still the limiting factor.
 - Calibrate the apply threshold on held-out typo data plus clean text instead
   of hand-tuned constants.
 - Evaluate a compact quantised neural language model if the trigram plateaus.

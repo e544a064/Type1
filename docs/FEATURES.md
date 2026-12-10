@@ -110,8 +110,9 @@ Baseline of what mainstream Android keyboards offer, and where Type1 stands.
       Italian suggestion order, using two context tokens with clause punctuation
       and trigram backoff, plus question/exclamation rows (`¿`/`¡`) that correct
       Spanish interrogative accents; context-generated suggestion-only
-      candidates for real-word confusions (`their`/`there`); the same prior
-      joins the automatic keep/replace decision as a signed term
+      candidates for real-word confusions (`their`/`there`); and a
+      context-evidence gate that promotes a strongly supported real-word
+      correction when the typed word is absent from the context
 - [x] Re-suggest corrections when the caret moves back into an existing word
 - [x] Full-word suggestions and replacement when typing inside a word
 - [ ] Next-word prediction
