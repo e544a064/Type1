@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
 """Build the compact word-bigram and word-trigram context models.
 
-Each language stores exactly 20,000 `(previous, next)` bigram pairs and a
-pruned trigram table. Selection is coverage-first: pairs mined from ambiguous
-typo cases by `core/examples/context_mine.rs` get the first slots, then the most
+Each language stores about 20,000 `(previous, next)` bigram pairs and a pruned
+trigram table. Selection is coverage-first: pairs mined from ambiguous typo
+cases by `core/examples/context_mine.rs` get the first slots, then the most
 frequent corpus pairs fill the rest. Pairs are stored as 64-bit hashes plus
 8-bit quantised probabilities, so the binary contains no strings.
+
+The token stream keeps `, ; : ¿ ¡` as context tokens and resets at
+`. ! ? …`. Clause contexts are guaranteed a slot with their most frequent
+continuations so question rows are never crowded out by mined utility words.
 
 Bigram layout:
 
@@ -37,6 +41,8 @@ MAX_CONTINUATIONS = 64
 TRIGRAM_TARGET_PAIRS = 100_000
 TRIGRAM_MINED_BUDGET = 40_000
 TRIGRAM_MAX_CONTINUATIONS = 16
+PUNCTUATION_BUDGET = 4_000
+TRIGRAM_PUNCTUATION_BUDGET = 20_000
 START = "<s>"
 
 LANGUAGES = {
@@ -45,6 +51,10 @@ LANGUAGES = {
     "es": DATA / "es_daily_sentences.tsv",
     "it": DATA / "it_daily_sentences.tsv",
 }
+
+
+CLAUSE_PUNCTUATION = set(",;:¿¡")
+SENTENCE_PUNCTUATION = set(".!?…")
 
 
 def tokens(text):
@@ -57,6 +67,10 @@ def tokens(text):
             if current:
                 result.append("".join(current).replace("’", "'"))
                 current = []
+            if char in CLAUSE_PUNCTUATION:
+                result.append(char)
+            elif char in SENTENCE_PUNCTUATION:
+                result.append(START)
     if current:
         result.append("".join(current).replace("’", "'"))
     return result
@@ -124,9 +138,15 @@ def build(language, path):
     by_previous = defaultdict(Counter)
     for text in read_sentences(path, held_out=False):
         previous = START
-        for word in tokens(text):
-            by_previous[previous][word] += 1
-            previous = word
+        for token in tokens(text):
+            if token == START:
+                previous = START
+                continue
+            if token in CLAUSE_PUNCTUATION:
+                previous = token
+                continue
+            by_previous[previous][token] += 1
+            previous = token
 
     mined = read_mined(language)
     selected = {}
@@ -166,6 +186,19 @@ def build(language, path):
         if add(context, word):
             selected_count += 1
 
+    punctuation_used = 0
+    for context in sorted(CLAUSE_PUNCTUATION):
+        counts = by_previous.get(context)
+        if not counts:
+            continue
+        selected[context] = set()
+        per_context[context] = 0
+        for word, _ in counts.most_common(MAX_CONTINUATIONS):
+            if punctuation_used >= PUNCTUATION_BUDGET:
+                break
+            if add(context, word):
+                punctuation_used += 1
+
     rows = []
     continuations = []
     pair_count = 0
@@ -203,11 +236,21 @@ def build(language, path):
 def build_trigram(language, path):
     by_context = defaultdict(Counter)
     for text in read_sentences(path, held_out=False):
-        words = tokens(text)
-        if len(words) < 3:
-            continue
-        for index in range(2, len(words)):
-            by_context[(words[index - 2], words[index - 1])][words[index]] += 1
+        previous2 = START
+        previous1 = START
+        for token in tokens(text):
+            if token == START:
+                previous2 = START
+                previous1 = START
+                continue
+            if token in CLAUSE_PUNCTUATION:
+                previous2 = previous1
+                previous1 = token
+                continue
+            if previous2 != START and previous1 != START:
+                by_context[(previous2, previous1)][token] += 1
+            previous2 = previous1
+            previous1 = token
 
     mined = read_mined_trigrams(language)
     selected = {}
@@ -246,6 +289,25 @@ def build_trigram(language, path):
             break
         if add((previous2, previous1), word):
             selected_count += 1
+
+    punctuation_contexts = [
+        (sum(counts.values()), context)
+        for context, counts in by_context.items()
+        if any(token in CLAUSE_PUNCTUATION for token in context)
+    ]
+    punctuation_contexts.sort(key=lambda item: (-item[0], item[1]))
+    punctuation_used = 0
+    for _, context in punctuation_contexts:
+        if punctuation_used >= TRIGRAM_PUNCTUATION_BUDGET:
+            break
+        counts = by_context[context]
+        selected[context] = set()
+        per_context[context] = 0
+        for word, _ in counts.most_common(TRIGRAM_MAX_CONTINUATIONS):
+            if punctuation_used >= TRIGRAM_PUNCTUATION_BUDGET:
+                break
+            if add(context, word):
+                punctuation_used += 1
 
     rows = []
     continuations = []

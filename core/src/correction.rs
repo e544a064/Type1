@@ -119,6 +119,9 @@ const CONTEXT_MAX_GAP: f32 = 3.0;
 /// Unlike the suggestion bonus this can be negative, so context may defend the
 /// typed word instead of only promoting candidates.
 const CONTEXT_APPLY_WEIGHT: f32 = 1.0;
+/// Minimum context log-ratio before an accent-only interrogative form may
+/// replace a known typed word inside a `¿...?` or `¡...!` clause.
+const ACCENT_QUESTION_MARGIN: f32 = 1.5;
 /// A contraction alias is more likely than the bare key that produced it
 /// (`dont` is usually a misspelling of `don't`). The bonus applies after the
 /// ordinary candidate has been scored, so a genuinely closer word still wins.
@@ -272,9 +275,13 @@ impl Suggestion {
 /// Sentence context used to rerank the generated candidates.
 #[derive(Default)]
 pub struct SuggestContext<'a> {
-	/// Words before the current one, oldest first.
+	/// Context tokens before the current one, oldest first. Clause punctuation
+	/// (` , ; : ¿ ¡ `) is included; a sentence boundary clears the slice.
 	pub previous: &'a [String],
 	pub sentence_start: bool,
+	/// True inside a `¿...?` or `¡...!` clause. Used to allow accent-only
+	/// interrogative forms to be corrected.
+	pub question: bool,
 	/// Let the context prior influence automatic replacement as well as the
 	/// suggestion order.
 	pub rerank_apply: bool,
@@ -2036,12 +2043,32 @@ impl Corrector {
 				apply = false;
 			}
 		}
-		// Accent-only variants of a word that is already valid cannot be
-		// separated by a word bigram: the more frequent unaccented form wins
-		// almost every row even when the sentence needs the accented one.
-		// Keep the typed form; both forms remain available in the suggestions.
+		// Accent-only variants of a word that is already valid cannot normally
+		// be separated by a word prior: the more frequent unaccented form wins.
+		// Inside a question or exclamation, however, the `¿`/`¡` row is a
+		// strong grammatical signal for interrogative forms (`que`/`qué`,
+		// `como`/`cómo`), so it may override the keep prior.
 		if is_known && accent_only(&best.text, &lower) {
-			apply = false;
+			let supported = (
+				context.question
+				&& !self.near_contraction_key(&lower)
+				&& (
+					context_keys
+					. zip(typed_context)
+					. is_some_and(|(keys, typed_log)| {
+						self.context_has_evidence(&keys, &best.text) && (
+							self.context_log_probability(&keys, &best.text) - typed_log
+							>= ACCENT_QUESTION_MARGIN
+						)
+					})
+				)
+			);
+			apply = (
+				supported
+				&& best.tier < 3
+				&& best.rate() <= MAX_APPLY_RATE
+				&& best.max_step <= MAX_APPLY_STEP
+			);
 		}
 		if personal_exact || best.personal {
 			apply = false;
@@ -2907,10 +2934,47 @@ mod tests {
 	#[test]
 	fn accent_only_known_words_are_not_auto_corrected() {
 		let profile = crate::profile::Profile::from_ids("qwerty", &["es"]).unwrap();
-		for word in ["el", "él"] {
+		for word in ["el", "él", "que"] {
 			let suggestion = profile.suggest(word);
 			assert!(!suggestion.apply, "{word} must stay as typed");
 		}
+	}
+
+	#[test]
+	fn spanish_question_context_corrects_interrogative_accents() {
+		let profile = crate::profile::Profile::from_ids("qwerty", &["es"]).unwrap();
+		let personal = crate::personal::PersonalLexicon::default();
+		let previous = vec!["¿".to_string()];
+		let suggestion = profile.suggest_with_context(
+			"que",
+			&personal,
+			&SuggestContext {
+				previous: &previous,
+				sentence_start: false,
+				question: true,
+				rerank_apply: true,
+			},
+		);
+		assert!(suggestion.apply, "question context should allow the accent");
+		assert_eq!(suggestion.candidates[0].text, "qué");
+	}
+
+	#[test]
+	fn comma_breaks_the_phrase_context() {
+		let profile = crate::profile::Profile::from_ids("azerty", &["fr"]).unwrap();
+		let personal = crate::personal::PersonalLexicon::default();
+		let previous = vec!["petit".to_string(), ",".to_string()];
+		let suggestion = profile.suggest_with_context(
+			"peut",
+			&personal,
+			&SuggestContext {
+				previous: &previous,
+				sentence_start: false,
+				question: false,
+				rerank_apply: true,
+			},
+		);
+		assert!(!suggestion.apply, "a comma must not keep the `petit peu` prior");
 	}
 
 	#[test]
@@ -2924,6 +2988,7 @@ mod tests {
 			&SuggestContext {
 				previous: &previous,
 				sentence_start: false,
+				question: false,
 				rerank_apply: false,
 			},
 		);

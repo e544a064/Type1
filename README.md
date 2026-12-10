@@ -116,12 +116,13 @@ strip and release on the letter you want.
   `vqjmd` → `t'aime`, `bknjpur` → `bonjour`). One-key candidates always rank
   first: `emps` shows `temps` before the two-key `elle`.
 - Sentence-context n-gram reranking (English, French, Spanish and Italian) uses
-  the previous two words, with a trigram table that backs off to the bigram. It
-  can lift an ambiguous correction, and for a valid word it can add a
-  suggestion-only alternative the typo channels miss (`there`/`their`). The same
-  prior joins the automatic keep/replace decision as a signed term, so it can
-  promote a correction the context-free model left as a suggestion and defend a
-  word that fits the sentence.
+  the previous two context tokens, including clause punctuation (`petit, peut`
+  is not treated as `petit peu`), with a trigram table that backs off to the
+  bigram. Question and exclamation openers (`¿`, `¡`) get their own rows, so
+  Spanish interrogative accents (`que → qué`, `como → cómo`) are corrected in
+  questions. The same prior joins the automatic keep/replace decision as a
+  signed term, can add a suggestion-only alternative for valid words
+  (`there`/`their`), and can defend a word that fits the sentence.
 - One-letter spelling variants are considered even when the letter is far from
   the key pressed: `commant` offers `comment` (frequency) and `collant`
   (two-key slip), both in the strip.
@@ -531,7 +532,7 @@ keyboard switcher.
 ### 3. Test without a device
 
 ```powershell
-# core logic: 298 tests, over 200,000 daily-life sentences across five
+# core logic: 300 tests, over 200,000 daily-life sentences across five
 # languages, 16,195 typo/contraction fixture rows, ~30,000 full interaction
 # sessions, 1,836 exact contraction cases, 7,695 fuzzy contraction executions
 # and 1,488 single-letter checks
@@ -675,7 +676,7 @@ otherwise `assembleRelease` produces an unsigned APK.
 
 This snapshot was built and linted on Windows with:
 
-- Rust 1.101 (nightly), `cargo test`: 298 tests, 14 ignored slow/report layers,
+- Rust 1.101 (nightly), `cargo test`: 300 tests, 14 ignored slow/report layers,
   over 200,000 daily-life sentences across the five supported languages, plus
   the 16,195 typo/contraction fixture rows, ~30,000 generated interaction
   sessions, 1,836 exact contraction cases, 7,695 fuzzy contraction executions

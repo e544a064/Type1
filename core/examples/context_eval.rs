@@ -63,18 +63,31 @@ impl Stats {
 	}
 }
 
-fn words(text: &str) -> Vec<String> {
+enum Token {
+	Start,
+	Clause(char),
+	Word(String),
+}
+
+fn tokens(text: &str) -> Vec<Token> {
 	let mut result = Vec::new();
 	let mut current = String::new();
 	for character in text.chars() {
 		if character.is_alphabetic() || (character == '\'' && !current.is_empty()) {
 			current.push(character);
-		} else if !current.is_empty() {
-			result.push(std::mem::take(&mut current));
+		} else {
+			if !current.is_empty() {
+				result.push(Token::Word(std::mem::take(&mut current)));
+			}
+			match character {
+				',' | ';' | ':' | '¿' | '¡' => result.push(Token::Clause(character)),
+				'.' | '!' | '?' | '…' => result.push(Token::Start),
+				_ => {}
+			}
 		}
 	}
 	if !current.is_empty() {
-		result.push(current);
+		result.push(Token::Word(current));
 	}
 	result
 }
@@ -127,33 +140,60 @@ fn evaluate(language: &str, layout_id: &str, path: &str) -> Stats {
 			continue;
 		}
 		let text = line.split('\t').last().unwrap_or("");
-		let tokens = words(text);
-		for index in 1..tokens.len() {
-			let target = &tokens[index];
+		let mut recent: Vec<String> = Vec::new();
+		let mut question = false;
+		for token in tokens(text) {
+			let target = match token {
+				Token::Start => {
+					recent.clear();
+					question = false;
+					continue;
+				}
+				Token::Clause(character) => {
+					if matches!(character, '¿' | '¡') {
+						question = true;
+					}
+					recent.push(character.to_string());
+					if recent.len() > 2 {
+						recent.remove(0);
+					}
+					continue;
+				}
+				Token::Word(word) => word,
+			};
+			let previous = recent.clone();
+			let sentence_start = previous.is_empty();
+			recent.push(target.clone());
+			if recent.len() > 2 {
+				recent.remove(0);
+			}
 			if target.chars().count() < 4 || !target.chars().all(|c| c.is_ascii_alphabetic()) {
 				continue;
 			}
-			let Some(typo) = one_key_typo(target, &letters) else {
+			let Some(typo) = one_key_typo(&target, &letters) else {
 				continue;
 			};
 			let baseline = profile.suggest(&typo);
-			let Some(baseline_rank) = rank(&baseline.candidates, target) else {
+			let Some(baseline_rank) = rank(&baseline.candidates, &target) else {
 				continue;
 			};
 			stats.eligible += 1;
-			let previous: Vec<String> = tokens[index.saturating_sub(2)..index].to_vec();
 			let model = context::for_language(language).expect("context model");
-			let previous_hash = context::hash_word(previous.last().unwrap());
-			if model.has_context(previous_hash) {
-				stats.rows_present += 1;
-				if (
-					model
-					. probability(previous_hash, context::hash_word(target))
-					. is_some()
-				) {
-					stats.targets_present += 1;
+			if let Some(last) = previous.last() {
+				let previous_hash = context::hash_word(last);
+				if model.has_context(previous_hash) {
+					stats.rows_present += 1;
+					if (
+						model
+						. probability(previous_hash, context::hash_word(&target))
+						. is_some()
+					) {
+						stats.targets_present += 1;
+					} else {
+						stats.targets_missing += 1;
+					}
 				} else {
-					stats.targets_missing += 1;
+					stats.rows_missing += 1;
 				}
 			} else {
 				stats.rows_missing += 1;
@@ -170,12 +210,13 @@ fn evaluate(language: &str, layout_id: &str, path: &str) -> Stats {
 					&personal,
 					&SuggestContext {
 						previous: &previous,
-						sentence_start: false,
+						sentence_start,
+						question,
 						rerank_apply: true,
 					},
 				);
 				let applied_rank = if applied.apply {
-					rank(&applied.candidates, target)
+					rank(&applied.candidates, &target)
 				} else {
 					None
 				};
@@ -197,11 +238,12 @@ fn evaluate(language: &str, layout_id: &str, path: &str) -> Stats {
 				&personal,
 				&SuggestContext {
 					previous: &previous,
-					sentence_start: false,
+					sentence_start,
+					question,
 					rerank_apply: false,
 				},
 			);
-			let Some(context_rank) = rank(&contextual.candidates, target) else {
+			let Some(context_rank) = rank(&contextual.candidates, &target) else {
 				continue;
 			};
 			stats.evaluated += 1;

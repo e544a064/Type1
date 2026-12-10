@@ -41,6 +41,13 @@ const ES: &[&[&str]] = &[
 	&["tu", "tú"],
 	&["mi", "mí"],
 	&["que", "qué"],
+	&["como", "cómo"],
+	&["donde", "dónde"],
+	&["quien", "quién"],
+	&["cual", "cuál"],
+	&["cuando", "cuándo"],
+	&["cuanto", "cuánto"],
+	&["porque", "porqué"],
 ];
 const IT: &[&[&str]] = &[
 	&["e", "è"],
@@ -81,18 +88,31 @@ impl Stats {
 	}
 }
 
-fn words(text: &str) -> Vec<String> {
+enum Token {
+	Start,
+	Clause(char),
+	Word(String),
+}
+
+fn tokens(text: &str) -> Vec<Token> {
 	let mut result = Vec::new();
 	let mut current = String::new();
 	for character in text.chars() {
 		if character.is_alphabetic() || (character == '\'' && !current.is_empty()) {
 			current.push(character);
-		} else if !current.is_empty() {
-			result.push(std::mem::take(&mut current));
+		} else {
+			if !current.is_empty() {
+				result.push(Token::Word(std::mem::take(&mut current)));
+			}
+			match character {
+				',' | ';' | ':' | '¿' | '¡' => result.push(Token::Clause(character)),
+				'.' | '!' | '?' | '…' => result.push(Token::Start),
+				_ => {}
+			}
 		}
 	}
 	if !current.is_empty() {
-		result.push(current);
+		result.push(Token::Word(current));
 	}
 	result
 }
@@ -124,9 +144,34 @@ fn evaluate(
 			continue;
 		}
 		let text = line.split('\t').next_back().unwrap_or("");
-		let tokens = words(text);
-		for (index, token) in tokens.iter().enumerate() {
+		let mut recent: Vec<String> = Vec::new();
+		let mut question = false;
+		for token in tokens(text) {
+			let token = match token {
+				Token::Start => {
+					recent.clear();
+					question = false;
+					continue;
+				}
+				Token::Clause(character) => {
+					if matches!(character, '¿' | '¡') {
+						question = true;
+					}
+					recent.push(character.to_string());
+					if recent.len() > 2 {
+						recent.remove(0);
+					}
+					continue;
+				}
+				Token::Word(word) => word,
+			};
 			let lower = token.to_lowercase();
+			let previous = recent.clone();
+			let sentence_start = previous.is_empty();
+			recent.push(lower.clone());
+			if recent.len() > 2 {
+				recent.remove(0);
+			}
 			let Some(group) = groups.iter().find(|group| {
 				group.iter().any(|word| word.to_lowercase() == lower)
 			}) else {
@@ -136,14 +181,9 @@ fn evaluate(
 				if typed.to_lowercase() == lower {
 					continue;
 				}
-				let previous: Vec<String> = if index == 0 {
-					Vec::new()
-				} else {
-					tokens[index.saturating_sub(2)..index].to_vec()
-				};
 				stats.cases += 1;
 				let baseline = profile.suggest(typed);
-				let baseline_rank = rank(&baseline.candidates, token);
+				let baseline_rank = rank(&baseline.candidates, &token);
 				if baseline_rank.is_some() {
 					stats.baseline_candidate += 1;
 				}
@@ -152,11 +192,12 @@ fn evaluate(
 					&personal,
 					&SuggestContext {
 						previous: &previous,
-						sentence_start: index == 0,
+						sentence_start,
+						question,
 						rerank_apply: false,
 					},
 				);
-				let context_rank = rank(&contextual.candidates, token);
+				let context_rank = rank(&contextual.candidates, &token);
 				if context_rank.is_some() {
 					stats.context_candidate += 1;
 					if baseline_rank.is_none() {

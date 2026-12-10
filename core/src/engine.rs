@@ -151,6 +151,8 @@ pub struct Engine {
 	word_starts_sentence: bool,
 	/// Up to two words committed before the current word in this sentence.
 	context_words: Vec<String>,
+	/// True while the caret is inside a `¿...?` or `¡...!` clause.
+	question: bool,
 	last_char: Option<char>,
 	/// Letters (and inner apostrophes) committed since the last boundary.
 	word: String,
@@ -200,6 +202,7 @@ impl Engine {
 			at_start: true,
 			word_starts_sentence: true,
 			context_words: Vec::new(),
+			question: false,
 			last_char: None,
 			word: String::new(),
 			jamo: Vec::new(),
@@ -315,6 +318,7 @@ impl Engine {
 		self.at_start = true;
 		self.word_starts_sentence = true;
 		self.context_words.clear();
+		self.question = false;
 		self.last_char = None;
 		self.word.clear();
 		self.jamo.clear();
@@ -436,6 +440,11 @@ impl Engine {
 		};
 		if previous != self.context_words {
 			self.context_words = previous;
+			self.suggestion_cache = None;
+		}
+		let question = in_question(before);
+		if question != self.question {
+			self.question = question;
 			self.suggestion_cache = None;
 		}
 		self.word.clear();
@@ -860,6 +869,7 @@ impl Engine {
 			&SuggestContext {
 				previous: &self.context_words,
 				sentence_start: self.word_starts_sentence,
+				question: self.question,
 				rerank_apply: true,
 			},
 		);
@@ -1393,27 +1403,50 @@ fn trailing_word(text: &str) -> String {
 	chars.into_iter().collect()
 }
 
-/// The last two words before the current one, oldest first.
+/// The last two context tokens before the current word, oldest first. Clause
+/// punctuation is kept as a token; sentence-ending punctuation resets the
+/// context so a new sentence never borrows the previous one's trigram.
 fn previous_words(text: &str) -> Vec<String> {
 	let mut words: Vec<String> = Vec::new();
 	let mut current = String::new();
 	for character in text.chars() {
 		if is_word_char(character) {
 			current.push(character);
-		} else if !current.is_empty() {
-			words.push(std::mem::take(&mut current));
-			if words.len() > 2 {
-				words.remove(0);
-			}
+			continue;
+		}
+		if !current.is_empty() {
+			push_context(&mut words, std::mem::take(&mut current));
+		}
+		match character {
+			',' | ';' | ':' | '¿' | '¡' => push_context(&mut words, character.to_string()),
+			'.' | '!' | '?' | '…' => words.clear(),
+			_ => {}
 		}
 	}
 	if !current.is_empty() {
-		words.push(current);
-		if words.len() > 2 {
-			words.remove(0);
-		}
+		push_context(&mut words, current);
 	}
 	words
+}
+
+fn push_context(words: &mut Vec<String>, token: String) {
+	words.push(token);
+	if words.len() > 2 {
+		words.remove(0);
+	}
+}
+
+/// True when the caret is inside a `¿...?` or `¡...!` clause.
+fn in_question(text: &str) -> bool {
+	let mut question = false;
+	for character in text.chars() {
+		match character {
+			'.' | '!' | '?' | '…' => question = false,
+			'¿' | '¡' => question = true,
+			_ => {}
+		}
+	}
+	question
 }
 
 /// Word-starting characters after the caret.

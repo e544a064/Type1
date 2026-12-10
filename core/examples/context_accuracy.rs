@@ -283,27 +283,33 @@ impl Keys {
 	}
 }
 
-/// Tokens with a flag that is true when the token starts a sentence. The
-/// separator pass treats `.`, `!` and `?` as sentence boundaries.
-fn tokens(text: &str) -> Vec<(String, bool)> {
+enum Token {
+	Start,
+	Clause(char),
+	Word(String),
+}
+
+/// Context token stream. Clause punctuation is kept as a token; sentence-end
+/// punctuation resets the context to a start marker.
+fn tokens(text: &str) -> Vec<Token> {
 	let mut result = Vec::new();
 	let mut current = String::new();
-	let mut starts_sentence = true;
 	for character in text.chars() {
 		if character.is_alphabetic() || (character == '\'' && !current.is_empty()) {
 			current.push(character);
 		} else {
 			if !current.is_empty() {
-				result.push((std::mem::take(&mut current), starts_sentence));
-				starts_sentence = false;
+				result.push(Token::Word(std::mem::take(&mut current)));
 			}
-			if matches!(character, '.' | '!' | '?') {
-				starts_sentence = true;
+			match character {
+				',' | ';' | ':' | '¿' | '¡' => result.push(Token::Clause(character)),
+				'.' | '!' | '?' | '…' => result.push(Token::Start),
+				_ => {}
 			}
 		}
 	}
 	if !current.is_empty() {
-		result.push((current, starts_sentence));
+		result.push(Token::Word(current));
 	}
 	result
 }
@@ -470,6 +476,7 @@ fn evaluate(
 	let mut clean_baseline = CleanStats::new();
 	let mut clean_context = CleanStats::new();
 	let mut recent: Vec<String> = Vec::new();
+	let mut question = false;
 	let mut sentence_index = 0usize;
 	for line in source.lines() {
 		if line.starts_with('#') {
@@ -481,16 +488,27 @@ fn evaluate(
 			continue;
 		}
 		let text = line.split('\t').next_back().unwrap_or("");
-		for (token, starts_sentence) in tokens(text) {
-			let lower = token.to_lowercase();
-			let previous: Vec<String> = if starts_sentence {
-				Vec::new()
-			} else {
-				recent.clone()
+		for token in tokens(text) {
+			let lower = match token {
+				Token::Start => {
+					recent.clear();
+					question = false;
+					continue;
+				}
+				Token::Clause(character) => {
+					if matches!(character, '¿' | '¡') {
+						question = true;
+					}
+					recent.push(character.to_string());
+					if recent.len() > 2 {
+						recent.remove(0);
+					}
+					continue;
+				}
+				Token::Word(word) => word.to_lowercase(),
 			};
-			if starts_sentence {
-				recent.clear();
-			}
+			let previous = recent.clone();
+			let sentence_start = previous.is_empty();
 			recent.push(lower.clone());
 			if recent.len() > 2 {
 				recent.remove(0);
@@ -507,7 +525,8 @@ fn evaluate(
 					&personal,
 					&SuggestContext {
 						previous: &previous,
-						sentence_start: starts_sentence,
+						sentence_start,
+						question,
 						rerank_apply: true,
 					},
 				);
@@ -530,7 +549,8 @@ fn evaluate(
 					&personal,
 					&SuggestContext {
 						previous: &previous,
-						sentence_start: starts_sentence,
+						sentence_start,
+						question,
 						rerank_apply: true,
 					},
 				);

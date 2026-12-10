@@ -19,20 +19,33 @@ use std::io::{BufWriter, Write};
 use type1_core::layout;
 use type1_core::Profile;
 
-fn words(text: &str) -> Vec<String> {
+const START: &str = "<s>";
+
+fn tokens(text: &str) -> Vec<String> {
 	let mut result = Vec::new();
 	let mut current = String::new();
 	for character in text.chars() {
 		if character.is_alphabetic() || (character == '\'' && !current.is_empty()) {
 			current.push(character);
-		} else if !current.is_empty() {
-			result.push(std::mem::take(&mut current).to_lowercase());
+		} else {
+			if !current.is_empty() {
+				result.push(std::mem::take(&mut current).to_lowercase().replace('’', "'"));
+			}
+			match character {
+				',' | ';' | ':' | '¿' | '¡' => result.push(character.to_string()),
+				'.' | '!' | '?' | '…' => result.push(START.to_string()),
+				_ => {}
+			}
 		}
 	}
 	if !current.is_empty() {
-		result.push(current.to_lowercase());
+		result.push(current.to_lowercase().replace('’', "'"));
 	}
 	result
+}
+
+fn target_word(token: &str) -> bool {
+	token.chars().count() >= 4 && token.chars().all(|c| c.is_ascii_alphabetic())
 }
 
 fn one_key_typo(word: &str, letters: &[char]) -> Option<String> {
@@ -93,12 +106,26 @@ fn main() {
 			continue;
 		}
 		let text = line.split('\t').last().unwrap_or("");
-		let tokens = words(text);
-		for index in 1..tokens.len() {
+		let tokens = tokens(text);
+		for index in 0..tokens.len() {
 			let target = &tokens[index];
-			if target.chars().count() < 4 || !target.chars().all(|c| c.is_ascii_alphabetic()) {
+			if !target_word(target) {
 				continue;
 			}
+			let Some(previous1) = (
+				index
+				. checked_sub(1)
+				. map(|previous| tokens[previous].as_str())
+				. filter(|token| *token != START)
+			) else {
+				continue;
+			};
+			let previous2 = (
+				index
+				. checked_sub(2)
+				. map(|previous| tokens[previous].as_str())
+				. filter(|token| *token != START)
+			);
 			let Some(typo) = one_key_typo(target, &letters) else {
 				continue;
 			};
@@ -114,16 +141,9 @@ fn main() {
 			) {
 				continue;
 			}
-			writeln!(writer, "{}\t{}", tokens[index - 1], target).unwrap();
-			if index >= 2 {
-				writeln!(
-					tri_writer,
-					"{}\t{}\t{}",
-					tokens[index - 2],
-					tokens[index - 1],
-					target
-				)
-				. unwrap();
+			writeln!(writer, "{}\t{}", previous1, target).unwrap();
+			if let Some(previous2) = previous2 {
+				writeln!(tri_writer, "{}\t{}\t{}", previous2, previous1, target).unwrap();
 				trigram_cases += 1;
 			}
 			cases += 1;
