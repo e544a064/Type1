@@ -26,10 +26,23 @@ use type1_core::layout::Layout;
 use type1_core::personal::PersonalLexicon;
 use type1_core::Profile;
 
-/// Maximum evaluated cases per error class per language.
-const CLASS_CAP: usize = 6_000;
-/// Maximum clean tokens per language.
-const CLEAN_CAP: usize = 20_000;
+/// Maximum evaluated cases per error class per language. `T1_CLASS_CAP` can
+/// lower this for a quick tuning sweep.
+fn class_cap() -> usize {
+	std::env::var("T1_CLASS_CAP")
+	. ok()
+	. and_then(|value| value.parse().ok())
+	. unwrap_or(6_000)
+}
+
+/// Maximum clean tokens per language. `T1_CLEAN_CAP` can lower this for a
+/// quick tuning sweep.
+fn clean_cap() -> usize {
+	std::env::var("T1_CLEAN_CAP")
+	. ok()
+	. and_then(|value| value.parse().ok())
+	. unwrap_or(20_000)
+}
 
 #[derive(Clone, Copy)]
 enum Kind {
@@ -477,6 +490,8 @@ fn evaluate(
 	let mut clean_context = CleanStats::new();
 	let mut recent: Vec<String> = Vec::new();
 	let mut question = false;
+	let class_cap = class_cap();
+	let clean_cap = clean_cap();
 	let mut sentence_index = 0usize;
 	for line in source.lines() {
 		if line.starts_with('#') {
@@ -517,7 +532,7 @@ fn evaluate(
 				continue;
 			}
 			let known = is_known(&profile, &lower);
-			if clean_baseline.tokens < CLEAN_CAP {
+			if clean_baseline.tokens < clean_cap {
 				let suggestion = profile.suggest(&lower);
 				clean_baseline.record(&lower, known, &suggestion);
 				let suggestion = profile.suggest_with_context(
@@ -536,7 +551,7 @@ fn evaluate(
 				continue;
 			}
 			for (index, kind) in KINDS.iter().enumerate() {
-				if baseline[index].cases >= CLASS_CAP {
+				if baseline[index].cases >= class_cap {
 					continue;
 				}
 				let Some(error) = generate(*kind, &lower, &keys, &profile) else {

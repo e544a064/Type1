@@ -124,6 +124,10 @@ strip and release on the letter you want.
   signed term, can add a suggestion-only alternative for valid words
   (`there`/`their`), and can promote a real-word correction when the typed word
   is absent from the context and the continuation is strongly supported.
+- Autocorrect is tuned to be **aggressive and accurate**: on a one-line
+  keyboard, not correcting is also a wrong token. Common function words keep a
+  protective prior (`+5.5`), while rarer words use a lower keep bonus (`+4.0`)
+  so they can be corrected more readily. See `docs/AUTOCORRECT.md` §0 and §14.9.
 - One-letter spelling variants are considered even when the letter is far from
   the key pressed: `commant` offers `comment` (frequency) and `collant`
   (two-key slip), both in the strip.

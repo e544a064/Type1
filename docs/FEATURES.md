@@ -113,6 +113,9 @@ Baseline of what mainstream Android keyboards offer, and where Type1 stands.
       candidates for real-word confusions (`their`/`there`); and a
       context-evidence gate that promotes a strongly supported real-word
       correction when the typed word is absent from the context
+- [x] Aggressive-but-accurate autocorrect tuning: a missed correction is also a
+      wrong token on a one-line keyboard, so common function words keep a
+      protective `+5.5` keep bonus while rarer words use `+4.0`
 - [x] Re-suggest corrections when the caret moves back into an existing word
 - [x] Full-word suggestions and replacement when typing inside a word
 - [ ] Next-word prediction

@@ -1,5 +1,19 @@
 # Autocorrection: Algorithm Specification
 
+## 0. Objective: aggressive and accurate
+
+Type1 is a one-line keyboard. Users routinely type a full typo, so leaving the
+typed token unchanged is normally a wrong token, not a safe outcome. Therefore:
+
+- autocorrect should apply aggressively, not be withheld to protect precision;
+- the applied word must be the most accurate possible;
+- a missed correction and a wrong correction are both errors;
+- clean-text false corrections are a guard, not the primary objective.
+
+When changing autocorrection, optimise correct applies first, then reduce wrong
+applies, and only then minimise clean-text false corrections. Precision-only
+vetoes are the wrong direction unless they also improve the final token.
+
 This document specifies the correction and suggestion algorithm used by the
 keyboard. It is implementation-independent: it describes the inputs, the cost
 model, candidate generation, ranking, the automatic-correction decision, and
@@ -908,9 +922,12 @@ prior: the candidate must be both a plausible typo and a plausible next word.
 
 “Keep exactly what I typed” is also a hypothesis. An unknown typed token gets a
 belief of `-2.0`. A known dictionary or personal word gets its real prior plus a
-`+5.5` wordhood bonus. This is a prior, not an edit-cost margin: `ma`, `la` and
-`perche` stay themselves, while a much stronger correction can still win
-(`langauge → language`, `dont → don't`, `pa → la`).
+wordhood bonus: `+5.5` for common words and `+4.0` for rarer words below the
+common-word threshold (typed score `10.5`). The common-word band protects
+function words such as `de`, `jour`, `comment` and `tu`; rare valid words are
+allowed to be corrected more aggressively. This is a prior, not an edit-cost
+margin: `ma`, `la` and `perche` stay themselves, while a much stronger
+correction can still win (`langauge → language`, `dont → don't`, `pa → la`).
 
 The hypotheses are converted to a normalized posterior, including the keep
 hypothesis. The correction is applied only when all of these hold:
@@ -1091,7 +1108,9 @@ The correction memory:
 | Missing-accent cost | 0.25 |
 | One-letter spelling-variant cost | 4.0 |
 | Known-word alternative minimum score | 0.5 |
-| Known-word margin | 5.5 |
+| Common-word keep bonus | 5.5 |
+| Rare-word keep bonus | 4.0 |
+| Common-word score threshold | 10.5 |
 | Tier-1 fallback margin | 5.5 |
 | Minimum posterior share | 0.25 |
 | Winner/runner-up likelihood ratio | 1.25 |
@@ -1109,13 +1128,16 @@ The correction memory:
 | Personal frequency bonus | 0.01 per frequency unit |
 | Context ranking weight | 0.4 |
 | Context apply weight | 1.0 |
+| Context auto-promote margin | 4.5 |
 | Context unlisted log-floor | −5.541 (ln 1/255) |
 | Context rerank maximum gap | 3.0 |
 | Context candidate strength (typed listed) | +16 |
 | Context candidate strength (typed unlisted) | probability ≥ 24 |
 | Context candidate maximum length change | 1 symbol |
-| Context model continuations per row | 8 |
-| Context model pairs per language | 20,000 |
+| Context bigram continuations per row | up to 64 |
+| Context trigram continuations per row | up to 16 |
+| Context bigram pairs per language | about 20,000 |
+| Context trigram pairs per language | up to about 110,000 |
 | Correction memory entries | 1000 |
 | Correction memory bytes | 256 KiB |
 
@@ -1439,6 +1461,49 @@ The remaining clean false examples are common-word substitutions such as
 `hate → have`, `than → that`, `altri → alberi` and `questa → questo`. A
 dictionary-frequency gate or a stronger model is the next way to target them.
 
+### 14.9 Aggressive operating point
+
+The objective in §0 is to maximise correct final tokens, not to minimise applies.
+A sweep of the keep bonus and context weight showed that a global reduction in
+the keep prior adds many correct applies but also changes common function words
+(`de → ce`, `jour → pour`). The interaction suite is the guard against that.
+
+The keep bonus is now frequency-aware:
+
+- common words (typed score ≥ `10.5`) keep the protective `+5.5` bonus;
+- rarer words use `+4.0`, so they are corrected more aggressively.
+
+The context apply weight stays at `1.0`; raising it globally broke the
+interaction suite.
+
+| Operating point | Correct | Wrong | Applied | Precision | Clean false |
+|---|---:|---:|---:|---:|---:|
+| Original context-free baseline | 52,359 | 9,132 | 61,491 | 85.15% | 286 |
+| Previous conservative keep | 54,578 | 8,419 | 62,997 | 86.64% | 304 |
+| Current: rare `4.0` / threshold `10.5` | **56,364** | 9,479 | **65,843** | 85.60% | 389 |
+| Very aggressive: rare `3.0` | 57,396 | 10,249 | 67,645 | 84.85% | 536 |
+
+The harness's `base` column also uses the frequency-aware keep, so it is not the
+original context-free baseline; the table compares the shipped operating points
+directly.
+
+The current point adds 1,786 correct applies and 1,060 wrong applies over the
+previous conservative setting, with 85 more clean-text false corrections.
+Against the original context-free baseline it is **+4,005 correct applies** and
+only **+347 wrong applies**, with precision up from 85.15% to 85.60%. All 30
+interaction tests pass, including `petit ; peut`.
+
+The very aggressive point (rare `3.0`) is available for a typo-heavy user who
+wants maximum corrections; it adds another 1,032 correct applies at the cost of
+770 more wrong ones and 147 more clean false.
+
+The `tuning` cargo feature exposes `T1_*` environment overrides for the apply
+thresholds (`T1_KNOWN_KEEP_BONUS`, `T1_RARE_KEEP_BONUS`,
+`T1_COMMON_WORD_SCORE`, `T1_CONTEXT_APPLY_WEIGHT`,
+`T1_AUTO_PROMOTE_MARGIN`, ...). It is dev-only and not enabled in production
+builds. `context_accuracy` also accepts `T1_CLASS_CAP` and `T1_CLEAN_CAP` for
+quick sweeps.
+
 ## 15. Performance and memory
 
 The correction path is bounded and allocation-conscious:
@@ -1463,14 +1528,12 @@ build successfully with this change.
 
 ## 16. Future work
 
-- Refine the real-word promotion with a dictionary-frequency gate for the
-  remaining common-word false corrections (`hate → have`, `than → that`,
-  `altri → alberi`, `questa → questo`) without giving up the context-evidence
-  gains.
+- Calibrate the apply decision on held-out typo data plus clean text instead of
+  hand-tuned constants. The frequency-aware keep is a good operating point, but
+  a small logistic/isotonic model could improve the correct/wrong trade further.
+- Refine the rare/common threshold per language and, eventually, per user.
 - Raise candidate recall further with a reverse hash-to-word asset and a
   character n-gram index if valid-word coverage is still the limiting factor.
-- Calibrate the apply threshold on held-out typo data plus clean text instead
-  of hand-tuned constants.
 - Evaluate a compact quantised neural language model if the trigram plateaus.
   The current 6.5 MiB trigram is the size/accuracy reference point.
 - Extend context to Korean particle/spacing errors, where morphology is more

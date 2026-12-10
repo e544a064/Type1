@@ -18,6 +18,7 @@ serde_json = "1.0"
 
 [features]
 profiling = []
+tuning = []
 
 [[example]]
 name = "bench_suggest"

@@ -70,6 +70,13 @@ const UNKNOWN_KEEP_SCORE: f32 = -2.0;
 /// it only makes the keyboard reluctant to replace a word that is already
 /// valid, while a much more plausible or frequent correction can still win.
 const KNOWN_KEEP_BONUS: f32 = 5.5;
+/// Keep bonus for known words below the common-word threshold. Defaults to the
+/// common bonus; the tuning sweep lowers it to be more aggressive on rare
+/// valid words.
+const RARE_KEEP_BONUS: f32 = 4.0;
+/// Typed-score threshold (log-frequency x 1.5) above which a known word uses
+/// the protective common bonus.
+const COMMON_WORD_SCORE: f32 = 10.5;
 /// A low-confidence one-key candidate is discarded when the best two-key
 /// candidate is this much more likely. This is a ranking guard, not an apply
 /// threshold: it stops a rare one-key match from hiding a much stronger word.
@@ -125,6 +132,88 @@ const CONTEXT_AUTO_PROMOTE_MARGIN: f32 = 4.5;
 /// Minimum context log-ratio before an accent-only interrogative form may
 /// replace a known typed word inside a `¿...?` or `¡...!` clause.
 const ACCENT_QUESTION_MARGIN: f32 = 1.5;
+
+/// Runtime-tunable copy of the apply thresholds. The `tuning` feature reads
+/// `T1_*` environment variables for offline sweeps; production builds use the
+/// defaults.
+#[derive(Clone, Copy, Debug)]
+struct Tuning {
+	known_keep_bonus: f32,
+	rare_keep_bonus: f32,
+	common_word_score: f32,
+	unknown_keep_score: f32,
+	apply_posterior: f32,
+	apply_ratio: f32,
+	context_apply_weight: f32,
+	context_auto_promote_margin: f32,
+	accent_question_margin: f32,
+	max_apply_rate: f32,
+	max_apply_step: f32,
+}
+
+impl Default for Tuning {
+	fn default() -> Self {
+		Tuning {
+			known_keep_bonus: KNOWN_KEEP_BONUS,
+			rare_keep_bonus: RARE_KEEP_BONUS,
+			common_word_score: COMMON_WORD_SCORE,
+			unknown_keep_score: UNKNOWN_KEEP_SCORE,
+			apply_posterior: APPLY_POSTERIOR,
+			apply_ratio: APPLY_RATIO,
+			context_apply_weight: CONTEXT_APPLY_WEIGHT,
+			context_auto_promote_margin: CONTEXT_AUTO_PROMOTE_MARGIN,
+			accent_question_margin: ACCENT_QUESTION_MARGIN,
+			max_apply_rate: MAX_APPLY_RATE,
+			max_apply_step: MAX_APPLY_STEP,
+		}
+	}
+}
+
+fn tuning() -> &'static Tuning {
+	static TUNING: OnceLock<Tuning> = OnceLock::new();
+	TUNING.get_or_init(|| {
+		#[cfg(feature = "tuning")]
+		{
+			Tuning::from_env()
+		}
+		#[cfg(not(feature = "tuning"))]
+		{
+			Tuning::default()
+		}
+	})
+}
+
+#[cfg(feature = "tuning")]
+impl Tuning {
+	fn from_env() -> Self {
+		let mut tuning = Self::default();
+		tuning.known_keep_bonus = env_f32("T1_KNOWN_KEEP_BONUS", tuning.known_keep_bonus);
+		tuning.rare_keep_bonus = env_f32("T1_RARE_KEEP_BONUS", tuning.rare_keep_bonus);
+		tuning.common_word_score = env_f32("T1_COMMON_WORD_SCORE", tuning.common_word_score);
+		tuning.unknown_keep_score = env_f32("T1_UNKNOWN_KEEP_SCORE", tuning.unknown_keep_score);
+		tuning.apply_posterior = env_f32("T1_APPLY_POSTERIOR", tuning.apply_posterior);
+		tuning.apply_ratio = env_f32("T1_APPLY_RATIO", tuning.apply_ratio);
+		tuning.context_apply_weight = env_f32(
+			"T1_CONTEXT_APPLY_WEIGHT", tuning.context_apply_weight
+		);
+		tuning.context_auto_promote_margin = env_f32(
+			"T1_AUTO_PROMOTE_MARGIN", tuning.context_auto_promote_margin
+		);
+		tuning.accent_question_margin = env_f32(
+			"T1_ACCENT_QUESTION_MARGIN", tuning.accent_question_margin
+		);
+		tuning
+	}
+}
+
+#[cfg(feature = "tuning")]
+fn env_f32(name: &str, fallback: f32) -> f32 {
+	std::env::var(name)
+	. ok()
+	. and_then(|value| value.parse().ok())
+	. unwrap_or(fallback)
+}
+
 /// A contraction alias is more likely than the bare key that produced it
 /// (`dont` is usually a misspelling of `don't`). The bonus applies after the
 /// ordinary candidate has been scored, so a genuinely closer word still wins.
@@ -1973,10 +2062,15 @@ impl Corrector {
 		// uses a length-normalized belief and a posterior that includes the
 		// "keep what I typed" hypothesis. A known token gets its real prior and
 		// a wordhood bonus; an unknown token gets a weak fixed prior.
-		let keep_score = (
-			typed_score
-			. map_or(UNKNOWN_KEEP_SCORE, |score| score + KNOWN_KEEP_BONUS)
-		);
+		let tuning = tuning();
+		let keep_score = typed_score.map_or(tuning.unknown_keep_score, |score| {
+			let bonus = if score >= tuning.common_word_score {
+				tuning.known_keep_bonus
+			} else {
+				tuning.rare_keep_bonus
+			};
+			score + bonus
+		});
 		// Evaluate each candidate's apply belief once; the posterior needs it
 		// for the normalizer, the winner and the runner-up. The context ratio is
 		// signed: it can defend the typed word as well as promote a candidate.
@@ -1986,17 +2080,19 @@ impl Corrector {
 			None
 		};
 		let typed_context = context_keys.map(|keys| self.context_log_probability(&keys, &lower));
-		let mut weights: Vec<f32> = list
-			.iter()
-			.map(|candidate| {
+		let mut weights: Vec<f32> = (
+			list
+			. iter()
+			. map(|candidate| {
 				let mut belief = candidate.apply_belief();
 				if let (Some(keys), Some(typed_log)) = (context_keys, typed_context) {
 					let candidate_log = self.context_log_probability(&keys, &candidate.text);
-					belief += CONTEXT_APPLY_WEIGHT * (candidate_log - typed_log);
+					belief += tuning.context_apply_weight * (candidate_log - typed_log);
 				}
 				belief
 			})
-			.collect();
+			. collect()
+		);
 		let max_belief = weights.iter().copied().fold(keep_score, f32::max);
 		for weight in &mut weights {
 			*weight = (*weight - max_belief).exp();
@@ -2008,10 +2104,10 @@ impl Corrector {
 		let second_prob = second_weight / total;
 		let mut apply = (
 			best.tier < 3
-			&& best.rate() <= MAX_APPLY_RATE
-			&& best.max_step <= MAX_APPLY_STEP
-			&& best_prob >= APPLY_POSTERIOR
-			&& best_prob >= second_prob * APPLY_RATIO
+			&& best.rate() <= tuning.max_apply_rate
+			&& best.max_step <= tuning.max_apply_step
+			&& best_prob >= tuning.apply_posterior
+			&& best_prob >= second_prob * tuning.apply_ratio
 		);
 		if ambiguous_contraction.is_some() {
 			// `lets` is an ordinary word too; only the engine may apply the
@@ -2061,7 +2157,7 @@ impl Corrector {
 					. is_some_and(|(keys, typed_log)| {
 						self.context_has_evidence(&keys, &best.text) && (
 							self.context_log_probability(&keys, &best.text) - typed_log
-							>= ACCENT_QUESTION_MARGIN
+							>= tuning.accent_question_margin
 						)
 					})
 				)
@@ -2069,8 +2165,8 @@ impl Corrector {
 			apply = (
 				supported
 				&& best.tier < 3
-				&& best.rate() <= MAX_APPLY_RATE
-				&& best.max_step <= MAX_APPLY_STEP
+				&& best.rate() <= tuning.max_apply_rate
+				&& best.max_step <= tuning.max_apply_step
 			);
 		}
 		if personal_exact || best.personal {
@@ -2103,14 +2199,14 @@ impl Corrector {
 						let ratio = candidate_log - typed_log;
 						let safe = (
 							candidate.tier < 3
-							&& candidate.rate() <= MAX_APPLY_RATE
-							&& candidate.max_step <= MAX_APPLY_STEP
+							&& candidate.rate() <= tuning.max_apply_rate
+							&& candidate.max_step <= tuning.max_apply_step
 							&& self.context_has_evidence(&keys, &candidate.text)
 							&& candidate_log > CONTEXT_FLOOR + 2.0
 							&& !accent_only(&candidate.text, &lower)
 							&& !self.near_contraction_key(&lower)
 						);
-						if safe && ratio >= CONTEXT_AUTO_PROMOTE_MARGIN {
+						if safe && ratio >= tuning.context_auto_promote_margin {
 							candidate.context_only = false;
 							list.insert(0, candidate);
 							apply = true;
@@ -3269,7 +3365,7 @@ mod tests {
 			for (word, window) in bucket
 			. words
 			. iter()
-			.zip(bucket.offsets.windows(2)) {
+			. zip(bucket.offsets.windows(2)) {
 				let units = &bucket.units[window[0] as usize..window[1] as usize];
 				assert_eq!(units, corrector.units(word.text).as_slice(), "{}", word.text);
 			}
