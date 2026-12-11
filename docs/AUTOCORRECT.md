@@ -1502,7 +1502,8 @@ thresholds (`T1_KNOWN_KEEP_BONUS`, `T1_RARE_KEEP_BONUS`,
 `T1_COMMON_WORD_SCORE`, `T1_CONTEXT_APPLY_WEIGHT`,
 `T1_AUTO_PROMOTE_MARGIN`, ...). It is dev-only and not enabled in production
 builds. `context_accuracy` also accepts `T1_CLASS_CAP` and `T1_CLEAN_CAP` for
-quick sweeps.
+quick sweeps; with the `calibration` feature, `T1_EVAL_SPLIT` restricts the run
+to `train`, `val` or `test`.
 
 ### 14.10 Calibration feature dump
 
@@ -1538,9 +1539,10 @@ The two-stage model is:
 2. **Candidate ranker.** A conditional logit over the non-keep candidate rows of
    error cases. It decides which word to apply when keep says no.
 
-The decision is: keep when `P_keep >= keep_max`, or when the top candidate
+The decision is: keep when `P_keep >= keep_threshold`, or when the top candidate
 probability is below `candidate_threshold`; otherwise apply the ranker’s top
-candidate.
+candidate. `keep_threshold` is the minimum keep probability needed to leave the
+token alone, so raising it makes the model apply more often.
 
 On the full dump (1,044,953 rows, 165,618 cases), with a 1% clean-false budget
 on validation:
@@ -1550,14 +1552,62 @@ on validation:
 | Current heuristic | 10,684 | 1,228 | 11,912 | 4,977 | 78 | 89.69% |
 | Two-stage model | **12,885** | **794** | 13,679 | 3,132 | 147 | **94.20%** |
 
-The chosen operating point is `keep_max = 0.10`, `candidate_threshold = 0.35`.
+The chosen operating point is `keep_threshold = 0.10`, `candidate_threshold = 0.35`.
 The model adds **2,201 correct applies** and removes **434 wrong applies**, with
 clean-text false corrections moving from 0.50% to 0.94% of the clean test
 sample. Precision rises by 4.5 points.
 
-The model is not integrated into production yet. The next step is to embed the
-coefficients in a dev-only `calibration_apply` path and run the full
-`context_accuracy` harness plus the interaction suite.
+The dump only keeps cases where the intended word is present, so the precision
+above is an upper bound: the full harness also counts the absent-intended cases
+as wrong.
+
+The coefficients live in `core/src/calibration_model.rs`, generated from the
+trained JSON by `scripts/emit-calibration-model.py`. The dev-only
+`calibration_apply` cargo feature runs the model after the production candidate
+decision, only on the engine context path (`rerank_apply`) and only for the four
+languages the model was trained on. `T1_KEEP_THRESHOLD` and
+`T1_CANDIDATE_THRESHOLD` override the operating point for a sweep.
+
+### 14.11 Integrated agreement gate
+
+The first integrated version applied the ranker’s top candidate directly and
+moved it to the front. On the harness test split that raised correct applies from
+45,945 to 53,399 and precision from 85.77% to 86.85%, but it failed 18 of the 30
+interaction tests. The dump’s five synthetic error classes (adjacent, transpose,
+double, accent, valid-word) do not cover missing-letter and elision typos. For
+`aais`, `miex`, `matn`, `zeul` and `adame`, the ranker preferred a frequent
+two-edit word over production’s one-edit word.
+
+The integrated path therefore uses the ranker as an **agreement gate**. It keeps
+the production candidate order and never reorders the strip. It applies the
+production top only when the ranker also puts that candidate first and its
+probability passes `candidate_threshold`; production applies are never
+suppressed. The personal, generated, context-only, tier-3 last-resort,
+accent-only question, contraction-proximity and repeated-letter interjection
+guards are preserved.
+
+With `keep_threshold = 0.10` and `candidate_threshold = 0.35`, on the harness
+test split (`T1_EVAL_SPLIT=test`):
+
+| Test split | Correct | Wrong | Applied | Precision | Clean false |
+|---|---:|---:|---:|---:|---:|
+| Current heuristic | 45,945 | 7,626 | 53,571 | 85.77% | 238 (0.85%) |
+| Agreement gate | 49,685 | 9,344 | 59,029 | 84.17% | 323 (1.15%) |
+
+At `candidate_threshold = 0.80` the gate gives 49,297 correct, 8,752 wrong
+(84.99% precision) and 310 clean false (1.11%). The gate adds recall but lowers
+precision and exceeds the 1% clean-false budget, so it is **not enabled by
+default**; production behavior is unchanged. The full ranker remains the better
+model on its own distribution and is the path to enable once the dump is
+extended with missing-letter, extra-letter and elision error classes.
+
+```text
+T1_EVAL_SPLIT=test \
+cargo run --release --features calibration_apply --example context_accuracy
+```
+
+The full Rust suite passes with `calibration_apply` enabled, including all 30
+interaction tests.
 
 ## 15. Performance and memory
 
@@ -1579,12 +1629,15 @@ The correction path is bounded and allocation-conscious:
   for known words when auto-apply is off.
 
 The full Rust suite (300 tests) passes, and `lintDebug` and `assembleDebug`
-build successfully with this change.
+build successfully with this change. With the dev-only `calibration_apply`
+feature the suite is 301 tests and the 30 interaction tests also pass; the
+feature is not part of a production build.
 
 ## 16. Future work
 
-- Integrate the two-stage model behind a dev-only `calibration_apply` path,
-  then run the full accuracy harness and interaction suite before enabling it.
+- Extend the calibration dump with missing-letter, extra-letter and elision
+  error classes, retrain, and re-evaluate the full ranker before enabling it;
+  the agreement gate is already integrated behind `calibration_apply`.
 - Refine the rare/common threshold per language and, eventually, per user.
 - Raise candidate recall further with a reverse hash-to-word asset and a
   character n-gram index if valid-word coverage is still the limiting factor.

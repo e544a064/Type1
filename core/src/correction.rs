@@ -2286,10 +2286,40 @@ impl Corrector {
 				sort_candidates(&mut list);
 			}
 		}
-		Suggestion {
+		let mut suggestion = Suggestion {
 			candidates: list,
 			apply,
+		};
+		#[cfg(feature = "calibration_apply")]
+		{
+			let language = self.context_language.map(|language| language.id);
+			let supported = (
+				context.rerank_apply
+				&& matches!(language, Some("en" | "fr" | "es" | "it"))
+			);
+			if supported && !personal_exact {
+				let decision = self.calibration_rows(
+					typed,
+					context,
+					&suggestion.candidates,
+					suggestion.apply,
+				);
+				if let Some(apply) = (
+					self
+					. calibration_apply(
+						&lower,
+						context,
+						&decision,
+						&suggestion.candidates,
+					)
+				) {
+					// The model may add applies, but it must not suppress an
+					// apply the production decision already supports.
+					suggestion.apply = apply || suggestion.apply;
+				}
+			}
 		}
+		suggestion
 	}
 
 	/// Candidates for a single typed letter: one-letter words first (including
@@ -2886,6 +2916,16 @@ impl Corrector {
 		context: &SuggestContext,
 	) -> CalibrationDecision {
 		let suggestion = self.suggest_with_context(typed, personal, context);
+		self.calibration_rows(typed, context, &suggestion.candidates, suggestion.apply)
+	}
+
+	fn calibration_rows(
+		&self,
+		typed: &str,
+		context: &SuggestContext,
+		candidates: &[Candidate],
+		apply: bool,
+	) -> CalibrationDecision {
 		let lower = typed.to_lowercase();
 		let typed_word = self.exact(&lower);
 		let typed_known = self.is_known(&lower);
@@ -2899,13 +2939,17 @@ impl Corrector {
 		.map(|keys| self.context_log_probability(&keys, &lower))
 		.unwrap_or(CONTEXT_FLOOR);
 		let typed_listed = keys.is_some_and(|keys| self.context_has_evidence(&keys, &lower));
-		let mut rows = Vec::with_capacity(suggestion.candidates.len() + 1);
-		for candidate in &suggestion.candidates {
-			let candidate_log = keys
-			.map(|keys| self.context_log_probability(&keys, &candidate.text))
-			.unwrap_or(CONTEXT_FLOOR);
-			let candidate_listed = keys
-			.is_some_and(|keys| self.context_has_evidence(&keys, &candidate.text));
+		let mut rows = Vec::with_capacity(candidates.len() + 1);
+		for candidate in candidates {
+			let candidate_log = (
+				keys
+				. map(|keys| self.context_log_probability(&keys, &candidate.text))
+				. unwrap_or(CONTEXT_FLOOR)
+			);
+			let candidate_listed = (
+				keys
+				. is_some_and(|keys| self.context_has_evidence(&keys, &candidate.text))
+			);
 			rows.push(CalibrationRow {
 				candidate: candidate.text.clone(),
 				candidate_len: candidate.text.chars().count() as u32,
@@ -2950,24 +2994,346 @@ impl Corrector {
 			context_only: false,
 		});
 		let top_score = (
-			suggestion.candidates
+			candidates
 			. first()
 			. map(|candidate| candidate.score)
 			. unwrap_or(f32::NEG_INFINITY)
 		);
 		let second_score = (
-			suggestion.candidates
+			candidates
 			. get(1)
 			. map(|candidate| candidate.score)
 			. unwrap_or(f32::NEG_INFINITY)
 		);
 		CalibrationDecision {
 			rows,
-			apply: suggestion.apply,
-			candidate_count: suggestion.candidates.len() + 1,
+			apply,
+			candidate_count: candidates.len() + 1,
 			top_score,
 			second_score,
 		}
+	}
+}
+
+#[cfg(feature = "calibration_apply")]
+use crate::calibration_model;
+
+#[cfg(feature = "calibration_apply")]
+const _: () = assert!(
+	calibration_model::KEEP_FEATURES == 2 * calibration_model::FEATURES,
+	"keep classifier must see the keep and candidate feature blocks"
+);
+
+#[cfg(feature = "calibration_apply")]
+fn calibration_boundary(context: &SuggestContext) -> &'static str {
+	if context.sentence_start {
+		return "start";
+	}
+	match context.previous.last().map(String::as_str) {
+		Some(",") => ",",
+		Some(";") => ";",
+		Some(":") => ":",
+		Some("¿") => "¿",
+		Some("¡") => "¡",
+		_ => "space",
+	}
+}
+
+#[cfg(feature = "calibration_apply")]
+fn calibration_finite(value: f32) -> f32 {
+	if value.is_finite() { value } else { -50.0 }
+}
+
+#[cfg(feature = "calibration_apply")]
+fn calibration_features(
+	row: &CalibrationRow,
+	decision: &CalibrationDecision,
+	language: &str,
+	boundary: &str,
+	question: bool,
+) -> [f32; calibration_model::FEATURES] {
+	let typed_prior = row.typed_log_freq * AGGRESSIVE_WEIGHT;
+	let rate = row.cost / row.span.max(1) as f32;
+	let top_score = calibration_finite(decision.top_score);
+	let second_score = calibration_finite(decision.second_score);
+	let language = [language == "en", language == "fr", language == "es", language == "it"];
+	let boundary = [
+		boundary == "start",
+		boundary == "space",
+		boundary == ",",
+		boundary == ";",
+		boundary == ":",
+		boundary == "¿",
+		boundary == "¡",
+	];
+	[
+		row.is_keep as u8 as f32,
+		row.typed_known as u8 as f32,
+		row.typed_log_freq,
+		typed_prior,
+		row.prior,
+		row.prior - typed_prior,
+		row.score,
+		row.cost,
+		rate,
+		row.span as f32,
+		row.max_step,
+		row.tier as f32,
+		row.context_log,
+		row.typed_context_log,
+		if row.is_keep { 0.0 } else { row.context_log - row.typed_context_log },
+		row.typed_listed as u8 as f32,
+		row.candidate_listed as u8 as f32,
+		decision.candidate_count as f32,
+		top_score,
+		second_score,
+		top_score - second_score,
+		row.candidate_len as f32,
+		row.typed_len as f32,
+		row.candidate_len as f32 - row.typed_len as f32,
+		question as u8 as f32,
+		row.personal as u8 as f32,
+		row.generated as u8 as f32,
+		row.context_only as u8 as f32,
+		language[0] as u8 as f32,
+		language[1] as u8 as f32,
+		language[2] as u8 as f32,
+		language[3] as u8 as f32,
+		boundary[0] as u8 as f32,
+		boundary[1] as u8 as f32,
+		boundary[2] as u8 as f32,
+		boundary[3] as u8 as f32,
+		boundary[4] as u8 as f32,
+		boundary[5] as u8 as f32,
+		boundary[6] as u8 as f32,
+	]
+}
+
+#[cfg(feature = "calibration_apply")]
+fn calibration_keep_probability(
+	keep: &[f32; calibration_model::FEATURES],
+	top: &[f32; calibration_model::FEATURES],
+) -> f32 {
+	let mut score = calibration_model::KEEP_INTERCEPT;
+	for index in 0..calibration_model::FEATURES {
+		score += (
+			calibration_model::KEEP_WEIGHTS[index]
+			* (keep[index] - calibration_model::KEEP_MEAN[index])
+			/ calibration_model::KEEP_SCALE[index]
+		);
+	}
+	for index in 0..calibration_model::FEATURES {
+		score += (
+			calibration_model::KEEP_WEIGHTS[calibration_model::FEATURES + index]
+			* (top[index] - calibration_model::KEEP_MEAN[calibration_model::FEATURES + index])
+			/ calibration_model::KEEP_SCALE[calibration_model::FEATURES + index]
+		);
+	}
+	1.0 / (1.0 + (-score).exp())
+}
+
+#[cfg(feature = "calibration_apply")]
+fn calibration_candidate_score(features: &[f32; calibration_model::FEATURES]) -> f32 {
+	let mut score = 0.0;
+	for index in 0..calibration_model::FEATURES {
+		score += (
+			calibration_model::RANKER_WEIGHTS[index]
+			* (features[index] - calibration_model::RANKER_MEAN[index])
+			/ calibration_model::RANKER_SCALE[index]
+		);
+	}
+	score
+}
+
+#[cfg(feature = "calibration_apply")]
+fn calibration_softmax(scores: &[f32]) -> Vec<f32> {
+	let max = scores.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+	let exponentials: Vec<f32> = scores.iter().map(|score| (score - max).exp()).collect();
+	let total: f32 = exponentials.iter().sum();
+	exponentials.into_iter().map(|value| value / total).collect()
+}
+
+/// Thresholds for the dev-only integrated model. The compiled constants are
+/// the default; the environment overrides let a sweep vary them without a
+/// rebuild. This stays behind the non-default `calibration_apply` feature.
+#[cfg(feature = "calibration_apply")]
+struct CalibrationThresholds {
+	keep_threshold: f32,
+	candidate: f32,
+}
+
+#[cfg(feature = "calibration_apply")]
+fn calibration_thresholds() -> &'static CalibrationThresholds {
+	static THRESHOLDS: std::sync::OnceLock<CalibrationThresholds> = std::sync::OnceLock::new();
+	THRESHOLDS.get_or_init(|| CalibrationThresholds {
+		keep_threshold: (
+			std::env::var("T1_KEEP_THRESHOLD")
+			. ok()
+			. and_then(|value| value.parse().ok())
+			. unwrap_or(calibration_model::KEEP_THRESHOLD)
+		),
+		candidate: (
+			std::env::var("T1_CANDIDATE_THRESHOLD")
+			. ok()
+			. and_then(|value| value.parse().ok())
+			. unwrap_or(calibration_model::CANDIDATE_THRESHOLD)
+		),
+	})
+}
+
+#[cfg(feature = "calibration_apply")]
+impl Corrector {
+	/// Apply the two-stage calibration model to the finished candidate list.
+	/// Returns `None` when the model cannot decide, otherwise `Some(apply)`.
+	/// The model never reorders the production candidates; it only decides
+	/// whether the production top candidate may be applied.
+	fn calibration_apply(
+		&self,
+		lower: &str,
+		context: &SuggestContext,
+		decision: &CalibrationDecision,
+		list: &[Candidate],
+	) -> Option<bool> {
+		let language = self.context_language?.id;
+		if !matches!(language, "en" | "fr" | "es" | "it") {
+			// The model was trained on the Latin fixtures; other languages
+			// keep the production decision unchanged.
+			return None;
+		}
+		let boundary = calibration_boundary(context);
+		// Repeated-letter interjections (`mmm`, `hmmm`, `zzz`) are deliberate
+		// tokens, not doubled-letter typos.
+		let mut letters = lower.chars();
+		if let Some(first) = letters.next() {
+			if lower.chars().count() >= 3 && letters.all(|letter| letter == first) {
+				return Some(false);
+			}
+		}
+		// Preserve a question accent the production decision already supports
+		// from context (`que`/`qué` after `¿`). This is a narrow, evidence-gated
+		// apply that the keep classifier can otherwise suppress.
+		if (
+			decision.apply
+			&& context.question
+			&& self.is_known(lower)
+			&& (
+				decision
+				. rows
+				. first()
+				. is_some_and(|row| accent_only(&row.candidate, lower))
+			)
+		) {
+			return Some(true);
+		}
+		let keep = decision.rows.iter().find(|row| row.is_keep)?;
+		let top = decision.rows.iter().find(|row| !row.is_keep);
+		let keep_features = calibration_features(keep, decision, language, boundary, context.question);
+		let top_features = (
+			top
+			. map(|row| calibration_features(row, decision, language, boundary, context.question))
+			. unwrap_or([0.0; calibration_model::FEATURES])
+		);
+		let keep_probability = calibration_keep_probability(&keep_features, &top_features);
+		let thresholds = calibration_thresholds();
+		if keep_probability >= thresholds.keep_threshold {
+			return Some(false);
+		}
+		let candidates: Vec<&CalibrationRow> = (
+			decision
+			. rows
+			. iter()
+			. filter(|row| !row.is_keep)
+			. collect()
+		);
+		if candidates.is_empty() {
+			return Some(false);
+		}
+		let features: Vec<[f32; calibration_model::FEATURES]> = (
+			candidates
+			. iter()
+			. map(|row| calibration_features(row, decision, language, boundary, context.question))
+			. collect()
+		);
+		let scores: Vec<f32> = (
+			features
+			. iter()
+			. map(calibration_candidate_score)
+			. collect()
+		);
+		let probabilities = calibration_softmax(&scores);
+		let best = (
+			probabilities
+			. iter()
+			. enumerate()
+			. max_by(|left, right| left.1.total_cmp(right.1))
+			. map(|(index, _)| index)
+			. unwrap_or(0)
+		);
+		if best != 0 {
+			// The ranker prefers another candidate. The broad fixture suite
+			// shows it overfits the synthetic error classes, so keep the
+			// production order and only add applies it agrees with.
+			return Some(false);
+		}
+		if probabilities[best] < thresholds.candidate {
+			return Some(false);
+		}
+		let chosen = candidates[0];
+		if chosen.tier >= 3 {
+			// Last-resort candidates are offered but never auto-applied.
+			return Some(false);
+		}
+		if chosen.personal || chosen.context_only || chosen.generated {
+			return Some(false);
+		}
+		let is_known = self.is_known(lower);
+		let tuning = tuning();
+		if is_known && accent_only(&chosen.candidate, lower) {
+			let supported = (
+				context.question
+				&& !self.near_contraction_key(lower)
+				&& chosen.candidate_listed
+				&& (
+					chosen.context_log - chosen.typed_context_log
+					>= tuning.accent_question_margin
+				)
+				&& chosen.tier < 3
+				&& chosen.cost / chosen.span.max(1) as f32 <= tuning.max_apply_rate
+				&& chosen.max_step <= tuning.max_apply_step
+			);
+			if !supported {
+				return Some(false);
+			}
+		}
+		if is_known && self.near_contraction_key(lower) {
+			// A valid word one key away from a contraction stays as typed; the
+			// engine only promotes the forced contraction at a sentence start.
+			return Some(false);
+		}
+		let contraction_surfaces = self.contraction_surfaces();
+		let chosen_is_contraction = contraction_surfaces.contains(&chosen.candidate.to_lowercase());
+		let contractions: Vec<&Candidate> = (
+			list
+			. iter()
+			. filter(|candidate| {
+				candidate.tier < 3
+				&& contraction_surfaces.contains(&candidate.text.to_lowercase())
+			})
+			. collect()
+		);
+		let close = contractions.iter().any(|candidate| {
+			candidate.text != chosen.candidate
+			&& chosen.score - candidate.score < CONTRACTION_APPLY_MARGIN
+		});
+		if !chosen_is_contraction {
+			let near_key = !contractions.is_empty() && self.near_contraction_key(lower);
+			if close || near_key {
+				return Some(false);
+			}
+		} else if close {
+			return Some(false);
+		}
+		Some(true)
 	}
 }
 
@@ -3206,6 +3572,36 @@ mod tests {
 			let suggestion = profile.suggest(word);
 			assert!(!suggestion.apply, "{word} must stay as typed");
 		}
+	}
+
+	#[cfg(feature = "calibration_apply")]
+	#[test]
+	fn calibration_model_applies_an_obvious_typo_and_keeps_a_known_word() {
+		let profile = Profile::from_ids("qwerty", &["en"]).unwrap();
+		let personal = crate::personal::PersonalLexicon::default();
+		let context = SuggestContext {
+			previous: &[],
+			sentence_start: true,
+			question: false,
+			rerank_apply: true,
+		};
+		let typo = profile.suggest_with_context("recieve", &personal, &context);
+		let candidates: Vec<&str> = (
+			typo
+			. candidates
+			. iter()
+			. map(|item| item.text.as_str())
+			. collect()
+		);
+		assert!(typo.apply, "candidates={candidates:?}");
+		assert_eq!(
+			typo.candidates[0].text,
+			"receive",
+			"candidates={candidates:?}"
+		);
+
+		let clean = profile.suggest_with_context("receive", &personal, &context);
+		assert!(!clean.apply, "a known word must be kept");
 	}
 
 	#[test]

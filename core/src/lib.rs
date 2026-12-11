@@ -24,6 +24,9 @@ pub mod script;
 #[cfg(feature = "profiling")]
 pub mod profiling;
 
+#[cfg(feature = "calibration_apply")]
+mod calibration_model;
+
 mod ffi;
 
 pub use action::{Action, ImeActionKind};

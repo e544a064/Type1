@@ -162,6 +162,17 @@ fn clean_cap() -> usize {
 	. unwrap_or(20_000)
 }
 
+/// Optional split filter for the calibration case numbering. `T1_EVAL_SPLIT`
+/// can be `train`, `val`, or `test`, so the integration can be compared with
+/// the offline evaluation on the same held-out split.
+#[cfg(feature = "calibration")]
+fn eval_split_filter() -> Option<&'static str> {
+	static FILTER: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+	FILTER
+	. get_or_init(|| std::env::var("T1_EVAL_SPLIT").ok())
+	. as_deref()
+}
+
 #[derive(Clone, Copy)]
 enum Kind {
 	Adjacent,
@@ -637,6 +648,10 @@ fn evaluate(
 			held_index += 1;
 		}
 		let text = line.split('\t').next_back().unwrap_or("");
+		#[cfg(feature = "calibration")]
+		if eval_split_filter().is_some_and(|only| split != only) {
+			continue;
+		}
 		for (token_index, token) in tokens(text).into_iter().enumerate() {
 			#[cfg(not(feature = "calibration"))]
 			let _ = token_index;
