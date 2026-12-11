@@ -1526,19 +1526,38 @@ ratios, listed flags, typed frequency, and the personal/generated/context-only
 flags. It is grouped by case and skips cases where the intended word is absent
 from the dumped candidate set.
 
-An initial model was fitted with
-`scripts/train-autocorrect-calibration.py`: a conditional logit over the rows
-of each case, with a tunable keep prior and threshold. On the 20% test split
-(about 5,600 error cases and 4,000 clean cases) the current heuristic scored
-`correct=3476, wrong=403, clean_false=12`. The best learned point under a
-clean-false budget of 30 was `correct=3411, wrong=240, clean_false=19`. The
-model improves precision but does not yet beat the heuristic on the number of
-correct applies, so it is **not integrated** into production.
+An initial single-stage model was fitted first: a conditional logit over the
+rows of each case. It improved precision but did not beat the heuristic on the
+number of correct applies, so the model was split into two stages.
 
-The next calibration step is a two-stage model: a keep classifier trained on
-case-level features, plus a candidate ranker trained on error cases. That
-separates “is this token a typo?” from “which word did the user mean?” and
-should protect clean text without giving up the aggressive recall target.
+The two-stage model is:
+
+1. **Keep classifier.** A case-level logistic model over the keep row plus the
+   first candidate row. It decides whether the typed token should be left
+   alone.
+2. **Candidate ranker.** A conditional logit over the non-keep candidate rows of
+   error cases. It decides which word to apply when keep says no.
+
+The decision is: keep when `P_keep >= keep_max`, or when the top candidate
+probability is below `candidate_threshold`; otherwise apply the ranker’s top
+candidate.
+
+On the full dump (1,044,953 rows, 165,618 cases), with a 1% clean-false budget
+on validation:
+
+| Test split | Correct | Wrong | Applied | Missed | Clean false | Precision |
+|---|---:|---:|---:|---:|---:|---:|
+| Current heuristic | 10,684 | 1,228 | 11,912 | 4,977 | 78 | 89.69% |
+| Two-stage model | **12,885** | **794** | 13,679 | 3,132 | 147 | **94.20%** |
+
+The chosen operating point is `keep_max = 0.10`, `candidate_threshold = 0.35`.
+The model adds **2,201 correct applies** and removes **434 wrong applies**, with
+clean-text false corrections moving from 0.50% to 0.94% of the clean test
+sample. Precision rises by 4.5 points.
+
+The model is not integrated into production yet. The next step is to embed the
+coefficients in a dev-only `calibration_apply` path and run the full
+`context_accuracy` harness plus the interaction suite.
 
 ## 15. Performance and memory
 
@@ -1564,9 +1583,8 @@ build successfully with this change.
 
 ## 16. Future work
 
-- Build the two-stage calibration model: a case-level keep classifier plus a
-  candidate ranker trained on error cases. The initial conditional logit in
-  §14.10 improves precision but not the correct-apply count.
+- Integrate the two-stage model behind a dev-only `calibration_apply` path,
+  then run the full accuracy harness and interaction suite before enabling it.
 - Refine the rare/common threshold per language and, eventually, per user.
 - Raise candidate recall further with a reverse hash-to-word asset and a
   character n-gram index if valid-word coverage is still the limiting factor.
