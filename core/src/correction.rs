@@ -379,6 +379,44 @@ pub struct SuggestContext<'a> {
 	pub rerank_apply: bool,
 }
 
+/// One candidate row for the offline calibration dump. The fields are the
+/// features the decision model can use; they are produced by the same code
+/// that ranks and applies the candidate.
+#[cfg(feature = "calibration")]
+#[derive(Clone, Debug)]
+pub struct CalibrationRow {
+	pub candidate: String,
+	pub candidate_len: u32,
+	pub typed_len: u32,
+	pub is_keep: bool,
+	pub score: f32,
+	pub prior: f32,
+	pub cost: f32,
+	pub span: u32,
+	pub max_step: f32,
+	pub tier: u8,
+	pub context_log: f32,
+	pub typed_context_log: f32,
+	pub typed_listed: bool,
+	pub candidate_listed: bool,
+	pub typed_known: bool,
+	pub typed_log_freq: f32,
+	pub personal: bool,
+	pub generated: bool,
+	pub context_only: bool,
+}
+
+/// Candidate rows plus the current heuristic decision, for a calibration dump.
+#[cfg(feature = "calibration")]
+#[derive(Clone, Debug)]
+pub struct CalibrationDecision {
+	pub rows: Vec<CalibrationRow>,
+	pub apply: bool,
+	pub candidate_count: usize,
+	pub top_score: f32,
+	pub second_score: f32,
+}
+
 fn char_index(byte: u8) -> usize {
 	match byte {
 		b'a'..=b'z' => (byte - b'a') as usize,
@@ -2836,11 +2874,107 @@ impl TierCaps {
 	}
 }
 
+#[cfg(feature = "calibration")]
+impl Corrector {
+	/// Candidate rows plus the current heuristic decision. This is a dev-only
+	/// feature used to dump calibration data; it calls the production decision
+	/// path so the rows match the engine exactly.
+	pub fn calibration_decision(
+		&self,
+		typed: &str,
+		personal: &PersonalLexicon,
+		context: &SuggestContext,
+	) -> CalibrationDecision {
+		let suggestion = self.suggest_with_context(typed, personal, context);
+		let lower = typed.to_lowercase();
+		let typed_word = self.exact(&lower);
+		let typed_known = self.is_known(&lower);
+		let typed_log_freq = typed_word.map(|word| word.log_freq).unwrap_or(0.0);
+		let keys = if context.rerank_apply {
+			self.context_keys(context)
+		} else {
+			None
+		};
+		let typed_context_log = keys
+		.map(|keys| self.context_log_probability(&keys, &lower))
+		.unwrap_or(CONTEXT_FLOOR);
+		let typed_listed = keys.is_some_and(|keys| self.context_has_evidence(&keys, &lower));
+		let mut rows = Vec::with_capacity(suggestion.candidates.len() + 1);
+		for candidate in &suggestion.candidates {
+			let candidate_log = keys
+			.map(|keys| self.context_log_probability(&keys, &candidate.text))
+			.unwrap_or(CONTEXT_FLOOR);
+			let candidate_listed = keys
+			.is_some_and(|keys| self.context_has_evidence(&keys, &candidate.text));
+			rows.push(CalibrationRow {
+				candidate: candidate.text.clone(),
+				candidate_len: candidate.text.chars().count() as u32,
+				typed_len: lower.chars().count() as u32,
+				is_keep: false,
+				score: candidate.score,
+				prior: candidate.prior,
+				cost: candidate.cost,
+				span: candidate.span,
+				max_step: candidate.max_step,
+				tier: candidate.tier,
+				context_log: candidate_log,
+				typed_context_log,
+				typed_listed,
+				candidate_listed,
+				typed_known,
+				typed_log_freq,
+				personal: candidate.personal,
+				generated: candidate.generated,
+				context_only: candidate.context_only,
+			});
+		}
+		rows.push(CalibrationRow {
+			candidate: lower.clone(),
+			candidate_len: lower.chars().count() as u32,
+			typed_len: lower.chars().count() as u32,
+			is_keep: true,
+			score: typed_log_freq * AGGRESSIVE_WEIGHT,
+			prior: typed_log_freq * AGGRESSIVE_WEIGHT,
+			cost: 0.0,
+			span: lower.chars().count() as u32,
+			max_step: 0.0,
+			tier: 0,
+			context_log: typed_context_log,
+			typed_context_log,
+			typed_listed,
+			candidate_listed: typed_listed,
+			typed_known,
+			typed_log_freq,
+			personal: false,
+			generated: false,
+			context_only: false,
+		});
+		let top_score = (
+			suggestion.candidates
+			. first()
+			. map(|candidate| candidate.score)
+			. unwrap_or(f32::NEG_INFINITY)
+		);
+		let second_score = (
+			suggestion.candidates
+			. get(1)
+			. map(|candidate| candidate.score)
+			. unwrap_or(f32::NEG_INFINITY)
+		);
+		CalibrationDecision {
+			rows,
+			apply: suggestion.apply,
+			candidate_count: suggestion.candidates.len() + 1,
+			top_score,
+			second_score,
+		}
+	}
+}
+
 /// Generated conjugations stay behind attested candidates during list building
 /// so they cannot change the attested filter. One best generated candidate is
 /// promoted into the final strip afterwards.
-fn word_tier(word: &Word, tier: u8) -> u8 {
-	if word.flags & dictionary::GENERATED != 0 {
+fn word_tier(word: &Word, tier: u8) -> u8 {	if word.flags & dictionary::GENERATED != 0 {
 		4
 	} else {
 		tier

@@ -157,6 +157,16 @@ impl Profile {
 		self.corrector().suggest_with_context(typed, personal, context)
 	}
 
+	#[cfg(feature = "calibration")]
+	pub fn calibration_decision(
+		&self,
+		typed: &str,
+		personal: &PersonalLexicon,
+		context: &SuggestContext,
+	) -> crate::correction::CalibrationDecision {
+		self.corrector().calibration_decision(typed, personal, context)
+	}
+
 	/// Correction candidates for one token, with no typing state behind them.
 	/// Used by the Android spell checker service. `known` reports an exact
 	/// dictionary hit; the candidates never repeat the token itself.

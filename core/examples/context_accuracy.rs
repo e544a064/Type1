@@ -21,10 +21,128 @@
 
 use std::fs;
 
+#[cfg(feature = "calibration")]
+use std::fs::File;
+#[cfg(feature = "calibration")]
+use std::io::{BufWriter, Write};
+
 use type1_core::correction::{Candidate, SuggestContext, Suggestion};
+#[cfg(feature = "calibration")]
+use type1_core::correction::{CalibrationDecision, CalibrationRow};
 use type1_core::layout::Layout;
 use type1_core::personal::PersonalLexicon;
 use type1_core::Profile;
+
+#[cfg(feature = "calibration")]
+struct Dump {
+	writer: BufWriter<File>,
+	max_candidates: usize,
+}
+
+#[cfg(feature = "calibration")]
+impl Dump {
+	fn new(path: &str, max_candidates: usize) -> Self {
+		let file = File::create(path).expect("calibration dump path");
+		let mut writer = BufWriter::new(file);
+		writeln!(
+			writer,
+			"case_id\tlanguage\tclass\tsplit\tboundary\tquestion\tintended\tcandidate\tcandidate_len\ttyped_len\tis_keep\tlabel\tapply\tcandidate_count\ttop_score\tsecond_score\tscore\tprior\tcost\tspan\tmax_step\ttier\tcontext_log\ttyped_context_log\tcontext_ratio\ttyped_listed\tcandidate_listed\ttyped_known\ttyped_log_freq\tpersonal\tgenerated\tcontext_only"
+		)
+		. expect("dump header");
+		Dump {
+			writer,
+			max_candidates,
+		}
+	}
+
+	#[allow(clippy::too_many_arguments)]
+	fn write_case(
+		&mut self,
+		case_id: &str,
+		language: &str,
+		class: &str,
+		split: &str,
+		boundary: &str,
+		question: bool,
+		intended: &str,
+		decision: &CalibrationDecision,
+	) {
+		let keep = decision.rows.iter().find(|row| row.is_keep).cloned();
+		let mut rows: Vec<&CalibrationRow> = (
+			decision
+			. rows
+			. iter()
+			. filter(|row| !row.is_keep)
+			. take(self.max_candidates)
+			. collect()
+		);
+		let intended_present = (
+			rows
+			. iter()
+			. any(|row| row.candidate.eq_ignore_ascii_case(intended))
+			|| (
+				keep
+				. as_ref()
+				. is_some_and(|row| row.candidate.eq_ignore_ascii_case(intended))
+			)
+		);
+		if !intended_present {
+			return;
+		}
+		if let Some(keep) = &keep {
+			rows.push(keep);
+		}
+		for row in rows {
+			let label = row.candidate.eq_ignore_ascii_case(intended);
+			let context_ratio = if row.is_keep {
+				0.0
+			} else {
+				row.context_log - row.typed_context_log
+			};
+			writeln!(
+				self.writer,
+				"{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+				case_id,
+				language,
+				class,
+				split,
+				boundary,
+				question as u8,
+				intended,
+				row.candidate,
+				row.candidate_len,
+				row.typed_len,
+				row.is_keep as u8,
+				label as u8,
+				decision.apply as u8,
+				decision.candidate_count,
+				decision.top_score,
+				decision.second_score,
+				row.score,
+				row.prior,
+				row.cost,
+				row.span,
+				row.max_step,
+				row.tier,
+				row.context_log,
+				row.typed_context_log,
+				context_ratio,
+				row.typed_listed as u8,
+				row.candidate_listed as u8,
+				row.typed_known as u8,
+				row.typed_log_freq,
+				row.personal as u8,
+				row.generated as u8,
+				row.context_only as u8,
+			)
+			.expect("dump row");
+		}
+	}
+}
+
+#[cfg(not(feature = "calibration"))]
+struct Dump;
+
 
 /// Maximum evaluated cases per error class per language. `T1_CLASS_CAP` can
 /// lower this for a quick tuning sweep.
@@ -471,6 +589,7 @@ fn report(language: &str, kind: Kind, label: &str, stats: &Stats) {
 	);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn evaluate(
 	language: &str,
 	layout: &str,
@@ -479,7 +598,10 @@ fn evaluate(
 	context_totals: &mut [Stats; 5],
 	baseline_clean_totals: &mut CleanStats,
 	context_clean_totals: &mut CleanStats,
+	dump: &mut Option<Dump>,
 ) {
+	#[cfg(not(feature = "calibration"))]
+	let _ = dump;
 	let profile = Profile::from_ids(layout, &[language]).unwrap();
 	let keys = Keys::new(profile.layout);
 	let personal = PersonalLexicon::default();
@@ -493,6 +615,8 @@ fn evaluate(
 	let class_cap = class_cap();
 	let clean_cap = clean_cap();
 	let mut sentence_index = 0usize;
+	#[cfg(feature = "calibration")]
+	let mut held_index = 0usize;
 	for line in source.lines() {
 		if line.starts_with('#') {
 			continue;
@@ -502,8 +626,20 @@ fn evaluate(
 		if !held_out {
 			continue;
 		}
+		#[cfg(feature = "calibration")]
+		let split = match held_index % 10 {
+			0..=5 => "train",
+			6..=7 => "val",
+			_ => "test",
+		};
+		#[cfg(feature = "calibration")]
+		{
+			held_index += 1;
+		}
 		let text = line.split('\t').next_back().unwrap_or("");
-		for token in tokens(text) {
+		for (token_index, token) in tokens(text).into_iter().enumerate() {
+			#[cfg(not(feature = "calibration"))]
+			let _ = token_index;
 			let lower = match token {
 				Token::Start => {
 					recent.clear();
@@ -524,6 +660,18 @@ fn evaluate(
 			};
 			let previous = recent.clone();
 			let sentence_start = previous.is_empty();
+			#[cfg(feature = "calibration")]
+			let boundary = if sentence_start {
+				"start"
+			} else if let Some(last) = previous.last() {
+				if matches!(last.as_str(), "," | ";" | ":" | "¿" | "¡") {
+					last.as_str()
+				} else {
+					"space"
+				}
+			} else {
+				"space"
+			};
 			recent.push(lower.clone());
 			if recent.len() > 2 {
 				recent.remove(0);
@@ -546,6 +694,31 @@ fn evaluate(
 					},
 				);
 				clean_context.record(&lower, known, &suggestion);
+				#[cfg(feature = "calibration")]
+				if let Some(dump) = dump.as_mut() {
+					let decision = profile.calibration_decision(
+						&lower,
+						&personal,
+						&SuggestContext {
+							previous: &previous,
+							sentence_start,
+							question,
+							rerank_apply: true,
+						},
+					);
+					let case_id =
+						format!("{language}:clean:{sentence_index}:{token_index}");
+					dump.write_case(
+						&case_id,
+						language,
+						"clean",
+						split,
+						boundary,
+						question,
+						&lower,
+						&decision,
+					);
+				}
 			}
 			if !known {
 				continue;
@@ -570,6 +743,31 @@ fn evaluate(
 					},
 				);
 				contextual[index].record(&suggestion, &lower);
+				#[cfg(feature = "calibration")]
+				if let Some(dump) = dump.as_mut() {
+					let decision = profile.calibration_decision(
+						&error,
+						&personal,
+						&SuggestContext {
+							previous: &previous,
+							sentence_start,
+							question,
+							rerank_apply: true,
+						},
+					);
+					let case_id =
+						format!("{language}:{}:{sentence_index}:{token_index}", kind.name());
+					dump.write_case(
+						&case_id,
+						language,
+						kind.name(),
+						split,
+						boundary,
+						question,
+						&lower,
+						&decision,
+					);
+				}
 			}
 		}
 	}
@@ -592,6 +790,19 @@ fn main() {
 	let mut context_totals: [Stats; 5] = [Stats::new(); 5];
 	let mut baseline_clean_totals = CleanStats::new();
 	let mut context_clean_totals = CleanStats::new();
+	let mut dump: Option<Dump> = None;
+	#[cfg(feature = "calibration")]
+	{
+		if let Ok(path) = std::env::var("T1_DUMP_PATH") {
+			let max_candidates = (
+				std::env::var("T1_DUMP_CANDIDATES")
+				. ok()
+				. and_then(|value| value.parse().ok())
+				. unwrap_or(18)
+			);
+			dump = Some(Dump::new(&path, max_candidates));
+		}
+	}
 	for (language, layout, file) in [
 		("en", "qwerty", "tests/data/en_daily_sentences.tsv"),
 		("fr", "azerty", "tests/data/fr_daily_sentences.tsv"),
@@ -606,6 +817,7 @@ fn main() {
 			&mut context_totals,
 			&mut baseline_clean_totals,
 			&mut context_clean_totals,
+			&mut dump,
 		);
 	}
 	println!();

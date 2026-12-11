@@ -1504,6 +1504,42 @@ thresholds (`T1_KNOWN_KEEP_BONUS`, `T1_RARE_KEEP_BONUS`,
 builds. `context_accuracy` also accepts `T1_CLASS_CAP` and `T1_CLEAN_CAP` for
 quick sweeps.
 
+### 14.10 Calibration feature dump
+
+The dev-only `calibration` cargo feature exposes `CalibrationDecision` and
+`CalibrationRow`. They contain the exact features the engine can compute for
+each candidate and for the keep hypothesis, without changing the production
+decision.
+
+`context_accuracy` can write one row per candidate plus keep:
+
+```text
+T1_CLASS_CAP=2000 T1_CLEAN_CAP=5000 \
+T1_DUMP_PATH=core/target/calibration.tsv \
+cargo run --release --features calibration --example context_accuracy
+```
+
+The TSV contains the case ID, language, class, split, boundary, question flag,
+intended word, candidate, word lengths, keep/label/apply flags, candidate
+count, top/second scores, score/prior/cost/span/max-step/tier, context logs and
+ratios, listed flags, typed frequency, and the personal/generated/context-only
+flags. It is grouped by case and skips cases where the intended word is absent
+from the dumped candidate set.
+
+An initial model was fitted with
+`scripts/train-autocorrect-calibration.py`: a conditional logit over the rows
+of each case, with a tunable keep prior and threshold. On the 20% test split
+(about 5,600 error cases and 4,000 clean cases) the current heuristic scored
+`correct=3476, wrong=403, clean_false=12`. The best learned point under a
+clean-false budget of 30 was `correct=3411, wrong=240, clean_false=19`. The
+model improves precision but does not yet beat the heuristic on the number of
+correct applies, so it is **not integrated** into production.
+
+The next calibration step is a two-stage model: a keep classifier trained on
+case-level features, plus a candidate ranker trained on error cases. That
+separates “is this token a typo?” from “which word did the user mean?” and
+should protect clean text without giving up the aggressive recall target.
+
 ## 15. Performance and memory
 
 The correction path is bounded and allocation-conscious:
@@ -1528,9 +1564,9 @@ build successfully with this change.
 
 ## 16. Future work
 
-- Calibrate the apply decision on held-out typo data plus clean text instead of
-  hand-tuned constants. The frequency-aware keep is a good operating point, but
-  a small logistic/isotonic model could improve the correct/wrong trade further.
+- Build the two-stage calibration model: a case-level keep classifier plus a
+  candidate ranker trained on error cases. The initial conditional logit in
+  §14.10 improves precision but not the correct-apply count.
 - Refine the rare/common threshold per language and, eventually, per user.
 - Raise candidate recall further with a reverse hash-to-word asset and a
   character n-gram index if valid-word coverage is still the limiting factor.
