@@ -390,6 +390,41 @@ fn its_only_autocorrects_at_sentence_start() {
 }
 
 #[test]
+fn its_uses_left_context_mid_sentence() {
+	let mut contraction = plain();
+	assert!(contraction.set_profile_ids("qwerty", &["en"]));
+	for key in ["w", "e", "space", "t", "h", "i", "n", "k", "space"] {
+		contraction.on_key(key);
+	}
+	for key in ["i", "t", "s"] {
+		contraction.on_key(key);
+	}
+	assert_eq!(
+		contraction.on_key("space"),
+		vec![
+			Action::DeleteChars(3),
+			Action::Commit("it's".into()),
+			Action::Commit(" ".into()),
+		],
+		"the left context should support it's"
+	);
+
+	let mut possessive = plain();
+	assert!(possessive.set_profile_ids("qwerty", &["en"]));
+	for key in ["o", "n", "space"] {
+		possessive.on_key(key);
+	}
+	for key in ["i", "t", "s"] {
+		possessive.on_key(key);
+	}
+	assert_eq!(
+		possessive.on_key("space"),
+		vec![Action::Commit(" ".into())],
+		"possessive its must stay"
+	);
+}
+
+#[test]
 fn ambiguous_contraction_typos_offer_both_forms() {
 	let mut engine = plain();
 	assert!(engine.set_profile_ids("qwerty", &["en"]));

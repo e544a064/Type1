@@ -575,9 +575,21 @@ it is kept (see below).
 Some keys are also ordinary words. A language lists these as ambiguous
 contractions (`lets`, `its` in English). The ordinary candidate is kept
 alongside the contraction, so both `lets` and `let's` (or `its` and `it's`) stay
-in the strip and either can be picked. The engine only auto-applies the
-contraction when the word started at a sentence boundary; mid-sentence `lets`
-or `its` is left as typed.
+in the strip and either can be picked. `lets` only auto-applies at a sentence
+boundary. `its` also has a mid-sentence context path: the engine applies `it's`
+when the left-context model prefers it by at least 1.5 log units over `its`;
+otherwise both stay in the strip. This keeps “I think it's” while leaving “on
+its own” alone.
+
+The 1.5 threshold was chosen with the `contraction_accuracy` example on the
+English daily corpus. Keeping the sentence-start rule and adding the
+mid-sentence path raised `it's` recall from 63.6% to 87.2% while changing only
+six more possessive `its` occurrences in the full corpus (and one more in the
+held-out fold).
+
+```text
+cargo run --release --features calibration --example contraction_accuracy
+```
 
 When the typed form is not itself a contraction key and the best candidate is an
 apostrophe-restored contraction, another contraction candidate within `3.0` of
@@ -1609,7 +1621,7 @@ cargo run --release --no-default-features --features calibration \
 --example context_accuracy
 ```
 
-The full Rust suite passes (304 tests, including all 30 interaction tests).
+The full Rust suite passes (305 tests, including all 30 interaction tests).
 
 ## 15. Performance and memory
 
@@ -1632,7 +1644,7 @@ The correction path is bounded and allocation-conscious:
 - The calibration model runs only after the production decision and only when
   production kept the token; a production apply short-circuits it.
 
-The full Rust suite (304 tests, including all 30 interaction tests) passes, and
+The full Rust suite (305 tests, including all 30 interaction tests) passes, and
 `lintDebug` and `assembleDebug` build successfully with this change.
 
 ## 16. Future work

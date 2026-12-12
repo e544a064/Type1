@@ -167,6 +167,18 @@ impl Profile {
 		self.corrector().calibration_decision(typed, personal, context)
 	}
 
+	/// Dev-only: production context log probability for one word.
+	#[cfg(feature = "calibration")]
+	pub fn context_log(&self, context: &SuggestContext, word: &str) -> f32 {
+		self.corrector().context_log(context, word)
+	}
+
+	/// Dev-only: whether the context model lists the word.
+	#[cfg(feature = "calibration")]
+	pub fn context_listed(&self, context: &SuggestContext, word: &str) -> bool {
+		self.corrector().context_listed(context, word)
+	}
+
 	/// Correction candidates for one token, with no typing state behind them.
 	/// Used by the Android spell checker service. `known` reports an exact
 	/// dictionary hit; the candidates never repeat the token itself.

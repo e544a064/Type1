@@ -827,9 +827,6 @@ impl Engine {
 		}
 		let lower = typed.to_lowercase();
 		let ambiguous = self.profile.corrector().ambiguous_contraction(&lower);
-		if ambiguous.is_some() && !self.word_starts_sentence {
-			return None;
-		}
 
 		let suggestion = self.suggestion_for(&typed);
 		let personal_exact = (
@@ -838,7 +835,7 @@ impl Engine {
 			. exact(&fold(&lower), &self.profile.languages)
 			. is_some()
 		);
-		let forced = if personal_exact {
+		let forced = if personal_exact || !self.word_starts_sentence {
 			None
 		} else {
 			ambiguous.and_then(|contraction| {

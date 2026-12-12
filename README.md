@@ -537,7 +537,7 @@ keyboard switcher.
 ### 3. Test without a device
 
 ```powershell
-# core logic: 304 tests, over 200,000 daily-life sentences across five
+# core logic: 305 tests, over 200,000 daily-life sentences across five
 # languages, 16,195 typo/contraction fixture rows, ~30,000 full interaction
 # sessions, 1,836 exact contraction cases, 7,695 fuzzy contraction executions
 # and 1,488 single-letter checks
@@ -681,7 +681,7 @@ otherwise `assembleRelease` produces an unsigned APK.
 
 This snapshot was built and linted on Windows with:
 
-- Rust 1.101 (nightly), `cargo test`: 304 tests, 14 ignored slow/report layers,
+- Rust 1.101 (nightly), `cargo test`: 305 tests, 14 ignored slow/report layers,
   over 200,000 daily-life sentences across the five supported languages, plus
   the 16,195 typo/contraction fixture rows, ~30,000 generated interaction
   sessions, 1,836 exact contraction cases, 7,695 fuzzy contraction executions

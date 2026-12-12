@@ -64,6 +64,9 @@ const APPLY_POSTERIOR: f32 = 0.25;
 const APPLY_RATIO: f32 = 1.25;
 /// Contractions that are this close in belief are semantically ambiguous.
 const CONTRACTION_APPLY_MARGIN: f32 = 3.0;
+/// Context-log margin required to apply `it's` mid-sentence. This keeps
+/// possessive `its` unless the left context strongly prefers the contraction.
+const CONTRACTION_CONTEXT_MARGIN: f32 = 1.5;
 /// Belief score of keeping the typed token when it is not a known word.
 const UNKNOWN_KEEP_SCORE: f32 = -2.0;
 /// A known typed word gets this prior bonus. It is not an edit-cost margin:
@@ -2163,10 +2166,23 @@ impl Corrector {
 			&& best_prob >= tuning.apply_posterior
 			&& best_prob >= second_prob * tuning.apply_ratio
 		);
-		if ambiguous_contraction.is_some() {
-			// `lets` is an ordinary word too; only the engine may apply the
-			// contraction, and only at the start of a sentence.
-			apply = false;
+		if let Some(contraction) = ambiguous_contraction {
+			// `lets` stays sentence-start only. `its` can be disambiguated
+			// from the left context: apply `it's` mid-sentence only when the
+			// context model strongly prefers the contraction.
+			apply = (
+				!context.sentence_start
+				&& lower == "its"
+				&& best.text.eq_ignore_ascii_case(contraction)
+				&& (
+					context_keys
+					. zip(typed_context)
+					. is_some_and(|(keys, typed_log)| {
+						self.context_log_probability(&keys, contraction) - typed_log
+						>= CONTRACTION_CONTEXT_MARGIN
+					})
+				)
+			);
 		}
 		if apply {
 			// Do not pick between a contraction and a nearby contraction
@@ -3030,6 +3046,23 @@ impl Corrector {
 			top_score,
 			second_score,
 		}
+	}
+
+	/// Dev-only: production context log probability for one word.
+	#[cfg(feature = "calibration")]
+	pub fn context_log(&self, context: &SuggestContext, word: &str) -> f32 {
+		self
+		. context_keys(context)
+		. map(|keys| self.context_log_probability(&keys, word))
+		. unwrap_or(CONTEXT_FLOOR)
+	}
+
+	/// Dev-only: whether the context model lists the word.
+	#[cfg(feature = "calibration")]
+	pub fn context_listed(&self, context: &SuggestContext, word: &str) -> bool {
+		self
+		. context_keys(context)
+		. is_some_and(|keys| self.context_has_evidence(&keys, word))
 	}
 }
 
