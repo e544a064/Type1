@@ -1485,7 +1485,15 @@ impl Corrector {
 			if conflicted {
 				continue;
 			}
+			let language_exact_key = (
+				language.contractions
+				. iter()
+				. any(|&(key, _)| key.eq_ignore_ascii_case(lower))
+			);
 			for &(key, contraction) in language.contractions {
+				if language_exact_key && !key.eq_ignore_ascii_case(lower) {
+					continue;
+				}
 				let ambiguous = language.ambiguous_contractions.contains(&key);
 				if lower == key {
 					insert(
@@ -2005,10 +2013,20 @@ impl Corrector {
 			self.add_neighbour_candidates(typed_units, &mut found)
 		);
 		if !self.hangul {
-			phase!(
-				Alias,
-				self.add_alias_candidates(typed_units, &mut found)
-			);
+			// An exact contraction key already has its canonical contraction;
+			// scanning far aliases would let an unrelated contraction (`it's`
+			// for `ive`) outrank the exact one.
+			let exact_contraction_key = self.languages.iter().any(|language| {
+				language.contractions
+				. iter()
+				. any(|&(key, _)| key.eq_ignore_ascii_case(&lower))
+			});
+			if !exact_contraction_key {
+				phase!(
+					Alias,
+					self.add_alias_candidates(typed_units, &mut found)
+				);
+			}
 		}
 		phase!(
 			Personal,
@@ -2542,6 +2560,7 @@ const FRENCH_CLITICS: &[(&str, f32)] = &[
 	("s", 0.6),
 	("m", 0.6),
 	("c", 0.6),
+	("y", 0.6),
 ];
 
 /// Italian elisions that are safe to restore from an apostrophe-less form.
@@ -2656,7 +2675,7 @@ fn french_elision_allowed(clitic: &str, word: &dictionary::Word) -> bool {
 		return false;
 	}
 	// A few elisions leave a single-letter word: `j'y`, `d'y`, `n'y`, `n'a`,
-	// `l'a`, `m'a`, `t'a`, `s'y`, `qu'a`.
+	// `l'a`, `m'a`, `t'a`, `s'y`, `y'a`, `qu'a`.
 	if text.chars().count() == 1 && clitic.len() <= 2 {
 		return matches!(
 			(clitic, text),
@@ -2665,6 +2684,7 @@ fn french_elision_allowed(clitic: &str, word: &dictionary::Word) -> bool {
 			| ("l", "a")
 			| ("d", "y")
 			| ("s", "y")
+			| ("y", "a")
 			| ("qu", "a")
 		);
 	}
@@ -2694,6 +2714,7 @@ fn french_elision_allowed(clitic: &str, word: &dictionary::Word) -> bool {
 			word.flags & (dictionary::NOUN | dictionary::VERB | dictionary::ADJ) != 0
 			|| text == "on"
 		}
+		"y" => text == "a",
 		_ => true,
 	}
 }
@@ -2755,7 +2776,7 @@ fn shortest_remainder(style: ElisionStyle, clitic: &str) -> usize {
 	);
 	let short_french = (
 		style == ElisionStyle::French
-		&& matches!(clitic, "j" | "n" | "d" | "l" | "m" | "t" | "s" | "qu")
+		&& matches!(clitic, "j" | "n" | "d" | "l" | "m" | "t" | "s" | "y" | "qu")
 	);
 	if short_italian || short_french || clitic.len() >= 3 {
 		1
@@ -3340,10 +3361,11 @@ impl Corrector {
 			return Some(false);
 		}
 		if best != 0 {
-			let Some(index) = list
-			.iter()
-			.position(|candidate| candidate.text.eq_ignore_ascii_case(&chosen.candidate))
-			else {
+			let Some(index) = (
+				list
+				. iter()
+				. position(|candidate| candidate.text.eq_ignore_ascii_case(&chosen.candidate))
+			) else {
 				return Some(false);
 			};
 			let candidate = list.remove(index);

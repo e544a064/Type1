@@ -351,14 +351,16 @@ auto-apply decision.
 |---|---:|
 | `jusqu`, `lorsqu`, `puisqu`, `presqu` | 0.4 |
 | `qu` | 0.7 |
-| `j`, `t`, `l`, `d`, `n`, `s`, `m`, `c` | 0.6 |
+| `j`, `t`, `l`, `d`, `n`, `s`, `m`, `c`, `y` | 0.6 |
 
 The typed lower-case token must start with the clitic. The remainder must have
 at least one character for clitics of three or more characters, and at least
 two characters for most shorter clitics. The one-letter exceptions are
-`j'y`, `m'y`, `t'y`, `d'y`, `n'y`, `n'a`, `l'a`, `m'a`, `t'a`, `s'y` and
-`qu'a`; `j'a` and `d'a` are deliberately excluded. A one-letter remainder is
-looked up exactly first, so `n'a` uses the verb `a`, not the preposition `à`.
+`j'y`, `m'y`, `t'y`, `d'y`, `n'y`, `n'a`, `l'a`, `m'a`, `t'a`, `s'y`, `y'a`
+and `qu'a`; `j'a` and `d'a` are deliberately excluded. The `y` clitic is
+restricted to `a`, so it produces `y'a` without inventing `y'est` or `y'il`.
+A one-letter remainder is looked up exactly first, so `n'a` uses the verb `a`,
+not the preposition `à`.
 
 When the typed token has two letters and both differ from an ordinary
 dictionary word, that word is tier 2 even if each key slip is cheap. An elision
@@ -571,10 +573,11 @@ For an unambiguous key the ordinary candidate is removed; for an ambiguous key
 it is kept (see below).
 
 Some keys are also ordinary words. A language lists these as ambiguous
-contractions (`lets` in English). The ordinary candidate is kept alongside the
-contraction, so both `lets` and `let's` stay in the strip and either can be
-picked. The engine only auto-applies the contraction when the word started at a
-sentence boundary; mid-sentence `lets` is left as typed.
+contractions (`lets`, `its` in English). The ordinary candidate is kept
+alongside the contraction, so both `lets` and `let's` (or `its` and `it's`) stay
+in the strip and either can be picked. The engine only auto-applies the
+contraction when the word started at a sentence boundary; mid-sentence `lets`
+or `its` is left as typed.
 
 When the typed form is not itself a contraction key and the best candidate is an
 apostrophe-restored contraction, another contraction candidate within `3.0` of
@@ -1606,7 +1609,7 @@ cargo run --release --no-default-features --features calibration \
 --example context_accuracy
 ```
 
-The full Rust suite passes (301 tests, including all 30 interaction tests).
+The full Rust suite passes (304 tests, including all 30 interaction tests).
 
 ## 15. Performance and memory
 
@@ -1629,7 +1632,7 @@ The correction path is bounded and allocation-conscious:
 - The calibration model runs only after the production decision and only when
   production kept the token; a production apply short-circuits it.
 
-The full Rust suite (301 tests, including all 30 interaction tests) passes, and
+The full Rust suite (304 tests, including all 30 interaction tests) passes, and
 `lintDebug` and `assembleDebug` build successfully with this change.
 
 ## 16. Future work

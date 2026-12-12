@@ -340,6 +340,56 @@ fn lets_only_autocorrects_at_sentence_start() {
 }
 
 #[test]
+fn its_only_autocorrects_at_sentence_start() {
+	let mut start = plain();
+	assert!(start.set_profile_ids("qwerty", &["en"]));
+	for key in ["i", "t", "s"] {
+		start.on_key(key);
+	}
+	let options = suggestions(&mut start);
+	assert!(
+		options.iter().any(|text| text == "it's"),
+		"it's should be suggested: {options:?}"
+	);
+	assert!(
+		options.iter().any(|text| text == "its"),
+		"its should stay suggested: {options:?}"
+	);
+	assert_eq!(
+		start.on_key("space"),
+		vec![
+			Action::DeleteChars(3),
+			Action::Commit("it's".into()),
+			Action::Commit(" ".into()),
+		]
+	);
+
+	let mut middle = plain();
+	assert!(middle.set_profile_ids("qwerty", &["en"]));
+	for key in ["h", "e"] {
+		middle.on_key(key);
+	}
+	middle.on_key("space");
+	for key in ["i", "t", "s"] {
+		middle.on_key(key);
+	}
+	let options = suggestions(&mut middle);
+	assert!(
+		options.iter().any(|text| text == "it's"),
+		"it's should still be suggested: {options:?}"
+	);
+	assert!(
+		options.iter().any(|text| text == "its"),
+		"its should still be suggested: {options:?}"
+	);
+	assert_eq!(
+		middle.on_key("space"),
+		vec![Action::Commit(" ".into())],
+		"its must not be replaced mid-sentence"
+	);
+}
+
+#[test]
 fn ambiguous_contraction_typos_offer_both_forms() {
 	let mut engine = plain();
 	assert!(engine.set_profile_ids("qwerty", &["en"]));
@@ -354,6 +404,21 @@ fn ambiguous_contraction_typos_offer_both_forms() {
 	assert!(
 		options.iter().any(|text| text == "lets"),
 		"lets should be suggested: {options:?}"
+	);
+
+	let mut its_engine = plain();
+	assert!(its_engine.set_profile_ids("qwerty", &["en"]));
+	for key in ["t", "i", "s"] {
+		its_engine.on_key(key);
+	}
+	let options = suggestions(&mut its_engine);
+	assert!(
+		options.iter().any(|text| text == "it's"),
+		"it's should be suggested: {options:?}"
+	);
+	assert!(
+		options.iter().any(|text| text == "its"),
+		"its should be suggested: {options:?}"
 	);
 }
 

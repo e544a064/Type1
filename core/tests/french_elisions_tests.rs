@@ -14,6 +14,34 @@ fn candidate_texts(profile: &Profile, typed: &str) -> Vec<String> {
 }
 
 #[test]
+fn ya_elision_is_applied() {
+	let profile = french_profile();
+	let suggestion = profile.suggest("ya");
+	assert!(suggestion.apply, "ya should apply y'a");
+	assert_eq!(
+		suggestion.candidates.first().map(|candidate| candidate.text.as_str()),
+		Some("y'a")
+	);
+}
+
+#[test]
+fn ya_restores_at_a_word_boundary() {
+	let mut engine = Engine::new();
+	engine.set_input_type(0x0000_0001, 0);
+	assert!(engine.set_profile_ids("azerty", &["fr"]));
+	engine.on_key("y");
+	engine.on_key("a");
+	assert_eq!(
+		engine.on_key("space"),
+		vec![
+			Action::DeleteChars(2),
+			Action::Commit("y'a".into()),
+			Action::Commit(" ".into()),
+		]
+	);
+}
+
+#[test]
 fn short_french_elisions_are_suggested() {
 	let profile = french_profile();
 	for (typed, expected) in [
@@ -25,6 +53,7 @@ fn short_french_elisions_are_suggested() {
 		("ma", "m'a"),
 		("ta", "t'a"),
 		("sy", "s'y"),
+		("ya", "y'a"),
 	] {
 		let texts = candidate_texts(&profile, typed);
 		assert!(

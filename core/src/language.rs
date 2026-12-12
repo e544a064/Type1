@@ -78,6 +78,7 @@ pub static ENGLISH_CONTRACTIONS: &[(&str, &str)] = &[
 	("heres", "here's"),
 	("hes", "he's"),
 	("shes", "she's"),
+	("its", "it's"),
 	("hed", "he'd"),
 	("youre", "you're"),
 	("theyre", "they're"),
@@ -109,7 +110,7 @@ pub static ENGLISH: Language = Language {
 	script: Script::Latin,
 	elisions: None,
 	contractions: ENGLISH_CONTRACTIONS,
-	ambiguous_contractions: &["lets"],
+	ambiguous_contractions: &["lets", "its"],
 };
 
 pub static SPANISH: Language = Language {
@@ -185,6 +186,13 @@ mod tests {
 			. iter()
 			. any(|&(typed, contraction)| typed == "dont" && contraction == "don't")
 		);
+		assert!(
+			english
+			. contractions
+			. iter()
+			. any(|&(typed, contraction)| typed == "its" && contraction == "it's")
+		);
+		assert!(english.ambiguous_contractions.contains(&"its"));
 	}
 
 	#[test]
