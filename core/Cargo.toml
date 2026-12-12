@@ -17,10 +17,11 @@ miniz_oxide = "0.9"
 serde_json = "1.0"
 
 [features]
+default = ["calibration_apply"]
 profiling = []
 tuning = []
 calibration = []
-calibration_apply = ["calibration"]
+calibration_apply = []
 
 [[example]]
 name = "bench_suggest"

@@ -46,7 +46,7 @@ impl Dump {
 		let mut writer = BufWriter::new(file);
 		writeln!(
 			writer,
-			"case_id\tlanguage\tclass\tsplit\tboundary\tquestion\tintended\tcandidate\tcandidate_len\ttyped_len\tis_keep\tlabel\tapply\tcandidate_count\ttop_score\tsecond_score\tscore\tprior\tcost\tspan\tmax_step\ttier\tcontext_log\ttyped_context_log\tcontext_ratio\ttyped_listed\tcandidate_listed\ttyped_known\ttyped_log_freq\tpersonal\tgenerated\tcontext_only"
+			"case_id\tlanguage\tclass\tsplit\tboundary\tquestion\tintended\tcandidate\tcandidate_len\ttyped_len\tis_keep\tlabel\tapply\tcandidate_count\ttop_score\tsecond_score\tscore\tprior\tcost\tspan\tmax_step\ttier\tcontext_log\ttyped_context_log\tcontext_ratio\ttyped_listed\tcandidate_listed\ttyped_known\ttyped_log_freq\tpersonal\tgenerated\tcontext_only\tintended_present"
 		)
 		. expect("dump header");
 		Dump {
@@ -86,7 +86,7 @@ impl Dump {
 				. is_some_and(|row| row.candidate.eq_ignore_ascii_case(intended))
 			)
 		);
-		if !intended_present {
+		if !intended_present && !dump_absent() {
 			return;
 		}
 		if let Some(keep) = &keep {
@@ -101,7 +101,7 @@ impl Dump {
 			};
 			writeln!(
 				self.writer,
-				"{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+				"{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
 				case_id,
 				language,
 				class,
@@ -134,10 +134,17 @@ impl Dump {
 				row.personal as u8,
 				row.generated as u8,
 				row.context_only as u8,
+				intended_present as u8,
 			)
 			.expect("dump row");
 		}
 	}
+}
+
+#[cfg(feature = "calibration")]
+fn dump_absent() -> bool {
+	static ABSENT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+	*ABSENT.get_or_init(|| std::env::var_os("T1_DUMP_ABSENT").is_some())
 }
 
 #[cfg(not(feature = "calibration"))]
@@ -173,22 +180,30 @@ fn eval_split_filter() -> Option<&'static str> {
 	. as_deref()
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
 	Adjacent,
 	Transpose,
 	Double,
+	Missing,
+	Extra,
 	Accent,
 	ValidWord,
+	Elision,
 }
 
-const KINDS: [Kind; 5] = [
+const KINDS: [Kind; 8] = [
 	Kind::Adjacent,
 	Kind::Transpose,
 	Kind::Double,
+	Kind::Missing,
+	Kind::Extra,
 	Kind::Accent,
 	Kind::ValidWord,
+	Kind::Elision,
 ];
+
+const KIND_COUNT: usize = KINDS.len();
 
 impl Kind {
 	fn name(self) -> &'static str {
@@ -196,8 +211,11 @@ impl Kind {
 			Kind::Adjacent => "adjacent",
 			Kind::Transpose => "transpose",
 			Kind::Double => "double",
+			Kind::Missing => "missing",
+			Kind::Extra => "extra",
 			Kind::Accent => "accent",
 			Kind::ValidWord => "valid-word",
+			Kind::Elision => "elision",
 		}
 	}
 }
@@ -550,6 +568,35 @@ fn generate(kind: Kind, word: &str, keys: &Keys, profile: &Profile) -> Option<St
 			result.insert(index, character);
 			Some(result.into_iter().collect())
 		}
+		Kind::Missing => {
+			if characters.len() < 3 {
+				return None;
+			}
+			let positions: Vec<usize> = (0..characters.len())
+			.filter(|&index| characters[index].is_ascii_lowercase())
+			.collect();
+			let index = *positions.get(pick(value, positions.len()))?;
+			let mut result = characters;
+			result.remove(index);
+			Some(result.into_iter().collect())
+		}
+		Kind::Extra => {
+			let alphabet = [
+				'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm', 'n', 'o', 'p',
+				'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z',
+			];
+			let index = pick(value, characters.len() + 1);
+			let mut letter = alphabet[pick(value ^ 0x9E3779B97F4A7C15, alphabet.len())];
+			let left = index.checked_sub(1).and_then(|index| characters.get(index));
+			let right = characters.get(index);
+			if left == Some(&letter) || right == Some(&letter) {
+				let start = alphabet.iter().position(|item| *item == letter)?;
+				letter = alphabet[(start + 1) % alphabet.len()];
+			}
+			let mut result = characters;
+			result.insert(index, letter);
+			Some(result.into_iter().collect())
+		}
 		Kind::Accent => {
 			let positions: Vec<usize> = (0..characters.len())
 			.filter(|&index| base_letter(characters[index]).is_some())
@@ -577,6 +624,7 @@ fn generate(kind: Kind, word: &str, keys: &Keys, profile: &Profile) -> Option<St
 			}
 			options.get(pick(value, options.len())).cloned()
 		}
+		Kind::Elision => None,
 	}
 }
 
@@ -605,8 +653,8 @@ fn evaluate(
 	language: &str,
 	layout: &str,
 	path: &str,
-	baseline_totals: &mut [Stats; 5],
-	context_totals: &mut [Stats; 5],
+	baseline_totals: &mut [Stats; KIND_COUNT],
+	context_totals: &mut [Stats; KIND_COUNT],
 	baseline_clean_totals: &mut CleanStats,
 	context_clean_totals: &mut CleanStats,
 	dump: &mut Option<Dump>,
@@ -617,8 +665,8 @@ fn evaluate(
 	let keys = Keys::new(profile.layout);
 	let personal = PersonalLexicon::default();
 	let source = fs::read_to_string(path).unwrap();
-	let mut baseline: [Stats; 5] = [Stats::new(); 5];
-	let mut contextual: [Stats; 5] = [Stats::new(); 5];
+	let mut baseline: [Stats; KIND_COUNT] = [Stats::new(); KIND_COUNT];
+	let mut contextual: [Stats; KIND_COUNT] = [Stats::new(); KIND_COUNT];
 	let mut clean_baseline = CleanStats::new();
 	let mut clean_context = CleanStats::new();
 	let mut recent: Vec<String> = Vec::new();
@@ -690,6 +738,66 @@ fn evaluate(
 			recent.push(lower.clone());
 			if recent.len() > 2 {
 				recent.remove(0);
+			}
+			// Apostrophe words are not ordinary clean tokens, but they are the
+			// intended target for the elision class: `j'ai` is typed as `jai`.
+			if lower.contains('\'') {
+				let error = lower.replace('\'', "");
+				let error_ok = (
+					error.chars().count() >= 2
+					&& error.chars().all(char::is_alphabetic)
+				);
+				if error_ok {
+					let index = KINDS
+					.iter()
+					.position(|kind| *kind == Kind::Elision)
+					.expect("elision kind");
+					if baseline[index].cases < class_cap {
+						let suggestion = profile.suggest(&error);
+						// Train only elisions the corrector can actually offer.
+						if rank(&suggestion.candidates, &lower).is_some() {
+							baseline[index].record(&suggestion, &lower);
+							let suggestion = profile.suggest_with_context(
+								&error,
+								&personal,
+								&SuggestContext {
+									previous: &previous,
+									sentence_start,
+									question,
+									rerank_apply: true,
+								},
+							);
+							contextual[index].record(&suggestion, &lower);
+							#[cfg(feature = "calibration")]
+							if let Some(dump) = dump.as_mut() {
+								let decision = profile.calibration_decision(
+									&error,
+									&personal,
+									&SuggestContext {
+										previous: &previous,
+										sentence_start,
+										question,
+										rerank_apply: true,
+									},
+								);
+								let case_id = format!(
+									"{language}:elision:{sentence_index}:{token_index}"
+								);
+								dump.write_case(
+									&case_id,
+									language,
+									"elision",
+									split,
+									boundary,
+									question,
+									&lower,
+									&decision,
+								);
+							}
+						}
+					}
+				}
+				continue;
 			}
 			if !eval_token(&lower) {
 				continue;
@@ -801,8 +909,8 @@ fn evaluate(
 /// The TSV files use one sentence per line; the held-out counter is a loop
 /// index rather than the file line number so comment lines do not shift it.
 fn main() {
-	let mut baseline_totals: [Stats; 5] = [Stats::new(); 5];
-	let mut context_totals: [Stats; 5] = [Stats::new(); 5];
+	let mut baseline_totals: [Stats; KIND_COUNT] = [Stats::new(); KIND_COUNT];
+	let mut context_totals: [Stats; KIND_COUNT] = [Stats::new(); KIND_COUNT];
 	let mut baseline_clean_totals = CleanStats::new();
 	let mut context_clean_totals = CleanStats::new();
 	let mut dump: Option<Dump> = None;

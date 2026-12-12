@@ -3,20 +3,27 @@
 
 Stage 1 (keep): a case-level logistic classifier decides whether the typed
 token should be left alone. It sees the keep row and the first candidate row.
+Cases where the intended word is absent from the candidate list are keep
+targets, so the classifier learns when applying would be guesswork.
 
 Stage 2 (candidate): a conditional logit over the non-keep candidate rows of
-error cases decides which word to apply when keep says "no".
+error cases decides which word to apply when keep says "no". Absent-intended
+cases are excluded from this stage.
 
 The decision is:
 
     keep if P_keep >= keep_threshold, or if the top candidate probability is
     below candidate_threshold; otherwise apply the top candidate.
 
+The operating point is chosen on validation under a 1% clean-false budget and
+the constraint that wrong applies do not exceed the production baseline.
+
 Reads the TSV produced by:
 
-    T1_CLASS_CAP=2000 T1_CLEAN_CAP=5000 \
+    T1_DUMP_ABSENT=1 T1_CLASS_CAP=2000 T1_CLEAN_CAP=5000 \
     T1_DUMP_PATH=core/target/calibration.tsv \
-    cargo run --release --features calibration --example context_accuracy
+    cargo run --release --no-default-features --features calibration \
+    --example context_accuracy
 
 Run from the repository root:
 
@@ -153,8 +160,13 @@ def read_rows(path):
                 row["class"],
                 row["language"],
                 int(row["apply"]),
+                int(row.get("intended_present", "1")),
             )
-    bad = [case for case, indices in cases.items() if sum(data[i][1] for i in indices) != 1]
+    bad = []
+    for case, indices in cases.items():
+        expected = 1 if case_meta[case][4] else 0
+        if sum(data[i][1] for i in indices) != expected:
+            bad.append(case)
     for case in bad:
         del cases[case]
         del case_meta[case]
@@ -251,15 +263,15 @@ def predict_binary(x, mean, scale, weights):
     return expit(z @ weights)
 
 
-def case_matrix(data, cases, case_order):
-    feature_count = len(data[0][0])
+def case_matrix(all_x, is_keep, cases, case_order):
+    feature_count = all_x.shape[1]
     rows = []
     for case in case_order:
         indices = cases[case]
-        keep = next(index for index in indices if data[index][2] == 1)
-        top = next((index for index in indices if data[index][2] == 0), None)
-        top_features = data[top][0] if top is not None else [0.0] * feature_count
-        rows.append(data[keep][0] + top_features)
+        keep = next(index for index in indices if is_keep[index] == 1)
+        top = next((index for index in indices if is_keep[index] == 0), None)
+        top_features = all_x[top] if top is not None else np.zeros(feature_count)
+        rows.append(np.concatenate((all_x[keep], top_features)))
     return np.asarray(rows, dtype=np.float64)
 
 
@@ -279,7 +291,7 @@ def case_top_candidate(data, cases, case_order, probabilities):
 def baseline_arrays(data, cases, case_order):
     correct = wrong = applied = clean_false = missed = 0
     for case in case_order:
-        _, class_name, _, apply = case_meta_global[case]
+        _, class_name, _, apply, present = case_meta_global[case]
         if apply:
             applied += 1
             candidates = [index for index in cases[case] if data[index][2] == 0]
@@ -290,7 +302,7 @@ def baseline_arrays(data, cases, case_order):
                 wrong += 1
             if class_name == "clean":
                 clean_false += 1
-        elif class_name != "clean":
+        elif class_name != "clean" and present:
             missed += 1
     return correct, wrong, applied, clean_false, missed
 
@@ -314,26 +326,37 @@ def main():
     global case_meta_global
     case_meta_global = case_meta
     all_x = np.asarray([row[0] for row in data], dtype=np.float64)
+    is_keep = np.asarray([row[2] for row in data], dtype=np.uint8)
+    # Free the per-row feature lists now that they live in all_x; the helper
+    # functions only need the label and keep flag from this point on.
+    data = [(None, row[1], row[2], row[3], row[4], row[5]) for row in data]
     case_order = list(cases.keys())
     split_of = np.asarray([case_meta[case][0] for case in case_order])
     class_of = np.asarray([case_meta[case][1] for case in case_order])
+    present_of = np.asarray([case_meta[case][4] for case in case_order], dtype=bool)
     is_clean = class_of == "clean"
 
-    # Stage 1: keep classifier on all cases.
-    keep_x = case_matrix(data, cases, case_order)
-    keep_y = is_clean.astype(np.float64)
+    # Stage 1: keep classifier on all cases. A case with no intended word in
+    # the candidate list is a keep target even when it is not clean text.
+    keep_x = case_matrix(all_x, is_keep, cases, case_order)
+    keep_y = (is_clean | ~present_of).astype(np.float64)
     keep_train = np.asarray([case_meta[case][0] == "train" for case in case_order])
     keep_mean, keep_scale, keep_weights = train_binary(keep_x[keep_train], keep_y[keep_train])
     keep_prob = predict_binary(keep_x, keep_mean, keep_scale, keep_weights)
 
-    # Stage 2: candidate ranker on error cases only.
+    # Stage 2: candidate ranker on cases that actually contain the intended
+    # word. Absent-intended cases teach only the keep classifier.
     ranker_cases = {
         case: [index for index in indices if data[index][2] == 0]
         for case, indices in cases.items()
-        if case_meta[case][1] != "clean"
+        if case_meta[case][1] != "clean" and case_meta[case][4]
     }
     ranker_train = [
-        case for case in case_order if case_meta[case][0] == "train" and case_meta[case][1] != "clean"
+        case
+        for case in case_order
+        if case_meta[case][0] == "train"
+        and case_meta[case][1] != "clean"
+        and case_meta[case][4]
     ]
     ranker_mean, ranker_scale, ranker_weights = train_conditional(
         all_x, data, ranker_cases, ranker_train
@@ -348,6 +371,7 @@ def main():
     top_prob, top_label = case_top_candidate(data, cases, case_order, candidate_prob)
 
     print(f"rows: {len(data)}, cases: {len(cases)}, features: {all_x.shape[1]}")
+    baseline_val_wrong = None
     for split in ["val", "test"]:
         mask = split_of == split
         correct, wrong, applied, clean_false, missed = baseline_arrays(
@@ -356,6 +380,8 @@ def main():
             list(np.asarray(case_order)[mask]),
         )
         precision = 100.0 * correct / applied if applied else 0.0
+        if split == "val":
+            baseline_val_wrong = wrong
         print(
             f"{split} baseline: correct={correct} wrong={wrong} applied={applied} "
             f"missed={missed} clean_false={clean_false} precision={precision:.2f}%"
@@ -387,11 +413,18 @@ def main():
             results.append((keep_threshold, candidate_threshold, v))
     clean_val = int(np.sum((split_of == "val") & is_clean))
     budget = max(1, int(round(clean_val * 0.01)))
-    print(f"val clean cases: {clean_val}, clean-false budget (1%): {budget}")
-    feasible = [row for row in results if row[2][3] <= budget]
-    if not feasible:
-        feasible = results
-    chosen = max(feasible, key=lambda row: row[2][0])
+    print(
+        f"val clean cases: {clean_val}, clean-false budget (1%): {budget}, "
+        f"baseline wrong: {baseline_val_wrong}"
+    )
+    clean_feasible = [row for row in results if row[2][3] <= budget]
+    if not clean_feasible:
+        clean_feasible = results
+    strict = [row for row in clean_feasible if row[2][1] <= baseline_val_wrong]
+    if strict:
+        chosen = max(strict, key=lambda row: row[2][0])
+    else:
+        chosen = max(clean_feasible, key=lambda row: (row[2][0] - row[2][1], row[2][0]))
     keep_threshold, candidate_threshold, _ = chosen
     print(
         f"chosen on val: keep_threshold={keep_threshold:.2f} "
@@ -430,6 +463,26 @@ def main():
         print(
             f"{value:.2f}\t{correct}\t{wrong}\t{applied}\t{missed}\t{clean_false}\t{precision:.2f}%"
         )
+
+    applied_all = (keep_prob < keep_threshold) & (top_prob >= candidate_threshold)
+    for split in ["val", "test"]:
+        split_mask = split_of == split
+        print(f"{split} per-class:")
+        print("class\tcases\tcorrect\twrong\tmissed\tabsent\tprecision")
+        for class_name in sorted(set(class_of[split_mask])):
+            class_mask = split_mask & (class_of == class_name)
+            if class_name == "clean":
+                clean_false = int(np.sum(applied_all & class_mask))
+                print(f"{class_name}\t{int(np.sum(class_mask))}\t-\t-\t-\t-\tclean_false={clean_false}")
+                continue
+            correct = int(np.sum(applied_all & class_mask & (top_label == 1)))
+            wrong = int(np.sum(applied_all & class_mask & (top_label == 0)))
+            missed = int(np.sum(~applied_all & class_mask & present_of))
+            absent = int(np.sum(class_mask & ~present_of))
+            precision = 100.0 * correct / (correct + wrong) if correct + wrong else 0.0
+            print(
+                f"{class_name}\t{int(np.sum(class_mask))}\t{correct}\t{wrong}\t{missed}\t{absent}\t{precision:.2f}%"
+            )
 
     names = (
         NUMERIC

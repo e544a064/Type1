@@ -1495,7 +1495,8 @@ interaction tests pass, including `petit ; peut`.
 
 The very aggressive point (rare `3.0`) is available for a typo-heavy user who
 wants maximum corrections; it adds another 1,032 correct applies at the cost of
-770 more wrong ones and 147 more clean false.
+770 more wrong ones and 147 more clean false. The two-stage calibration model
+in §14.11 now runs on top of this operating point and is enabled by default.
 
 The `tuning` cargo feature exposes `T1_*` environment overrides for the apply
 thresholds (`T1_KNOWN_KEEP_BONUS`, `T1_RARE_KEEP_BONUS`,
@@ -1507,25 +1508,26 @@ to `train`, `val` or `test`.
 
 ### 14.10 Calibration feature dump
 
-The dev-only `calibration` cargo feature exposes `CalibrationDecision` and
-`CalibrationRow`. They contain the exact features the engine can compute for
-each candidate and for the keep hypothesis, without changing the production
-decision.
+The `CalibrationRow` and `CalibrationDecision` rows are shared by the model
+integration. The dev-only `calibration` feature adds the `context_accuracy` dump
+writer and the split filter; it is not part of the default feature set.
 
 `context_accuracy` can write one row per candidate plus keep:
 
 ```text
-T1_CLASS_CAP=2000 T1_CLEAN_CAP=5000 \
+T1_DUMP_ABSENT=1 T1_CLASS_CAP=2000 T1_CLEAN_CAP=5000 \
 T1_DUMP_PATH=core/target/calibration.tsv \
-cargo run --release --features calibration --example context_accuracy
+cargo run --release --no-default-features --features calibration \
+--example context_accuracy
 ```
 
 The TSV contains the case ID, language, class, split, boundary, question flag,
 intended word, candidate, word lengths, keep/label/apply flags, candidate
 count, top/second scores, score/prior/cost/span/max-step/tier, context logs and
-ratios, listed flags, typed frequency, and the personal/generated/context-only
-flags. It is grouped by case and skips cases where the intended word is absent
-from the dumped candidate set.
+ratios, listed flags, typed frequency, the personal/generated/context-only
+flags, and `intended_present`. It is grouped by case. With
+`T1_DUMP_ABSENT=1`, cases whose intended word is absent from the candidate set
+are included with `intended_present = 0`.
 
 An initial single-stage model was fitted first: a conditional logit over the
 rows of each case. It improved precision but did not beat the heuristic on the
@@ -1544,70 +1546,67 @@ probability is below `candidate_threshold`; otherwise apply the ranker’s top
 candidate. `keep_threshold` is the minimum keep probability needed to leave the
 token alone, so raising it makes the model apply more often.
 
-On the full dump (1,044,953 rows, 165,618 cases), with a 1% clean-false budget
-on validation:
+The dump now contains eight error classes: adjacent, transpose, double,
+missing, extra, accent, valid-word and elision. Cases where the intended word
+is absent from the candidate set are written with `intended_present = 0`; they
+are keep targets for the classifier and are excluded from the ranker.
 
-| Test split | Correct | Wrong | Applied | Missed | Clean false | Precision |
+On the full dump (1,540,576 rows, 235,602 cases), with the 1% clean-false
+budget and no increase in wrong applies on validation:
+
+| Offline test split | Correct | Wrong | Applied | Missed | Clean false | Precision |
 |---|---:|---:|---:|---:|---:|---:|
-| Current heuristic | 10,684 | 1,228 | 11,912 | 4,977 | 78 | 89.69% |
-| Two-stage model | **12,885** | **794** | 13,679 | 3,132 | 147 | **94.20%** |
+| Previous heuristic | 15,924 | 3,302 | 19,226 | 5,410 | 78 | 82.83% |
+| Two-stage model | **16,623** | **1,679** | 18,302 | 11,886 | 156 | **90.83%** |
 
-The chosen operating point is `keep_threshold = 0.10`, `candidate_threshold = 0.35`.
-The model adds **2,201 correct applies** and removes **434 wrong applies**, with
-clean-text false corrections moving from 0.50% to 0.94% of the clean test
-sample. Precision rises by 4.5 points.
-
-The dump only keeps cases where the intended word is present, so the precision
-above is an upper bound: the full harness also counts the absent-intended cases
-as wrong.
+The chosen operating point is `keep_threshold = 0.20`,
+`candidate_threshold = 0.0`. This dump view is not the shipped decision: the
+integrated engine preserves every production apply and only lets the model add
+new ones, so the end-to-end result is below.
 
 The coefficients live in `core/src/calibration_model.rs`, generated from the
-trained JSON by `scripts/emit-calibration-model.py`. The dev-only
-`calibration_apply` cargo feature runs the model after the production candidate
+trained JSON by `scripts/emit-calibration-model.py`. The default
+`calibration_apply` feature runs the model after the production candidate
 decision, only on the engine context path (`rerank_apply`) and only for the four
 languages the model was trained on. `T1_KEEP_THRESHOLD` and
 `T1_CANDIDATE_THRESHOLD` override the operating point for a sweep.
 
-### 14.11 Integrated agreement gate
+### 14.11 Integrated two-stage model
 
-The first integrated version applied the ranker’s top candidate directly and
-moved it to the front. On the harness test split that raised correct applies from
-45,945 to 53,399 and precision from 85.77% to 86.85%, but it failed 18 of the 30
-interaction tests. The dump’s five synthetic error classes (adjacent, transpose,
-double, accent, valid-word) do not cover missing-letter and elision typos. For
-`aais`, `miex`, `matn`, `zeul` and `adame`, the ranker preferred a frequent
-two-edit word over production’s one-edit word.
+`calibration_apply` is part of the default feature set. A production apply is
+always preserved; the model only adds corrections the heuristic withheld. It
+may reorder the strip for a new apply and preserves the personal, generated,
+context-only, tier-3 last-resort, repeated-letter interjection, accent-only
+question, contraction-proximity and bare-contraction guards. A known typed word
+must also pass the production real-word promotion gate: the candidate is listed,
+the typed word is not listed, and the context ratio is at least `4.5`.
 
-The integrated path therefore uses the ranker as an **agreement gate**. It keeps
-the production candidate order and never reorders the strip. It applies the
-production top only when the ranker also puts that candidate first and its
-probability passes `candidate_threshold`; production applies are never
-suppressed. The personal, generated, context-only, tier-3 last-resort,
-accent-only question, contraction-proximity and repeated-letter interjection
-guards are preserved.
-
-With `keep_threshold = 0.10` and `candidate_threshold = 0.35`, on the harness
-test split (`T1_EVAL_SPLIT=test`):
+End-to-end `context_accuracy` test split (`T1_EVAL_SPLIT=test`), including the
+absent-intended cases:
 
 | Test split | Correct | Wrong | Applied | Precision | Clean false |
 |---|---:|---:|---:|---:|---:|
-| Current heuristic | 45,945 | 7,626 | 53,571 | 85.77% | 238 (0.85%) |
-| Agreement gate | 49,685 | 9,344 | 59,029 | 84.17% | 323 (1.15%) |
+| Previous production | 65,122 | 13,430 | 78,552 | 82.90% | 238 (0.85%) |
+| Two-stage model | **68,451** | 14,448 | 82,899 | 82.57% | 262 (0.94%) |
 
-At `candidate_threshold = 0.80` the gate gives 49,297 correct, 8,752 wrong
-(84.99% precision) and 310 clean false (1.11%). The gate adds recall but lowers
-precision and exceeds the 1% clean-false budget, so it is **not enabled by
-default**; production behavior is unchanged. The full ranker remains the better
-model on its own distribution and is the path to enable once the dump is
-extended with missing-letter, extra-letter and elision error classes.
+This adds **3,329 correct applies** and 1,018 wrong applies; precision moves from
+82.90% to 82.57% and the clean-false guard stays under 1%. Every error class
+gains correct applies; the largest gains are adjacent (+1,972) and
+missing/extra/double (+322/+330/+285). With `candidate_threshold = 0.0`, the
+keep classifier is the gate and the ranker chooses among candidates.
 
 ```text
-T1_EVAL_SPLIT=test \
-cargo run --release --features calibration_apply --example context_accuracy
+# Production decision (model enabled by default):
+T1_EVAL_SPLIT=test cargo run --release --features calibration \
+--example context_accuracy
+
+# Training dump without the model:
+T1_DUMP_ABSENT=1 T1_DUMP_PATH=target/calibration.tsv \
+cargo run --release --no-default-features --features calibration \
+--example context_accuracy
 ```
 
-The full Rust suite passes with `calibration_apply` enabled, including all 30
-interaction tests.
+The full Rust suite passes (301 tests, including all 30 interaction tests).
 
 ## 15. Performance and memory
 
@@ -1627,18 +1626,17 @@ The correction path is bounded and allocation-conscious:
   reranker only touches an ambiguous top tier; the apply term scores each
   candidate once when `rerank_apply` is on, and the candidate channel runs only
   for known words when auto-apply is off.
+- The calibration model runs only after the production decision and only when
+  production kept the token; a production apply short-circuits it.
 
-The full Rust suite (300 tests) passes, and `lintDebug` and `assembleDebug`
-build successfully with this change. With the dev-only `calibration_apply`
-feature the suite is 301 tests and the 30 interaction tests also pass; the
-feature is not part of a production build.
+The full Rust suite (301 tests, including all 30 interaction tests) passes, and
+`lintDebug` and `assembleDebug` build successfully with this change.
 
 ## 16. Future work
 
-- Extend the calibration dump with missing-letter, extra-letter and elision
-  error classes, retrain, and re-evaluate the full ranker before enabling it;
-  the agreement gate is already integrated behind `calibration_apply`.
-- Refine the rare/common threshold per language and, eventually, per user.
+- Refine the missing-letter class: it is the weakest class at roughly 60%
+  precision and the main source of remaining wrong applies.
+- Refine the keep threshold per language and, eventually, per user.
 - Raise candidate recall further with a reverse hash-to-word asset and a
   character n-gram index if valid-word coverage is still the limiting factor.
 - Evaluate a compact quantised neural language model if the trigram plateaus.

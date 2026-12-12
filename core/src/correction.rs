@@ -379,10 +379,9 @@ pub struct SuggestContext<'a> {
 	pub rerank_apply: bool,
 }
 
-/// One candidate row for the offline calibration dump. The fields are the
-/// features the decision model can use; they are produced by the same code
-/// that ranks and applies the candidate.
-#[cfg(feature = "calibration")]
+/// One candidate row for the calibration model. The fields are the features the
+/// decision model can use; they are produced by the same code that ranks and
+/// applies the candidate.
 #[derive(Clone, Debug)]
 pub struct CalibrationRow {
 	pub candidate: String,
@@ -406,8 +405,7 @@ pub struct CalibrationRow {
 	pub context_only: bool,
 }
 
-/// Candidate rows plus the current heuristic decision, for a calibration dump.
-#[cfg(feature = "calibration")]
+/// Candidate rows plus the current decision, for calibration.
 #[derive(Clone, Debug)]
 pub struct CalibrationDecision {
 	pub rows: Vec<CalibrationRow>,
@@ -2286,6 +2284,7 @@ impl Corrector {
 				sort_candidates(&mut list);
 			}
 		}
+		#[allow(unused_mut)]
 		let mut suggestion = Suggestion {
 			candidates: list,
 			apply,
@@ -2310,7 +2309,7 @@ impl Corrector {
 						&lower,
 						context,
 						&decision,
-						&suggestion.candidates,
+						&mut suggestion.candidates,
 					)
 				) {
 					// The model may add applies, but it must not suppress an
@@ -2904,11 +2903,9 @@ impl TierCaps {
 	}
 }
 
-#[cfg(feature = "calibration")]
 impl Corrector {
-	/// Candidate rows plus the current heuristic decision. This is a dev-only
-	/// feature used to dump calibration data; it calls the production decision
-	/// path so the rows match the engine exactly.
+	/// Candidate rows plus the current decision. The dump uses this to record
+	/// training data; the model integration reuses the row builder.
 	pub fn calibration_decision(
 		&self,
 		typed: &str,
@@ -3185,20 +3182,25 @@ fn calibration_thresholds() -> &'static CalibrationThresholds {
 impl Corrector {
 	/// Apply the two-stage calibration model to the finished candidate list.
 	/// Returns `None` when the model cannot decide, otherwise `Some(apply)`.
-	/// The model never reorders the production candidates; it only decides
-	/// whether the production top candidate may be applied.
+	/// A production apply is always preserved; the model may reorder the strip
+	/// only when it is adding a new apply.
 	fn calibration_apply(
 		&self,
 		lower: &str,
 		context: &SuggestContext,
 		decision: &CalibrationDecision,
-		list: &[Candidate],
+		list: &mut Vec<Candidate>,
 	) -> Option<bool> {
 		let language = self.context_language?.id;
 		if !matches!(language, "en" | "fr" | "es" | "it") {
 			// The model was trained on the Latin fixtures; other languages
 			// keep the production decision unchanged.
 			return None;
+		}
+		if decision.apply {
+			// Never disturb a correction the production decision already
+			// trusts; the model is only allowed to rescue missed applies.
+			return Some(true);
 		}
 		let boundary = calibration_boundary(context);
 		// Repeated-letter interjections (`mmm`, `hmmm`, `zzz`) are deliberate
@@ -3208,22 +3210,6 @@ impl Corrector {
 			if lower.chars().count() >= 3 && letters.all(|letter| letter == first) {
 				return Some(false);
 			}
-		}
-		// Preserve a question accent the production decision already supports
-		// from context (`que`/`qué` after `¿`). This is a narrow, evidence-gated
-		// apply that the keep classifier can otherwise suppress.
-		if (
-			decision.apply
-			&& context.question
-			&& self.is_known(lower)
-			&& (
-				decision
-				. rows
-				. first()
-				. is_some_and(|row| accent_only(&row.candidate, lower))
-			)
-		) {
-			return Some(true);
 		}
 		let keep = decision.rows.iter().find(|row| row.is_keep)?;
 		let top = decision.rows.iter().find(|row| !row.is_keep);
@@ -3269,16 +3255,10 @@ impl Corrector {
 			. map(|(index, _)| index)
 			. unwrap_or(0)
 		);
-		if best != 0 {
-			// The ranker prefers another candidate. The broad fixture suite
-			// shows it overfits the synthetic error classes, so keep the
-			// production order and only add applies it agrees with.
-			return Some(false);
-		}
 		if probabilities[best] < thresholds.candidate {
 			return Some(false);
 		}
-		let chosen = candidates[0];
+		let chosen = candidates[best];
 		if chosen.tier >= 3 {
 			// Last-resort candidates are offered but never auto-applied.
 			return Some(false);
@@ -3286,8 +3266,34 @@ impl Corrector {
 		if chosen.personal || chosen.context_only || chosen.generated {
 			return Some(false);
 		}
+		// Never apply the bare form of a contraction that is also on offer:
+		// `were` must not replace `ewve` when `we're` is the contraction.
+		let chosen_bare = chosen.candidate.to_lowercase();
+		let contraction_form = list.iter().any(|candidate| {
+			candidate.text.contains('\'')
+			&& candidate.text.replace('\'', "").eq_ignore_ascii_case(&chosen_bare)
+		});
+		if contraction_form {
+			return Some(false);
+		}
 		let is_known = self.is_known(lower);
 		let tuning = tuning();
+		if is_known {
+			// A valid typed word is only replaced when the context strongly
+			// supports the alternative and does not already support the typed
+			// word. This mirrors the production real-word promotion gate.
+			let supported = (
+				chosen.candidate_listed
+				&& !chosen.typed_listed
+				&& (
+					chosen.context_log - chosen.typed_context_log
+					>= tuning.context_auto_promote_margin
+				)
+			);
+			if !supported {
+				return Some(false);
+			}
+		}
 		if is_known && accent_only(&chosen.candidate, lower) {
 			let supported = (
 				context.question
@@ -3326,12 +3332,22 @@ impl Corrector {
 			&& chosen.score - candidate.score < CONTRACTION_APPLY_MARGIN
 		});
 		if !chosen_is_contraction {
-			let near_key = !contractions.is_empty() && self.near_contraction_key(lower);
-			if close || near_key {
+			if !contractions.is_empty() {
+				// Any contraction on offer makes a bare-word replacement unsafe.
 				return Some(false);
 			}
 		} else if close {
 			return Some(false);
+		}
+		if best != 0 {
+			let Some(index) = list
+			.iter()
+			.position(|candidate| candidate.text.eq_ignore_ascii_case(&chosen.candidate))
+			else {
+				return Some(false);
+			};
+			let candidate = list.remove(index);
+			list.insert(0, candidate);
 		}
 		Some(true)
 	}
