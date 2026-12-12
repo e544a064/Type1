@@ -1602,13 +1602,22 @@ absent-intended cases:
 | Test split | Correct | Wrong | Applied | Precision | Clean false |
 |---|---:|---:|---:|---:|---:|
 | Previous production | 65,122 | 13,430 | 78,552 | 82.90% | 238 (0.85%) |
-| Two-stage model | **68,451** | 14,448 | 82,899 | 82.57% | 262 (0.94%) |
+| Two-stage model | **68,804** | 14,442 | 83,277 | 82.62% | 270 (0.96%) |
 
-This adds **3,329 correct applies** and 1,018 wrong applies; precision moves from
-82.90% to 82.57% and the clean-false guard stays under 1%. Every error class
-gains correct applies; the largest gains are adjacent (+1,972) and
-missing/extra/double (+322/+330/+285). With `candidate_threshold = 0.0`, the
-keep classifier is the gate and the ranker chooses among candidates.
+This adds **3,682 correct applies** and 1,012 wrong applies; precision moves from
+82.90% to 82.62% and the clean-false guard stays under 1%. Every error class
+gains correct applies; the largest gains are adjacent (+1,970) and accent
+(+418), then missing/extra/double (+322/+329/+285). With
+`candidate_threshold = 0.0`, the keep classifier is the gate and the ranker
+chooses among candidates.
+
+The accent rescue is the largest single addition: it raises accent correct
+applies from 511 to 887 (+376) for two more wrong applies, while clean false
+moves from 262 to 270 (0.96%). It applies only a rare known typed word
+(frequency score below 6.7), only the production top candidate, only when the
+candidate adds an accent, only when the typed word is not context-listed, and
+only when the tier/rate/step guards pass. `T1_ACCENT_KEEP_MAX` overrides the
+0.25 keep threshold.
 
 ```text
 # Production decision (model enabled by default):
@@ -1621,7 +1630,7 @@ cargo run --release --no-default-features --features calibration \
 --example context_accuracy
 ```
 
-The full Rust suite passes (305 tests, including all 30 interaction tests).
+The full Rust suite passes (306 tests, including all 30 interaction tests).
 
 ## 15. Performance and memory
 
@@ -1644,7 +1653,7 @@ The correction path is bounded and allocation-conscious:
 - The calibration model runs only after the production decision and only when
   production kept the token; a production apply short-circuits it.
 
-The full Rust suite (305 tests, including all 30 interaction tests) passes, and
+The full Rust suite (306 tests, including all 30 interaction tests) passes, and
 `lintDebug` and `assembleDebug` build successfully with this change.
 
 ## 16. Future work

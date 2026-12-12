@@ -67,6 +67,12 @@ const CONTRACTION_APPLY_MARGIN: f32 = 3.0;
 /// Context-log margin required to apply `it's` mid-sentence. This keeps
 /// possessive `its` unless the left context strongly prefers the contraction.
 const CONTRACTION_CONTEXT_MARGIN: f32 = 1.5;
+/// Accent-only candidates are normally question-gated. The model can rescue a
+/// high-confidence production top candidate below this keep probability.
+const ACCENT_KEEP_MAX: f32 = 0.25;
+/// Only rare typed words take the accent rescue. Common known words such as
+/// Italian `perche` or French `sur` keep their unaccented form.
+const ACCENT_RARE_SCORE: f32 = 6.7;
 /// Belief score of keeping the typed token when it is not a known word.
 const UNKNOWN_KEEP_SCORE: f32 = -2.0;
 /// A known typed word gets this prior bonus. It is not an edit-cost margin:
@@ -3211,6 +3217,7 @@ fn calibration_softmax(scores: &[f32]) -> Vec<f32> {
 struct CalibrationThresholds {
 	keep_threshold: f32,
 	candidate: f32,
+	accent_keep_max: f32,
 }
 
 #[cfg(feature = "calibration_apply")]
@@ -3228,6 +3235,12 @@ fn calibration_thresholds() -> &'static CalibrationThresholds {
 			. ok()
 			. and_then(|value| value.parse().ok())
 			. unwrap_or(calibration_model::CANDIDATE_THRESHOLD)
+		),
+		accent_keep_max: (
+			std::env::var("T1_ACCENT_KEEP_MAX")
+			. ok()
+			. and_then(|value| value.parse().ok())
+			. unwrap_or(ACCENT_KEEP_MAX)
 		),
 	})
 }
@@ -3275,7 +3288,23 @@ impl Corrector {
 		);
 		let keep_probability = calibration_keep_probability(&keep_features, &top_features);
 		let thresholds = calibration_thresholds();
-		if keep_probability >= thresholds.keep_threshold {
+		let tuning = tuning();
+		let typed_score = keep.typed_log_freq * AGGRESSIVE_WEIGHT;
+		let typed_rare = typed_score < ACCENT_RARE_SCORE;
+		let accent_top = top.is_some_and(|row| {
+			row.typed_known && adds_accent(&row.candidate, lower)
+		});
+		let accent_rescue = (
+			accent_top
+			&& typed_rare
+			&& keep_probability < thresholds.accent_keep_max
+		);
+		let keep_limit = if accent_top {
+			thresholds.accent_keep_max
+		} else {
+			thresholds.keep_threshold
+		};
+		if keep_probability >= keep_limit {
 			return Some(false);
 		}
 		let candidates: Vec<&CalibrationRow> = (
@@ -3312,6 +3341,10 @@ impl Corrector {
 		if probabilities[best] < thresholds.candidate {
 			return Some(false);
 		}
+		if accent_top && best != 0 {
+			// The accent rescue only applies the production top candidate.
+			return Some(false);
+		}
 		let chosen = candidates[best];
 		if chosen.tier >= 3 {
 			// Last-resort candidates are offered but never auto-applied.
@@ -3331,8 +3364,7 @@ impl Corrector {
 			return Some(false);
 		}
 		let is_known = self.is_known(lower);
-		let tuning = tuning();
-		if is_known {
+		if is_known && !accent_only(&chosen.candidate, lower) {
 			// A valid typed word is only replaced when the context strongly
 			// supports the alternative and does not already support the typed
 			// word. This mirrors the production real-word promotion gate.
@@ -3349,7 +3381,7 @@ impl Corrector {
 			}
 		}
 		if is_known && accent_only(&chosen.candidate, lower) {
-			let supported = (
+			let question_support = (
 				context.question
 				&& !self.near_contraction_key(lower)
 				&& chosen.candidate_listed
@@ -3361,7 +3393,16 @@ impl Corrector {
 				&& chosen.cost / chosen.span.max(1) as f32 <= tuning.max_apply_rate
 				&& chosen.max_step <= tuning.max_apply_step
 			);
-			if !supported {
+			let rescue_support = (
+				accent_rescue
+				&& adds_accent(&chosen.candidate, lower)
+				&& !chosen.typed_listed
+				&& !self.near_contraction_key(lower)
+				&& chosen.tier < 3
+				&& chosen.cost / chosen.span.max(1) as f32 <= tuning.max_apply_rate
+				&& chosen.max_step <= tuning.max_apply_step
+			);
+			if !(question_support || rescue_support) {
 				return Some(false);
 			}
 		}
@@ -3460,6 +3501,14 @@ fn candidates(typed: &str) -> Vec<Candidate> {
 
 fn accent_only(candidate: &str, typed: &str) -> bool {
 	candidate != typed && fold(candidate) == fold(typed)
+}
+
+fn accent_marks(text: &str) -> usize {
+	text.chars().filter(|character| character.is_alphabetic() && !character.is_ascii()).count()
+}
+
+fn adds_accent(candidate: &str, typed: &str) -> bool {
+	accent_only(candidate, typed) && accent_marks(candidate) > accent_marks(typed)
 }
 
 fn levenshtein(left: &str, right: &str) -> usize {
@@ -3634,6 +3683,14 @@ mod tests {
 		assert_eq!(best("daccord").as_deref(), Some("d'accord"));
 		assert_eq!(best("quil").as_deref(), Some("qu'il"));
 		assert_eq!(best("jusqua").as_deref(), Some("jusqu'à"));
+	}
+
+	#[test]
+	fn accent_rescue_is_directional() {
+		assert!(adds_accent("él", "el"));
+		assert!(!adds_accent("el", "él"));
+		assert!(adds_accent("spécialisé", "spécialise"));
+		assert!(!adds_accent("color", "colour"));
 	}
 
 	#[test]
