@@ -246,6 +246,24 @@ IZE_SUFFIXES = (
 YZE_SUFFIXES = ("yzed", "yzing", "yzes", "yze")
 L_SUFFIXES = ("ed", "ing", "er", "ers")
 
+# Verbs whose final -l is doubled in British but single in American spelling.
+# The rule is curated rather than a generic suffix pass: a generic pass also
+# pairs distinct words such as filed/filled, ruling/rulling and piled/pilled.
+DOUBLE_L_STEMS = (
+	"travel", "cancel", "model", "label", "signal", "level", "fuel",
+	"total", "tunnel", "channel", "dial", "shovel", "jewel", "counsel",
+	"quarrel", "spiral", "unravel", "refuel", "remodel", "duel", "gruel",
+	"marvel", "enamel", "marshal", "pedal", "bevel", "carol", "chisel",
+	"devil", "gambol", "grovel", "imperil", "initial", "panel", "revel",
+	"shrivel", "snivel", "stencil", "swivel", "trammel", "trowel",
+	"victual", "yodel",
+)
+DOUBLE_L = tuple(
+	(stem + suffix, stem + "l" + suffix)
+	for stem in DOUBLE_L_STEMS
+	for suffix in L_SUFFIXES
+)
+
 
 def load_frequencies(path: Path) -> dict[str, float]:
 	freq: dict[str, float] = {}
@@ -267,9 +285,18 @@ def build(freq: dict[str, float], variety: str = "uk") -> dict[str, float]:
 	drop: set[str] = set()
 	boost: dict[str, float] = {}
 
-	def promote(american: str, british: str, *, add: bool = False) -> None:
+	def promote(
+		american: str, british: str, *, add: bool = False, choose_frequent: bool = False
+	) -> None:
 		if variety == "us":
 			keep, source = american, british
+			# The source also contains rare -ize/-yse variants such as
+			# `advertize`; keep the more frequent form so the standard
+			# American spelling is not displaced by the rare one.
+			if choose_frequent and (
+				freq.get(british, float("-inf")) > freq.get(american, float("-inf"))
+			):
+				keep, source = british, american
 		else:
 			keep, source = british, american
 		if source not in freq:
@@ -295,18 +322,19 @@ def build(freq: dict[str, float], variety: str = "uk") -> dict[str, float]:
 		for suffix in IZE_SUFFIXES:
 			if word.endswith(suffix) and len(word) >= len(suffix) + 3:
 				stem = word[: -len(suffix)]
-				promote(word, stem + suffix.replace("z", "s"))
+				promote(word, stem + suffix.replace("z", "s"), choose_frequent=True)
 		for suffix in YZE_SUFFIXES:
 			if word.endswith(suffix) and len(word) >= len(suffix) + 3:
 				stem = word[: -len(suffix)]
-				promote(word, stem + suffix.replace("z", "s"))
+				promote(word, stem + suffix.replace("z", "s"), choose_frequent=True)
 		if re.match(r"^(defen|offen|preten)se(s)?$", word):
-			promote(word, word[:-2] + "ce")
-		for suffix in L_SUFFIXES:
-			if word.endswith(suffix):
-				stem = word[: -len(suffix)]
-				if len(stem) >= 3 and stem.endswith("l") and not stem.endswith("ll"):
-					promote(word, stem + "l" + suffix)
+			promote(word, word[:-2] + "ce", choose_frequent=True)
+		if variety == "uk":
+			for suffix in L_SUFFIXES:
+				if word.endswith(suffix):
+					stem = word[: -len(suffix)]
+					if len(stem) >= 3 and stem.endswith("l") and not stem.endswith("ll"):
+						promote(word, stem + "l" + suffix)
 
 	for word in drop:
 		freq.pop(word, None)
@@ -317,6 +345,11 @@ def build(freq: dict[str, float], variety: str = "uk") -> dict[str, float]:
 	drop.clear()
 	for american, british in CURATED:
 		promote(american, british, add=True)
+	if variety == "us":
+		# The American list drops the British double-l forms only for the
+		# curated verbs; everything else keeps both spellings.
+		for american, british in DOUBLE_L:
+			promote(american, british, add=True)
 	for word in drop:
 		freq.pop(word, None)
 	return freq

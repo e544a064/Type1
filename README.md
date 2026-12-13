@@ -118,10 +118,10 @@ strip and release on the letter you want.
   word, the most frequent such word is offered (`geqnvx` → `beauté`,
   `vqjmd` → `t'aime`, `bknjpur` → `bonjour`). One-key candidates always rank
   first: `emps` shows `temps` before the two-key `elle`.
-- Sentence-context n-gram reranking (English, French, Spanish and Italian) uses
-  the previous two context tokens, including clause punctuation (`petit, peut`
-  is not treated as `petit peu`), with a trigram table that backs off to the
-  bigram. Question and exclamation openers (`¿`, `¡`) get their own rows, so
+- Sentence-context n-gram reranking (British and American English, French,
+  Spanish and Italian) uses the previous two context tokens, including clause
+  punctuation (`petit, peut` is not treated as `petit peu`), with a trigram
+  table that backs off to the bigram. Question and exclamation openers (`¿`, `¡`) get their own rows, so
   Spanish interrogative accents (`que → qué`, `como → cómo`) are corrected in
   questions. The same prior joins the automatic keep/replace decision as a
   signed term, can add a suggestion-only alternative for valid words
@@ -312,6 +312,7 @@ core/                     Rust crate (no Android dependency)
   data/it.tsv             derived wordfreq list (Italian forms with accents)
   data/ko.tsv             derived wordfreq list (Korean Hangul syllables)
   data/ko_conj.tsv        generated Korean conjugation forms
+  data/context/           per-language bigram and trigram context models
   data/generated/         Android-only DEFLATE streams (gitignored build output)
   data/NOTICE.md          dictionary licences and attribution
   examples/evaluate.rs    dev-only correction evaluation
@@ -374,6 +375,7 @@ scripts/build-korean-conjugations.py  generate core/data/ko_conj.tsv
 scripts/build-korean-dialogue-corpus.py  rebuild the Korean daily-life fixture
 scripts/build-daily-corpora.py  rebuild the English/Spanish/French/Italian fixtures
 scripts/build-context-models.py  rebuild the compact context bigram and trigram models
+scripts/test-build-context-models.py  check the American spelling normalization
 scripts/korean_sequences.tsv  ending sequences for the conjugation generator
 scripts/export-wordfreq.py  export the full English wordfreq list
 scripts/make-store-screenshots.py  compose the Fastlane screenshots from captures
@@ -544,7 +546,7 @@ keyboard switcher.
 ### 3. Test without a device
 
 ```powershell
-# core logic: 309 tests, over 200,000 daily-life sentences across five
+# core logic: 310 tests, over 200,000 daily-life sentences across five
 # languages (with separate British and American English), 16,195
 # typo/contraction fixture rows, ~30,000 full interaction
 # sessions, 1,836 exact contraction cases, 7,695 fuzzy contraction executions
@@ -689,7 +691,7 @@ otherwise `assembleRelease` produces an unsigned APK.
 
 This snapshot was built and linted on Windows with:
 
-- Rust 1.101 (nightly), `cargo test`: 309 tests, 14 ignored slow/report layers,
+- Rust 1.101 (nightly), `cargo test`: 310 tests, 14 ignored slow/report layers,
   over 200,000 daily-life sentences across five languages (with separate British
   and American English), plus
   the 16,195 typo/contraction fixture rows, ~30,000 generated interaction

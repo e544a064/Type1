@@ -155,9 +155,25 @@ def main() -> int:
 			"programme",
 			"tire",
 			"tyre",
+			"advertise",
+			"advertize",
+			"called",
+			"caled",
+			"filed",
+			"filled",
+			"ruling",
+			"rulling",
+			"traveled",
+			"travelled",
+			"canceled",
+			"cancelled",
 		}
 	)
-	result_us = builder.build({word: -1.0 for word in us_words}, "us")
+	us_freq = {word: -1.0 for word in us_words}
+	# The rare -ize variant must not displace the standard American spelling.
+	us_freq["advertise"] = -12.0
+	us_freq["advertize"] = -18.0
+	result_us = builder.build(us_freq, "us")
 	for word in MUST_KEEP:
 		assert word in result_us, f"{word} was dropped from the US build"
 	for american, british in MUST_PROMOTE:
@@ -165,6 +181,13 @@ def main() -> int:
 		assert british not in result_us, f"{british} survived the US build"
 	for word in ("gray", "grey", "meter", "metre", "program", "programme", "tire", "tyre"):
 		assert word in result_us, f"{word} should be valid in both varieties"
+	assert "advertise" in result_us, "the standard -ise form should win"
+	assert "advertize" not in result_us, "the rare -ize variant should be dropped"
+	# Distinct single-l words must survive; only curated doubles are converted.
+	for word in ("called", "filed", "ruling", "filled"):
+		assert word in result_us, f"{word} was dropped from the US build"
+	assert "traveled" in result_us and "travelled" not in result_us
+	assert "canceled" in result_us and "cancelled" not in result_us
 	assert "more" in result_us
 	assert "morning" in result_us
 	assert "horse" in result_us

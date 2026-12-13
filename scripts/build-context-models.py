@@ -7,6 +7,10 @@ cases by `core/examples/context_mine.rs` get the first slots, then the most
 frequent corpus pairs fill the rest. Pairs are stored as 64-bit hashes plus
 8-bit quantised probabilities, so the binary contains no strings.
 
+American English (`en-US`) is built from the same English corpus and mined
+pairs with every token normalized to the canonical spellings in
+`core/data/en_us.tsv`. The British and other language models are unchanged.
+
 The token stream keeps `, ; : ¿ ¡` as context tokens and resets at
 `. ! ? …`. Clause contexts are guaranteed a slot with their most frequent
 continuations so question rows are never crowded out by mined utility words.
@@ -28,8 +32,10 @@ Invoked from the repository root:
     python scripts/build-context-models.py
 """
 
+import importlib.util
 import struct
 from collections import Counter, defaultdict
+from functools import lru_cache
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -57,7 +63,92 @@ CLAUSE_PUNCTUATION = set(",;:¿¡")
 SENTENCE_PUNCTUATION = set(".!?…")
 
 
-def tokens(text):
+def load_builder():
+    spec = importlib.util.spec_from_file_location(
+        "build_english_dictionary", ROOT / "scripts" / "build-english-dictionary.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def read_dictionary_words(path):
+    words = set()
+    with path.open(encoding="utf-8") as handle:
+        for line in handle:
+            word = line.split("\t", 1)[0].strip().lower()
+            if word:
+                words.add(word)
+    return words
+
+
+BUILDER = load_builder()
+US_WORDS = read_dictionary_words(ROOT / "core/data/en_us.tsv")
+
+# Exact British -> American pairs the dictionary builder knows about.
+UK_TO_US = {}
+for _american, _british in BUILDER.CURATED:
+    UK_TO_US[_british] = _american
+for _american, _british in BUILDER.OR_BASES.items():
+    for _suffix in BUILDER.OR_SUFFIXES:
+        UK_TO_US[_british + _suffix] = _american + _suffix
+
+IZE_ENDINGS = (
+    ("isations", "izations"),
+    ("isation", "ization"),
+    ("ising", "izing"),
+    ("ised", "ized"),
+    ("isers", "izers"),
+    ("iser", "izer"),
+    ("ises", "izes"),
+    ("ise", "ize"),
+)
+YZE_ENDINGS = (
+    ("ysing", "yzing"),
+    ("ysed", "yzed"),
+    ("yses", "yzes"),
+    ("yse", "yze"),
+)
+ENCE_ENDINGS = (("ences", "enses"), ("ence", "ense"))
+L_ENDINGS = ("llings", "lling", "llers", "ller", "lled")
+
+
+@lru_cache(maxsize=None)
+def to_american(word):
+    """Map a British surface form to the American form the en-US list uses."""
+    if word in US_WORDS:
+        return word
+    mapped = UK_TO_US.get(word)
+    if mapped is not None and mapped in US_WORDS:
+        return mapped
+    candidates = []
+    for ending, replacement in IZE_ENDINGS:
+        if word.endswith(ending):
+            candidates.append(word[: -len(ending)] + replacement)
+    for ending, replacement in YZE_ENDINGS:
+        if word.endswith(ending):
+            candidates.append(word[: -len(ending)] + replacement)
+    if word.startswith(("defen", "offen", "preten")):
+        for ending, replacement in ENCE_ENDINGS:
+            if word.endswith(ending):
+                candidates.append(word[: -len(ending)] + replacement)
+    for ending in L_ENDINGS:
+        if word.endswith(ending):
+            candidates.append(word[: -len(ending)] + ending[1:])
+    for candidate in candidates:
+        if candidate in US_WORDS:
+            return candidate
+    return word
+
+
+def american_token(token):
+    if not token.replace("'", "").isalpha():
+        return token
+    base, apostrophe, rest = token.partition("'")
+    return to_american(base) + apostrophe + rest
+
+
+def tokens(text, normalize=None):
     result = []
     current = []
     for char in text:
@@ -65,14 +156,16 @@ def tokens(text):
             current.append(char.lower())
         else:
             if current:
-                result.append("".join(current).replace("’", "'"))
+                word = "".join(current).replace("’", "'")
+                result.append(normalize(word) if normalize else word)
                 current = []
             if char in CLAUSE_PUNCTUATION:
                 result.append(char)
             elif char in SENTENCE_PUNCTUATION:
                 result.append(START)
     if current:
-        result.append("".join(current).replace("’", "'"))
+        word = "".join(current).replace("’", "'")
+        result.append(normalize(word) if normalize else word)
     return result
 
 
@@ -134,11 +227,11 @@ def write_table(path, magic, rows, continuations):
     return len(buffer)
 
 
-def build(language, path):
+def build(language, path, mined_language=None, normalize=None):
     by_previous = defaultdict(Counter)
     for text in read_sentences(path, held_out=False):
         previous = START
-        for token in tokens(text):
+        for token in tokens(text, normalize):
             if token == START:
                 previous = START
                 continue
@@ -148,7 +241,7 @@ def build(language, path):
             by_previous[previous][token] += 1
             previous = token
 
-    mined = read_mined(language)
+    mined = read_mined(mined_language or language)
     selected = {}
     per_context = Counter()
 
@@ -170,6 +263,9 @@ def build(language, path):
     for (context, word), _ in mined.most_common(MINED_BUDGET):
         if selected_count >= MINED_BUDGET:
             break
+        if normalize:
+            context = normalize(context)
+            word = normalize(word)
         if add(context, word):
             mined_used += 1
             selected_count += 1
@@ -233,12 +329,12 @@ def build(language, path):
     )
 
 
-def build_trigram(language, path):
+def build_trigram(language, path, mined_language=None, normalize=None):
     by_context = defaultdict(Counter)
     for text in read_sentences(path, held_out=False):
         previous2 = START
         previous1 = START
-        for token in tokens(text):
+        for token in tokens(text, normalize):
             if token == START:
                 previous2 = START
                 previous1 = START
@@ -252,7 +348,7 @@ def build_trigram(language, path):
             previous2 = previous1
             previous1 = token
 
-    mined = read_mined_trigrams(language)
+    mined = read_mined_trigrams(mined_language or language)
     selected = {}
     per_context = Counter()
 
@@ -274,6 +370,10 @@ def build_trigram(language, path):
     for (previous2, previous1, word), _ in mined.most_common(TRIGRAM_MINED_BUDGET):
         if selected_count >= TRIGRAM_MINED_BUDGET:
             break
+        if normalize:
+            previous2 = normalize(previous2)
+            previous1 = normalize(previous1)
+            word = normalize(word)
         if add((previous2, previous1), word):
             mined_used += 1
             selected_count += 1
@@ -349,6 +449,10 @@ def main():
     for language, path in LANGUAGES.items():
         build(language, path)
         build_trigram(language, path)
+    # American English uses the same corpus and mined pairs, normalized to the
+    # canonical American spellings in en_us.tsv.
+    build("en-US", LANGUAGES["en"], "en", american_token)
+    build_trigram("en-US", LANGUAGES["en"], "en", american_token)
 
 
 if __name__ == "__main__":

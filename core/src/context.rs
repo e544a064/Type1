@@ -155,19 +155,20 @@ macro_rules! table {
 }
 
 table!(english, "../data/context/en.bin", BIGRAM_MAGIC);
+table!(english_us, "../data/context/en-US.bin", BIGRAM_MAGIC);
 table!(french, "../data/context/fr.bin", BIGRAM_MAGIC);
 table!(spanish, "../data/context/es.bin", BIGRAM_MAGIC);
 table!(italian, "../data/context/it.bin", BIGRAM_MAGIC);
 table!(english_trigram, "../data/context/en.tri.bin", TRIGRAM_MAGIC);
+table!(english_us_trigram, "../data/context/en-US.tri.bin", TRIGRAM_MAGIC);
 table!(french_trigram, "../data/context/fr.tri.bin", TRIGRAM_MAGIC);
 table!(spanish_trigram, "../data/context/es.tri.bin", TRIGRAM_MAGIC);
 table!(italian_trigram, "../data/context/it.tri.bin", TRIGRAM_MAGIC);
 
 pub fn for_language(id: &str) -> Option<&'static BigramModel> {
 	match id {
-		// American English shares the English context model until a separate
-		// model is mined from an American corpus.
-		"en" | "en-US" => english(),
+		"en" => english(),
+		"en-US" => english_us(),
 		"fr" => french(),
 		"es" => spanish(),
 		"it" => italian(),
@@ -177,7 +178,8 @@ pub fn for_language(id: &str) -> Option<&'static BigramModel> {
 
 pub fn trigram_for_language(id: &str) -> Option<&'static TrigramModel> {
 	match id {
-		"en" | "en-US" => english_trigram(),
+		"en" => english_trigram(),
+		"en-US" => english_us_trigram(),
 		"fr" => french_trigram(),
 		"es" => spanish_trigram(),
 		"it" => italian_trigram(),
@@ -198,7 +200,7 @@ mod tests {
 	#[test]
 	fn shipped_models_load_and_have_a_start_row() {
 		for model in (
-			[english(), french(), spanish(), italian()]
+			[english(), english_us(), french(), spanish(), italian()]
 			. into_iter()
 			. flatten()
 		) {
@@ -209,11 +211,29 @@ mod tests {
 	#[test]
 	fn shipped_trigrams_load() {
 		for model in (
-			[english_trigram(), french_trigram(), spanish_trigram(), italian_trigram()]
+			[
+				english_trigram(),
+				english_us_trigram(),
+				french_trigram(),
+				spanish_trigram(),
+				italian_trigram(),
+			]
 			. into_iter()
 			. flatten()
 		) {
 			assert!(!model.continuation_hashes().is_empty());
 		}
+	}
+
+	#[test]
+	fn american_english_has_its_own_context_models() {
+		assert!(!std::ptr::eq(english().unwrap(), english_us().unwrap()));
+		assert!(!std::ptr::eq(
+			english_trigram().unwrap(),
+			english_us_trigram().unwrap()
+		));
+		assert!(for_language("en-US").is_some());
+		assert!(trigram_for_language("en-US").is_some());
+		assert!(for_language("en").is_some());
 	}
 }

@@ -887,8 +887,10 @@ English has two locale dictionaries: `en` (British) and `en-US` (American).
 Each is canonical for its variety: the British list contains `colour`, `centre`
 and `organise`, and the American list contains `color`, `center` and `organize`,
 so a valid spelling in one locale is corrected to the other locale's form.
-Both locales currently share the English bigram/trigram models and the English
-calibration slot until a separate American corpus and model are built.
+Both locales ship their own bigram and trigram models: the American models are
+built from the same corpus and mined pairs with every token normalized to the
+American spellings in `en_us.tsv`. The calibration model still shares the
+English language slot until it is retrained with an explicit American index.
 
 ## 8. Automatic correction
 
@@ -1276,11 +1278,13 @@ trigram miss backs off to the bigram with a `−0.7` log penalty.
 
 | Model | Pairs | Rows | Size |
 |---|---:|---:|---:|
-| English bigram | 20,061 | 3,711 | 227 KiB |
+| English (UK) bigram | 20,061 | 3,711 | 227 KiB |
+| English (US) bigram | 20,061 | 3,709 | 227 KiB |
 | French bigram | 20,000 | 4,312 | 235 KiB |
 | Spanish bigram | 20,081 | 4,134 | 233 KiB |
 | Italian bigram | 20,000 | 5,275 | 248 KiB |
-| English trigram | 103,276 | 54,315 | 1,650 KiB |
+| English (UK) trigram | 103,276 | 54,315 | 1,650 KiB |
+| English (US) trigram | 103,276 | 54,297 | 1,650 KiB |
 | French trigram | 102,418 | 57,815 | 1,691 KiB |
 | Spanish trigram | 108,846 | 58,865 | 1,761 KiB |
 | Italian trigram | 85,919 | 54,306 | 1,498 KiB |
@@ -1671,7 +1675,7 @@ cargo run --release --no-default-features --features calibration \
 --example context_accuracy
 ```
 
-The full Rust suite passes (309 tests, including all 30 interaction tests).
+The full Rust suite passes (310 tests, including all 30 interaction tests).
 
 ## 15. Performance and memory
 
@@ -1696,7 +1700,7 @@ The correction path is bounded and allocation-conscious:
 - Known words pay one insertion scan: at most 26 × length folded dictionary
   lookups, capped to two candidates; the engine suggestion cache amortises it.
 
-The full Rust suite (309 tests, including all 30 interaction tests) passes, and
+The full Rust suite (310 tests, including all 30 interaction tests) passes, and
 `lintDebug` and `assembleDebug` build successfully with this change.
 
 ## 16. Future work
