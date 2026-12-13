@@ -307,6 +307,24 @@ pub static ENGLISH: Dictionary = Dictionary::new_compressed_with_supplement(
 	ENGLISH_SUPPLEMENT,
 );
 
+/// American English dictionary (wordfreq).
+#[cfg(not(target_os = "android"))]
+pub static ENGLISH_US: Dictionary = Dictionary::new(concat!(
+	include_str!("../data/en_us.tsv"),
+	"\n",
+	include_str!("../data/en_supplement.tsv"),
+));
+
+/// American English dictionary (wordfreq), DEFLATE-compressed for Android.
+#[cfg(target_os = "android")]
+pub static ENGLISH_US: Dictionary = Dictionary::new_compressed_with_supplement(
+	include_bytes!(concat!(
+		env!("CARGO_MANIFEST_DIR"),
+		"/data/generated/en_us.deflate"
+	)),
+	ENGLISH_SUPPLEMENT,
+);
+
 /// Spanish dictionary (wordfreq).
 #[cfg(not(target_os = "android"))]
 pub static SPANISH: Dictionary = Dictionary::new(include_str!("../data/es.tsv"));

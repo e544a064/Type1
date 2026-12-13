@@ -141,7 +141,38 @@ def main() -> int:
 	assert "form" in result
 	assert "sore" in result
 	assert "lord" in result
-	print(f"english spelling conversion: {len(MUST_KEEP)} kept, {len(MUST_PROMOTE)} promoted")
+
+	# The American build mirrors the same rules: American forms survive,
+	# British-only forms are dropped, and keep-both concepts stay in both.
+	us_words = set(freq)
+	us_words.update(
+		{
+			"gray",
+			"grey",
+			"meter",
+			"metre",
+			"program",
+			"programme",
+			"tire",
+			"tyre",
+		}
+	)
+	result_us = builder.build({word: -1.0 for word in us_words}, "us")
+	for word in MUST_KEEP:
+		assert word in result_us, f"{word} was dropped from the US build"
+	for american, british in MUST_PROMOTE:
+		assert american in result_us, f"{american} is missing from the US build"
+		assert british not in result_us, f"{british} survived the US build"
+	for word in ("gray", "grey", "meter", "metre", "program", "programme", "tire", "tyre"):
+		assert word in result_us, f"{word} should be valid in both varieties"
+	assert "more" in result_us
+	assert "morning" in result_us
+	assert "horse" in result_us
+	assert "born" in result_us
+	print(
+		f"english spelling conversion: {len(MUST_KEEP)} kept, "
+		f"{len(MUST_PROMOTE)} promoted (UK and US)"
+	)
 	return 0
 
 

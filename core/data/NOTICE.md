@@ -34,6 +34,21 @@
 - This derived data is distributed with the GPL-3.0 application under the same
   CC BY-SA 4.0 terms for the data itself.
 
+`en_us.tsv` is the American-English twin of `en.tsv`, built from the same
+**wordfreq** export:
+
+- wordfreq, Luminoso Technologies — <https://github.com/rspeer/wordfreq>
+- Export used: the full English `best` list from the wordfreq package
+- Licence: Creative Commons Attribution-ShareAlike 4.0 International
+  (CC BY-SA 4.0) — <https://creativecommons.org/licenses/by-sa/4.0/>
+- Derivation: the same pipeline as `en.tsv` mirrored to American spellings
+  (`color`, `center`, `organize`, `favorite`); British-only variants are
+  dropped, while `KEEP_BOTH` concepts (`meter`/`metre`,
+  `program`/`programme`, `tire`/`tyre`) stay valid in both. Each line is
+  `word<TAB>ln(frequency per million + 1) × 100<TAB>0`.
+- This derived data is distributed with the GPL-3.0 application under the same
+  CC BY-SA 4.0 terms for the data itself.
+
 `es.tsv` is a derived list built from **wordfreq**:
 
 - wordfreq, Luminoso Technologies — <https://github.com/rspeer/wordfreq>

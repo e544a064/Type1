@@ -261,6 +261,70 @@ fn corrects_english_typos_on_qwerty() {
 }
 
 #[test]
+fn english_locales_keep_their_own_spelling() {
+	// British English turns `color` into `colour` and keeps `colour`.
+	let mut british = plain();
+	assert!(british.set_profile_ids("qwerty", &["en"]));
+	for key in ["c", "o", "l", "o", "r"] {
+		british.on_key(key);
+	}
+	assert_eq!(
+		british.on_key("space"),
+		vec![
+			Action::DeleteChars(5),
+			Action::Commit("colour".into()),
+			Action::Commit(" ".into()),
+		]
+	);
+	let mut british_word = plain();
+	assert!(british_word.set_profile_ids("qwerty", &["en"]));
+	for key in ["c", "o", "l", "o", "u", "r"] {
+		british_word.on_key(key);
+	}
+	assert_eq!(
+		british_word.on_key("space"),
+		vec![Action::Commit(" ".into())]
+	);
+
+	// American English keeps `color` and turns `colour` into `color`.
+	let mut american = plain();
+	assert!(american.set_profile_ids("qwerty", &["en-US"]));
+	for key in ["c", "o", "l", "o", "r"] {
+		american.on_key(key);
+	}
+	assert_eq!(
+		american.on_key("space"),
+		vec![Action::Commit(" ".into())]
+	);
+	let mut american_typo = plain();
+	assert!(american_typo.set_profile_ids("qwerty", &["en-US"]));
+	for key in ["f", "a", "v", "o", "u", "r", "i", "t", "e"] {
+		american_typo.on_key(key);
+	}
+	assert_eq!(
+		american_typo.on_key("space"),
+		vec![
+			Action::DeleteChars(9),
+			Action::Commit("favorite".into()),
+			Action::Commit(" ".into()),
+		]
+	);
+	let mut american_word = plain();
+	assert!(american_word.set_profile_ids("qwerty", &["en-US"]));
+	for key in ["c", "o", "l", "o", "u", "r"] {
+		american_word.on_key(key);
+	}
+	assert_eq!(
+		american_word.on_key("space"),
+		vec![
+			Action::DeleteChars(6),
+			Action::Commit("color".into()),
+			Action::Commit(" ".into()),
+		]
+	);
+}
+
+#[test]
 fn corrects_english_contractions() {
 	let cases = [
 		("dont", "don't"),

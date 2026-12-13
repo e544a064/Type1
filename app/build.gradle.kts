@@ -94,7 +94,7 @@ val compressDictionaries = tasks.register("compressDictionaries") {
 	description = "Compresses the core dictionaries for the Android library"
 	val dataDir = rootProject.file("core/data")
 	val outDir = rootProject.file("core/data/generated")
-	val sourceNames = listOf("fr.tsv", "en.tsv", "es.tsv", "it.tsv", "ko.tsv", "ko_conj.tsv")
+	val sourceNames = listOf("fr.tsv", "en.tsv", "en_us.tsv", "es.tsv", "it.tsv", "ko.tsv", "ko_conj.tsv")
 	inputs.files(sourceNames.map { File(dataDir, it) })
 	outputs.dir(outDir)
 	doLast {
@@ -125,6 +125,7 @@ val compressDictionaries = tasks.register("compressDictionaries") {
 
 		write("fr.deflate", listOf("fr.tsv"))
 		write("en.deflate", listOf("en.tsv"))
+		write("en_us.deflate", listOf("en_us.tsv"))
 		write("es.deflate", listOf("es.tsv"))
 		write("it.deflate", listOf("it.tsv"))
 		write("ko.deflate", listOf("ko.tsv", "ko_conj.tsv"))

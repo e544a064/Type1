@@ -165,7 +165,9 @@ table!(italian_trigram, "../data/context/it.tri.bin", TRIGRAM_MAGIC);
 
 pub fn for_language(id: &str) -> Option<&'static BigramModel> {
 	match id {
-		"en" => english(),
+		// American English shares the English context model until a separate
+		// model is mined from an American corpus.
+		"en" | "en-US" => english(),
 		"fr" => french(),
 		"es" => spanish(),
 		"it" => italian(),
@@ -175,7 +177,7 @@ pub fn for_language(id: &str) -> Option<&'static BigramModel> {
 
 pub fn trigram_for_language(id: &str) -> Option<&'static TrigramModel> {
 	match id {
-		"en" => english_trigram(),
+		"en" | "en-US" => english_trigram(),
 		"fr" => french_trigram(),
 		"es" => spanish_trigram(),
 		"it" => italian_trigram(),

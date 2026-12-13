@@ -3181,7 +3181,14 @@ fn calibration_features(
 	let rate = row.cost / row.span.max(1) as f32;
 	let top_score = calibration_finite(decision.top_score);
 	let second_score = calibration_finite(decision.second_score);
-	let language = [language == "en", language == "fr", language == "es", language == "it"];
+	// `en-US` shares the English slot until the model is retrained with a
+	// separate American language index.
+	let language = [
+		language == "en" || language == "en-US",
+		language == "fr",
+		language == "es",
+		language == "it",
+	];
 	let boundary = [
 		boundary == "start",
 		boundary == "space",
@@ -3334,7 +3341,7 @@ impl Corrector {
 		list: &mut Vec<Candidate>,
 	) -> Option<bool> {
 		let language = self.context_language?.id;
-		if !matches!(language, "en" | "fr" | "es" | "it") {
+		if !matches!(language, "en" | "en-US" | "fr" | "es" | "it") {
 			// The model was trained on the Latin fixtures; other languages
 			// keep the production decision unchanged.
 			return None;

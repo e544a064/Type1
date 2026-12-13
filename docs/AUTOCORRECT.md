@@ -883,6 +883,13 @@ mixed profile still gets a single consistent prior. Korean has no bigram model;
 its particle and spacing behaviour is left to the dictionary and morphology
 channels.
 
+English has two locale dictionaries: `en` (British) and `en-US` (American).
+Each is canonical for its variety: the British list contains `colour`, `centre`
+and `organise`, and the American list contains `color`, `center` and `organize`,
+so a valid spelling in one locale is corrected to the other locale's form.
+Both locales currently share the English bigram/trigram models and the English
+calibration slot until a separate American corpus and model are built.
+
 ## 8. Automatic correction
 
 ### 8.1 When correction may run
@@ -1401,7 +1408,9 @@ Clean held-out text moves from 286 to 298 false corrections (36.7 to 38.2 per
 10k tokens); known-word false corrections move from 52 to 67. So the change adds
 1,335 correct applies and removes 520 wrong ones, while adding 12 false
 corrections across 78,021 clean tokens. The remaining clean errors are mostly
-proper nouns and English spelling variants (`color → colour`).
+proper nouns and English spelling variants (`color → colour`). That measurement
+uses the British dictionary; an American (`en-US`) profile treats `color` as
+canonical and corrects the other direction instead.
 
 The accent-only guard is why the context-free baseline improved from the Phase 0
 numbers in §14.5 (438 → 286 false corrections). Letting the bigram decide
@@ -1662,7 +1671,7 @@ cargo run --release --no-default-features --features calibration \
 --example context_accuracy
 ```
 
-The full Rust suite passes (307 tests, including all 30 interaction tests).
+The full Rust suite passes (309 tests, including all 30 interaction tests).
 
 ## 15. Performance and memory
 
@@ -1687,7 +1696,7 @@ The correction path is bounded and allocation-conscious:
 - Known words pay one insertion scan: at most 26 × length folded dictionary
   lookups, capped to two candidates; the engine suggestion cache amortises it.
 
-The full Rust suite (307 tests, including all 30 interaction tests) passes, and
+The full Rust suite (309 tests, including all 30 interaction tests) passes, and
 `lintDebug` and `assembleDebug` build successfully with this change.
 
 ## 16. Future work

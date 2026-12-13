@@ -34,8 +34,9 @@ strip and release on the letter you want.
 - Profiles pair a layout with one or more languages. They are created in
   **Keyboard profiles** (main settings → Keyboard profiles; *Profils de clavier*
   in French): the layout comes from a dropdown and the languages are toggles
-  (Français, English (UK), Español, Italiano, 한국어). The list starts empty, and the
-  keyboard falls back to `AZERTY · Français` until a profile exists.
+  (Français, English (UK), English (US), Español, Italiano, 한국어). The list
+  starts empty, and the keyboard falls back to `AZERTY · Français` until a
+  profile exists.
 - Settings are split into a main page and five sub-pages, each with a sticky
   title and a test field:
   - **Setup** — enable Type1 and choose it as the current keyboard.
@@ -69,15 +70,17 @@ strip and release on the letter you want.
   Spanish, Italian or Korean indexes. Once built, an index stays loaded for the process
   lifetime.
 - Autocorrection at word boundaries from frequency-ranked dictionaries (all
-  typable Lexique 3.83 French forms, full wordfreq English, Spanish, Italian and Korean
-  lists), with a layout-aware touch model: neighbouring-key slips, transpositions,
-  missing accents (`ecole` → `école`, `manana` → `mañana`) and French elision
+  typable Lexique 3.83 French forms, full wordfreq British and American English,
+  Spanish, Italian and Korean lists), with a layout-aware touch model:
+  neighbouring-key slips, transpositions, missing accents (`ecole` → `école`,
+  `manana` → `mañana`) and French elision
   (`jai` → `j'ai`, `dy` → `d'y`, `uy` → `n'y`, `nh` → `n'y`,
   `hh` → `n'y`, `aujourdhui` → `aujourd'hui`, `taimx` → `t'aime`,
   `taipe` → `t'aime`).
-- British English autocorrection (`langauge` → `language`, `recieve` →
-  `receive`) with British spellings preferred (`colour`, `centre`, `organise`,
-  `favourite`, `behaviour`).
+- English autocorrection is locale-specific: the British profile prefers
+  `colour`, `centre`, `organise`, `favourite`, `behaviour`, while the American
+  profile prefers `color`, `center`, `organize`, `favorite`, `behavior`
+  (`langauge` → `language` and `recieve` → `receive` are common to both).
 - Spanish autocorrection from the full wordfreq Spanish list, including accents
   and ñ (`manana` → `mañana`, `nino` → `niño`, `espanol` → `español`).
 - Italian autocorrection from the full wordfreq Italian list, including accents
@@ -302,7 +305,8 @@ core/                     Rust crate (no Android dependency)
   src/action.rs           actions emitted to the platform (commit/delete/ime)
   src/ffi.rs              JNI surface (create/render/key/inputType/personalWords/layouts/languages/profile)
   data/fr.tsv             derived Lexique 3.83 list (all typable French forms)
-  data/en.tsv             derived wordfreq list (all single-token English forms)
+  data/en.tsv             derived wordfreq list (British English forms)
+  data/en_us.tsv          derived wordfreq list (American English forms)
   data/en_supplement.tsv  curated English contraction keys omitted by wordfreq
   data/es.tsv             derived wordfreq list (Spanish forms with accents)
   data/it.tsv             derived wordfreq list (Italian forms with accents)
@@ -361,8 +365,8 @@ app/                      Android app (Kotlin, no AndroidX needed)
   src/main/res/raw/license_*.txt  licence notices shown on the About page
 scripts/build-rust.ps1    cross-compile the core into jniLibs
 scripts/build-dictionary.ps1  regenerate core/data/fr.tsv from Lexique 3.83
-scripts/build-english-dictionary.py  regenerate core/data/en.tsv from wordfreq
-scripts/test-build-english-dictionary.py  check the -or/-our spelling table
+scripts/build-english-dictionary.py  regenerate core/data/en.tsv and en_us.tsv from wordfreq
+scripts/test-build-english-dictionary.py  check the -or/-our spelling table in both varieties
 scripts/build-spanish-dictionary.py  regenerate core/data/es.tsv from wordfreq
 scripts/build-italian-dictionary.py  regenerate core/data/it.tsv from wordfreq
 scripts/build-korean-dictionary.py  regenerate core/data/ko.tsv from wordfreq
@@ -400,21 +404,24 @@ false-positive rate. `scripts/build-dictionary.ps1` regenerates the list from
 an extracted `Lexique383.tsv`; `-MinFreq` can apply a frequency floor and
 `-Count` can cap the list.
 
-`core/data/en.tsv` is derived from [wordfreq](https://github.com/rspeer/wordfreq)
-(CC BY-SA 4.0). It keeps every single alphabetic token up to 31 characters with
-a positive wordfreq probability, including names, places, brands and modern
-terms such as `nike`, `covid` and `sncf`. Common American spellings are
-converted to British ones (`colour`, `centre`, `organise`, `favourite`) while
-words valid in both varieties (`meter`/`metre`, `program`/`programme`,
-`tire`/`tyre`) are kept. The `-or`/`-our` families use an explicit base and
-suffix table, so words such as `more`, `morning`, `doctor` and `error` are never
-rewritten. The pronoun `I` is kept capitalised. The resulting list has about
+`core/data/en.tsv` (British) and `core/data/en_us.tsv` (American) are derived
+from [wordfreq](https://github.com/rspeer/wordfreq) (CC BY-SA 4.0). They keep
+every single alphabetic token up to 31 characters with a positive wordfreq
+probability, including names, places, brands and modern terms such as `nike`,
+`covid` and `sncf`. The British list converts the common American spellings
+(`colour`, `centre`, `organise`, `favourite`); the American list mirrors that
+(`color`, `center`, `organize`, `favorite`) and drops British-only variants.
+Words valid in both varieties (`meter`/`metre`, `program`/`programme`,
+`tire`/`tyre`) are kept in both. The `-or`/`-our` families use an explicit base
+and suffix table, so words such as `more`, `morning`, `doctor` and `error` are
+never rewritten. The pronoun `I` is kept capitalised. Each list has about
 287,600 forms (3.6 MB). Scores use the same hundredths of
 `ln(frequency per million + 1)` scale as French.
 `scripts/export-wordfreq.py` exports the full package list (it requires the
 `wordfreq` Python package) and `scripts/build-english-dictionary.py` regenerates
-`en.tsv`; `scripts/test-build-english-dictionary.py` checks the spelling
-conversion table.
+`en.tsv` and, with `--variety us`, `en_us.tsv`;
+`scripts/test-build-english-dictionary.py` checks the spelling conversion table
+in both varieties.
 
 `core/data/es.tsv` is also derived from [wordfreq](https://github.com/rspeer/wordfreq)
 (CC BY-SA 4.0). It keeps every single Spanish token up to 31 characters made of
@@ -537,8 +544,9 @@ keyboard switcher.
 ### 3. Test without a device
 
 ```powershell
-# core logic: 307 tests, over 200,000 daily-life sentences across five
-# languages, 16,195 typo/contraction fixture rows, ~30,000 full interaction
+# core logic: 309 tests, over 200,000 daily-life sentences across five
+# languages (with separate British and American English), 16,195
+# typo/contraction fixture rows, ~30,000 full interaction
 # sessions, 1,836 exact contraction cases, 7,695 fuzzy contraction executions
 # and 1,488 single-letter checks
 cd core; cargo test
@@ -681,8 +689,9 @@ otherwise `assembleRelease` produces an unsigned APK.
 
 This snapshot was built and linted on Windows with:
 
-- Rust 1.101 (nightly), `cargo test`: 307 tests, 14 ignored slow/report layers,
-  over 200,000 daily-life sentences across the five supported languages, plus
+- Rust 1.101 (nightly), `cargo test`: 309 tests, 14 ignored slow/report layers,
+  over 200,000 daily-life sentences across five languages (with separate British
+  and American English), plus
   the 16,195 typo/contraction fixture rows, ~30,000 generated interaction
   sessions, 1,836 exact contraction cases, 7,695 fuzzy contraction executions
   and 1,488 single-letter checks.

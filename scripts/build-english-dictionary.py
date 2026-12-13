@@ -1,23 +1,27 @@
 #!/usr/bin/env python3
-"""Regenerate core/data/en.tsv from the full wordfreq English list (CC BY-SA 4.0).
+"""Regenerate the English dictionaries from the full wordfreq list (CC BY-SA 4.0).
 
 The full wordfreq list is exported by ``scripts/export-wordfreq.py``:
 
      python scripts/export-wordfreq.py path\\to\\wf.json
      python scripts/build-english-dictionary.py path\\to\\wf.json
 
-The list is converted to British spellings: common American variants are
-dropped in favour of their British form, while words that are valid in both
-varieties (meter/metre, program/programme, ...) are kept. The American -or
-families are handled by an explicit base/suffix table, never by a substring
-rule, so words such as more, morning, doctor and error are left alone.
+By default the list is converted to British spellings into
+``core/data/en.tsv``: common American variants are dropped in favour of their
+British form, while words that are valid in both varieties (meter/metre,
+program/programme, ...) are kept. ``--variety us`` mirrors the same rules to
+produce ``core/data/en_us.tsv``: British variants are dropped in favour of
+their American form, and the ``KEEP_BOTH`` concepts remain valid in both.
+The American -or families are handled by an explicit base/suffix table, never
+by a substring rule, so words such as more, morning, doctor and error are left
+alone.
 """
 
+import argparse
 import json
 import math
 import os
 import re
-import sys
 from pathlib import Path
 
 WORD_RE = re.compile(r"^[a-z]{1,31}$")
@@ -259,21 +263,27 @@ def load_frequencies(path: Path) -> dict[str, float]:
 	return freq
 
 
-def build(freq: dict[str, float]) -> dict[str, float]:
+def build(freq: dict[str, float], variety: str = "uk") -> dict[str, float]:
 	drop: set[str] = set()
 	boost: dict[str, float] = {}
 
 	def promote(american: str, british: str, *, add: bool = False) -> None:
-		if american not in freq:
+		if variety == "us":
+			keep, source = american, british
+		else:
+			keep, source = british, american
+		if source not in freq:
 			return
-		if british not in freq:
+		if keep not in freq:
 			if not add:
 				return
-			freq[british] = freq[american]
-		elif freq[british] < freq[american]:
-			freq[british] = freq[american]
+			freq[keep] = freq[source]
+		elif freq[keep] < freq[source]:
+			freq[keep] = freq[source]
+		# Keep both spellings for concepts the American form already covers in
+		# British English (meter/metre, program/programme, ...).
 		if american not in KEEP_BOTH:
-			drop.add(american)
+			drop.add(source)
 
 	for american, british in OR_BASES.items():
 		promote(american, british, add=True)
@@ -328,10 +338,6 @@ def write_dictionary(freq: dict[str, float], path: Path, count: int) -> int:
 
 
 def main() -> int:
-	if len(sys.argv) not in (1, 2, 3):
-		print("usage: build-english-dictionary.py [wordfreq.json] [count]", file=sys.stderr)
-		print("count 0 (the default) keeps every form", file=sys.stderr)
-		return 2
 	root = Path(__file__).resolve().parent.parent
 	default_source = (
 		Path(os.environ.get("TEMP", "."))
@@ -339,12 +345,21 @@ def main() -> int:
 		/ "wordfreq"
 		/ "wf.json"
 	)
-	source = Path(sys.argv[1]) if len(sys.argv) >= 2 else default_source
-	count = int(sys.argv[2]) if len(sys.argv) == 3 else DEFAULT_COUNT
-	freq = build(load_frequencies(source))
-	written = write_dictionary(freq, root / "core" / "data" / "en.tsv", count)
+	parser = argparse.ArgumentParser(description="Build the English dictionaries.")
+	parser.add_argument("source", nargs="?", default=str(default_source))
+	parser.add_argument("count", nargs="?", type=int, default=DEFAULT_COUNT)
+	parser.add_argument("--variety", choices=("uk", "us"), default="uk")
+	parser.add_argument("--output")
+	args = parser.parse_args()
+	output = (
+		Path(args.output)
+		if args.output
+		else root / "core" / "data" / ("en.tsv" if args.variety == "uk" else "en_us.tsv")
+	)
+	freq = build(load_frequencies(Path(args.source)), args.variety)
+	written = write_dictionary(freq, output, args.count)
 	print(f"entries: {written}")
-	print(f"size: {(root / 'core' / 'data' / 'en.tsv').stat().st_size} bytes")
+	print(f"size: {output.stat().st_size} bytes")
 	return 0
 
 

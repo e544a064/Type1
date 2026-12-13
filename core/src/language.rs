@@ -4,9 +4,9 @@
 //! and the correction rules that are specific to it.
 
 use crate::dictionary::{
-	Dictionary, ENGLISH as ENGLISH_DICTIONARY, FRENCH as FRENCH_DICTIONARY,
-	ITALIAN as ITALIAN_DICTIONARY, KOREAN as KOREAN_DICTIONARY,
-	SPANISH as SPANISH_DICTIONARY,
+	Dictionary, ENGLISH as ENGLISH_DICTIONARY, ENGLISH_US as ENGLISH_US_DICTIONARY,
+	FRENCH as FRENCH_DICTIONARY, ITALIAN as ITALIAN_DICTIONARY,
+	KOREAN as KOREAN_DICTIONARY, SPANISH as SPANISH_DICTIONARY,
 };
 use crate::json;
 use crate::script::Script;
@@ -113,6 +113,17 @@ pub static ENGLISH: Language = Language {
 	ambiguous_contractions: &["lets", "its"],
 };
 
+pub static ENGLISH_US: Language = Language {
+	id: "en-US",
+	label: "English (US)",
+	short: "EN",
+	dictionary: &ENGLISH_US_DICTIONARY,
+	script: Script::Latin,
+	elisions: None,
+	contractions: ENGLISH_CONTRACTIONS,
+	ambiguous_contractions: &["lets", "its"],
+};
+
 pub static SPANISH: Language = Language {
 	id: "es",
 	label: "Español",
@@ -147,7 +158,14 @@ pub static KOREAN: Language = Language {
 };
 
 /// Languages with a correction model today.
-pub static LANGUAGES: &[&Language] = &[&FRENCH, &ENGLISH, &SPANISH, &ITALIAN, &KOREAN];
+pub static LANGUAGES: &[&Language] = &[
+	&FRENCH,
+	&ENGLISH,
+	&ENGLISH_US,
+	&SPANISH,
+	&ITALIAN,
+	&KOREAN,
+];
 
 pub fn find(id: &str) -> Option<&'static Language> {
 	LANGUAGES.iter().copied().find(|language| language.id == id)
@@ -180,6 +198,8 @@ mod tests {
 		assert_eq!(english.short, "EN");
 		assert!(english.elisions.is_none());
 		assert!(english.dictionary.words().len() >= 15_000);
+		assert!(english.dictionary.exact("colour").is_some());
+		assert!(english.dictionary.exact("color").is_none());
 		assert!(
 			english
 			. contractions
@@ -193,6 +213,26 @@ mod tests {
 			. any(|&(typed, contraction)| typed == "its" && contraction == "it's")
 		);
 		assert!(english.ambiguous_contractions.contains(&"its"));
+	}
+
+	#[test]
+	fn american_english_is_available() {
+		let american = find("en-US").unwrap();
+		assert_eq!(american.label, "English (US)");
+		assert_eq!(american.short, "EN");
+		assert!(american.elisions.is_none());
+		assert!(american.dictionary.words().len() >= 15_000);
+		assert!(american.dictionary.exact("color").is_some());
+		assert!(american.dictionary.exact("colour").is_none());
+		assert!(american.dictionary.exact("favorite").is_some());
+		assert!(american.dictionary.exact("favourite").is_none());
+		assert!(
+			american
+			. contractions
+			. iter()
+			. any(|&(typed, contraction)| typed == "dont" && contraction == "don't")
+		);
+		assert!(american.ambiguous_contractions.contains(&"its"));
 	}
 
 	#[test]
@@ -230,11 +270,13 @@ mod tests {
 		assert_eq!(json[0]["label"], "Français");
 		assert_eq!(json[1]["id"], "en");
 		assert_eq!(json[1]["label"], "English (UK)");
-		assert_eq!(json[2]["id"], "es");
-		assert_eq!(json[2]["label"], "Español");
-		assert_eq!(json[3]["id"], "it");
-		assert_eq!(json[3]["label"], "Italiano");
-		assert_eq!(json[4]["id"], "ko");
-		assert_eq!(json[4]["label"], "한국어");
+		assert_eq!(json[2]["id"], "en-US");
+		assert_eq!(json[2]["label"], "English (US)");
+		assert_eq!(json[3]["id"], "es");
+		assert_eq!(json[3]["label"], "Español");
+		assert_eq!(json[4]["id"], "it");
+		assert_eq!(json[4]["label"], "Italiano");
+		assert_eq!(json[5]["id"], "ko");
+		assert_eq!(json[5]["label"], "한국어");
 	}
 }
