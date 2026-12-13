@@ -231,7 +231,7 @@ fn evaluate(
 
 fn main() {
 	for (language, layout, file, groups) in [
-		("en", "qwerty", "tests/data/en_daily_sentences.tsv", EN),
+		("en", "qwerty", "tests/data/en_uk_daily_sentences.tsv", EN),
 		("fr", "azerty", "tests/data/fr_daily_sentences.tsv", FR),
 		("es", "qwerty", "tests/data/es_daily_sentences.tsv", ES),
 		("it", "qwerty", "tests/data/it_daily_sentences.tsv", IT),

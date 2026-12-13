@@ -43,6 +43,12 @@ def main():
         f"pub const KEEP_FEATURES: usize = {keep_count};",
         f"pub const KEEP_THRESHOLD: f32 = {keep['threshold']:.8f};",
         f"pub const CANDIDATE_THRESHOLD: f32 = {ranker['threshold']:.8f};",
+        "pub const KEEP_THRESHOLD_BY_LANGUAGE: &[(&str, f32)] = &[",
+    ]
+    for language, value in sorted(model.get("keep_by_language", {}).items()):
+        output.append(f'\t("{language}", {value:.8f}),')
+    output += [
+        "];",
         f"pub const KEEP_INTERCEPT: f32 = {keep_intercept:.8f};",
         array("KEEP_MEAN", keep["mean"], keep_count),
         array("KEEP_SCALE", keep["scale"], keep_count),

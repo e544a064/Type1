@@ -377,8 +377,9 @@ scripts/build-korean-dictionary.py  regenerate core/data/ko.tsv from wordfreq
 scripts/build-korean-conjugations.py  generate core/data/ko_conj.tsv
 scripts/build-korean-dialogue-corpus.py  rebuild the Korean daily-life fixture
 scripts/build-daily-corpora.py  rebuild the English/Spanish/French/Italian fixtures
+scripts/build-english-locale-corpora.py  derive the British and American English fixtures
 scripts/build-context-models.py  rebuild the compact context bigram and trigram models
-scripts/test-build-context-models.py  check the American spelling normalization
+scripts/test-build-context-models.py  check the US/UK spelling normalization
 scripts/korean_sequences.tsv  ending sequences for the conjugation generator
 scripts/export-wordfreq.py  export the full English wordfreq list
 scripts/make-store-screenshots.py  compose the Fastlane screenshots from captures

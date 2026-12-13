@@ -47,7 +47,31 @@ def main() -> int:
 		assert actual == expected, f"{word}: expected {expected}, got {actual}"
 	assert module.american_token("favourite's") == "favorite's"
 	assert module.american_token("doctor's") == "doctor's"
-	print(f"context spelling normalization: {len(cases)} cases")
+	uk_cases = {
+		"color": "colour",
+		"favorite": "favourite",
+		"traveled": "travelled",
+		"canceled": "cancelled",
+		"realize": "realise",
+		"analyze": "analyse",
+		"center": "centre",
+		"organize": "organise",
+		"apologize": "apologise",
+		"defense": "defence",
+		"gray": "gray",
+		"program": "program",
+		"advertise": "advertise",
+		"promise": "promise",
+		"called": "called",
+	}
+	for word, expected in uk_cases.items():
+		actual = module.to_british(word)
+		assert actual == expected, f"{word}: expected {expected}, got {actual}"
+	assert module.british_token("favorite's") == "favourite's"
+	print(
+		f"context spelling normalization: {len(cases)} US, "
+		f"{len(uk_cases)} UK cases"
+	)
 	return 0
 
 

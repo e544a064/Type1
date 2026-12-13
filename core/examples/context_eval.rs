@@ -275,7 +275,7 @@ fn evaluate(language: &str, layout_id: &str, path: &str) -> Stats {
 
 fn main() {
 	for (language, layout_id, file) in [
-		("en", "qwerty", "tests/data/en_daily_sentences.tsv"),
+		("en", "qwerty", "tests/data/en_uk_daily_sentences.tsv"),
 		("fr", "azerty", "tests/data/fr_daily_sentences.tsv"),
 		("es", "qwerty", "tests/data/es_daily_sentences.tsv"),
 		("it", "qwerty", "tests/data/it_daily_sentences.tsv"),

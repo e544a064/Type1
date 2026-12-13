@@ -7,9 +7,10 @@ cases by `core/examples/context_mine.rs` get the first slots, then the most
 frequent corpus pairs fill the rest. Pairs are stored as 64-bit hashes plus
 8-bit quantised probabilities, so the binary contains no strings.
 
-American English (`en-US`) is built from the same English corpus and mined
-pairs with every token normalized to the canonical spellings in
-`core/data/en_us.tsv`. The British and other language models are unchanged.
+British and American English are built from their locale-matched daily-sentence
+fixtures (`en_uk_daily_sentences.tsv` and `en_us_daily_sentences.tsv`); the
+mined pairs are normalized to the matching spelling. The other language models
+are unchanged.
 
 The token stream keeps `, ; : ¿ ¡` as context tokens and resets at
 `. ! ? …`. Clause contexts are guaranteed a slot with their most frequent
@@ -52,7 +53,8 @@ TRIGRAM_PUNCTUATION_BUDGET = 20_000
 START = "<s>"
 
 LANGUAGES = {
-    "en": DATA / "en_daily_sentences.tsv",
+    "en": DATA / "en_uk_daily_sentences.tsv",
+    "en-US": DATA / "en_us_daily_sentences.tsv",
     "fr": DATA / "fr_daily_sentences.tsv",
     "es": DATA / "es_daily_sentences.tsv",
     "it": DATA / "it_daily_sentences.tsv",
@@ -84,6 +86,7 @@ def read_dictionary_words(path):
 
 BUILDER = load_builder()
 US_WORDS = read_dictionary_words(ROOT / "core/data/en_us.tsv")
+UK_WORDS = read_dictionary_words(ROOT / "core/data/en.tsv")
 
 # Exact British -> American pairs the dictionary builder knows about.
 UK_TO_US = {}
@@ -92,6 +95,16 @@ for _american, _british in BUILDER.CURATED:
 for _american, _british in BUILDER.OR_BASES.items():
     for _suffix in BUILDER.OR_SUFFIXES:
         UK_TO_US[_british + _suffix] = _american + _suffix
+
+# The mirror, American -> British.
+US_TO_UK = {}
+for _american, _british in BUILDER.CURATED:
+    US_TO_UK[_american] = _british
+for _american, _british in BUILDER.OR_BASES.items():
+    for _suffix in BUILDER.OR_SUFFIXES:
+        US_TO_UK[_american + _suffix] = _british + _suffix
+for _american, _british in BUILDER.DOUBLE_L:
+    US_TO_UK[_american] = _british
 
 IZE_ENDINGS = (
     ("isations", "izations"),
@@ -111,6 +124,24 @@ YZE_ENDINGS = (
 )
 ENCE_ENDINGS = (("ences", "enses"), ("ence", "ense"))
 L_ENDINGS = ("llings", "lling", "llers", "ller", "lled")
+
+ISE_ENDINGS = (
+    ("izations", "isations"),
+    ("ization", "isation"),
+    ("izing", "ising"),
+    ("ized", "ised"),
+    ("izers", "isers"),
+    ("izer", "iser"),
+    ("izes", "ises"),
+    ("ize", "ise"),
+)
+YSE_ENDINGS = (
+    ("yzing", "ysing"),
+    ("yzed", "ysed"),
+    ("yzes", "yses"),
+    ("yze", "yse"),
+)
+ENCE_UK_ENDINGS = (("enses", "ences"), ("ense", "ence"))
 
 
 @lru_cache(maxsize=None)
@@ -146,6 +177,38 @@ def american_token(token):
         return token
     base, apostrophe, rest = token.partition("'")
     return to_american(base) + apostrophe + rest
+
+
+@lru_cache(maxsize=None)
+def to_british(word):
+    """Map an American surface form to the British form the en list uses."""
+    if word in UK_WORDS:
+        return word
+    mapped = US_TO_UK.get(word)
+    if mapped is not None and mapped in UK_WORDS:
+        return mapped
+    candidates = []
+    for ending, replacement in ISE_ENDINGS:
+        if word.endswith(ending):
+            candidates.append(word[: -len(ending)] + replacement)
+    for ending, replacement in YSE_ENDINGS:
+        if word.endswith(ending):
+            candidates.append(word[: -len(ending)] + replacement)
+    if word.startswith(("defen", "offen", "preten")):
+        for ending, replacement in ENCE_UK_ENDINGS:
+            if word.endswith(ending):
+                candidates.append(word[: -len(ending)] + replacement)
+    for candidate in candidates:
+        if candidate in UK_WORDS:
+            return candidate
+    return word
+
+
+def british_token(token):
+    if not token.replace("'", "").isalpha():
+        return token
+    base, apostrophe, rest = token.partition("'")
+    return to_british(base) + apostrophe + rest
 
 
 def tokens(text, normalize=None):
@@ -447,12 +510,16 @@ def build_trigram(language, path, mined_language=None, normalize=None):
 
 def main():
     for language, path in LANGUAGES.items():
+        if language in ("en", "en-US"):
+            continue
         build(language, path)
         build_trigram(language, path)
-    # American English uses the same corpus and mined pairs, normalized to the
-    # canonical American spellings in en_us.tsv.
-    build("en-US", LANGUAGES["en"], "en", american_token)
-    build_trigram("en-US", LANGUAGES["en"], "en", american_token)
+    # English locales use their own canonical corpus; the mined pairs are
+    # converted to the matching spelling.
+    build("en", LANGUAGES["en"], "en", british_token)
+    build_trigram("en", LANGUAGES["en"], "en", british_token)
+    build("en-US", LANGUAGES["en-US"], "en", american_token)
+    build_trigram("en-US", LANGUAGES["en-US"], "en", american_token)
 
 
 if __name__ == "__main__":

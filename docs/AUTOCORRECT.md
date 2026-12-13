@@ -887,11 +887,11 @@ English has two locale dictionaries: `en` (British) and `en-US` (American).
 Each is canonical for its variety: the British list contains `colour`, `centre`
 and `organise`, and the American list contains `color`, `center` and `organize`,
 so a valid spelling in one locale is corrected to the other locale's form.
-Both locales ship their own bigram and trigram models: the American models are
-built from the same corpus and mined pairs with every token normalized to the
-American spellings in `en_us.tsv`. The calibration model also has a separate
-`en-US` language slot, retrained on both locales, so each variety gets its own
-keep prior.
+Each English locale is built from its locale-matched daily-sentence corpus
+(`en_uk_daily_sentences.tsv` / `en_us_daily_sentences.tsv`), and the mined
+pairs are converted to the matching spelling. The calibration model also has a
+separate `en-US` language slot and a per-language keep threshold, so each
+variety gets its own keep prior and operating point.
 
 The active locale follows the profile. Before a profile exists, the keyboard
 resolves the device language tag (`en-US` → `en-US`, any other `en-*` → `en`,
@@ -1308,10 +1308,10 @@ shipped models and the gated reranker:
 
 | Language | Evaluated | Baseline top-1/top-3 | Context top-1/top-3 | Improved | Regressed |
 |---|---:|---:|---:|---:|---:|
-| English | 2,921 | 2,501 / 2,883 | 2,542 / 2,883 | 41 | 0 |
-| French | 1,375 | 1,213 / 1,368 | 1,247 / 1,368 | 36 | 2 |
-| Spanish | 2,337 | 2,058 / 2,328 | 2,064 / 2,329 | 8 | 1 |
-| Italian | 706 | 610 / 706 | 615 / 706 | 6 | 1 |
+| English (UK) | 2,343 | 1,984 / 2,312 | 2,025 / 2,312 | 41 | 0 |
+| French | 1,191 | 1,037 / 1,184 | 1,071 / 1,184 | 36 | 2 |
+| Spanish | 1,615 | 1,363 / 1,607 | 1,369 / 1,608 | 8 | 1 |
+| Italian | 505 | 434 / 505 | 439 / 505 | 6 | 1 |
 
 The harness also reports a narrow auto-apply slice: only cases the baseline
 already applied. That slice is no longer the acceptance test because it ignores
@@ -1589,29 +1589,32 @@ missing, extra, accent, valid-word and elision. Cases where the intended word
 is absent from the candidate set are written with `intended_present = 0`; they
 are keep targets for the classifier and are excluded from the ranker.
 
-On the v5 dump (2,088,188 rows, 293,295 cases, 40 features, with both British
-and American English), with the 1% clean-false budget and no increase in wrong
-applies on validation:
+On the v6 dump (2,087,591 rows, 293,166 cases, 40 features, with locale-matched
+British and American corpora), with the 1% clean-false budget applied **per
+language** and no increase in wrong applies on validation:
 
 | Offline test split | Correct | Wrong | Applied | Missed | Clean false | Precision |
 |---|---:|---:|---:|---:|---:|---:|
-| Previous heuristic | 19,791 | 3,918 | 23,709 | 8,452 | 88 | 83.47% |
-| Two-stage model | **21,273** | **2,260** | 23,533 | 13,508 | 179 | **90.40%** |
+| Previous heuristic | 19,805 | 3,909 | 23,714 | 8,452 | 78 | 83.52% |
+| Two-stage model | **21,887** | **2,703** | 24,590 | 12,466 | 165 | **89.01%** |
 
-The chosen operating point is `keep_threshold = 0.20`,
-`candidate_threshold = 0.0`. The fifth language slot (`en-US`) lets the
-classifier learn a locale-specific keep prior: the American rows are mostly
-canonical US spellings, while the British rows see those spellings as unknown.
+The selection keeps a separate keep threshold per language: `en` and `en-US`
+at `0.40`, `it` at `0.20`, and `fr`/`es` at `0.15`, with
+`candidate_threshold = 0.0`. The English threshold is much more aggressive
+because the locale-matched corpora removed the US/UK spelling corrections that
+used to count as clean false; the classifier can spend that headroom on real
+errors. `T1_KEEP_THRESHOLD` still overrides every language for a sweep.
+
 This dump view is not the shipped decision: the integrated engine preserves
 every production apply and only lets the model add new ones, so the end-to-end
 result is below.
 
-The coefficients live in `core/src/calibration_model.rs`, generated from the
-trained JSON by `scripts/emit-calibration-model.py`. The default
-`calibration_apply` feature runs the model after the production candidate
-decision, only on the engine context path (`rerank_apply`) and only for the five
-languages the model was trained on. `T1_KEEP_THRESHOLD` and
-`T1_CANDIDATE_THRESHOLD` override the operating point for a sweep.
+The coefficients and the per-language threshold table live in
+`core/src/calibration_model.rs`, generated from the trained JSON by
+`scripts/emit-calibration-model.py`. The default `calibration_apply` feature
+runs the model after the production candidate decision, only on the engine
+context path (`rerank_apply`) and only for the five languages the model was
+trained on. `T1_CANDIDATE_THRESHOLD` overrides the ranker gate.
 
 ### 14.11 Integrated two-stage model
 
@@ -1631,39 +1634,36 @@ absent-intended cases:
 | Previous production | 65,122 | 13,430 | 78,552 | 82.90% | 238 (0.85%) |
 | v3 model (insertion rescue 0.50) | 70,459 | 14,404 | 84,863 | 83.03% | 274 (0.98%) |
 | v4 retrain (insertion rescue 0.35) | 70,912 | 14,431 | 85,343 | 83.09% | 278 (0.99%) |
-| v5 retrain with `en-US` (5 locales) | **89,395** | 18,092 | 107,487 | **83.17%** | 298 (0.82%) |
+| v5 retrain with `en-US` (5 locales) | 89,395 | 18,092 | 107,487 | 83.17% | 298 (0.82%) |
+| v6 locale corpora + per-language keep | **89,405** | **17,983** | 107,388 | **83.25%** | 258 (0.71%) |
 
-The first three rows cover the four original languages (28,014 clean tokens);
-the v5 row adds the American English locale (36,350 clean tokens), so its
-absolute totals are larger for that reason.
+The first three rows cover the four original languages with the mixed English
+corpus (28,014 clean tokens); the v5 row adds the American locale; the v6 row
+uses the locale-matched English corpora (36,348 clean tokens).
 
-Per English locale in the v5 run:
+Per English locale in the v6 run:
 
 | Locale | Correct | Wrong | Precision | Clean false |
 |---|---:|---:|---:|---:|
-| `en` (British) | 19,355 | 3,584 | 84.4% | 52 (0.62%) |
-| `en-US` (American) | 18,268 | 3,438 | 84.2% | 16 (0.19%) |
+| `en` (British) | 19,470 | 3,592 | 84.4% | 18 (0.22%) |
+| `en-US` (American) | 18,269 | 3,437 | 84.2% | 15 (0.18%) |
 
-Against the v4 model, the British locale gains **80 correct applies** for 33
-wrong ones with its clean false unchanged at 52. The American locale cuts clean
-false to 16, because the US dictionary treats `color`, `favorite` and `traveled`
-as canonical instead of correcting them. Its remaining examples are mostly
-genuine errors plus a few legitimate UK→US corrections (`recognised →
-recognized`) from the mixed clean corpus; locale-matched corpora in Phase E
-will separate those.
+The locale-matched corpora remove the US/UK spelling corrections that used to
+count as clean false: British clean false falls from 52 to 18, and American from
+16 to 15. The per-language thresholds then let British and American English run
+at `0.40` while French and Spanish stay at `0.15`.
 
-The effective operating point is `keep_threshold = 0.20`,
-`candidate_threshold = 0.0`. With the separate locale signal on the shared
-numeric features, the combined clean-false rate is 0.82% and the ranker gate is
-no longer needed on validation. `T1_CANDIDATE_THRESHOLD` overrides the operating
-point for a sweep. Per locale the clean-false rates are `en` 0.62%, `en-US`
-0.19%, `fr` 1.37%, `es` 1.32% and `it` 0.42%; French and Spanish were already
-above 1% before this change because the combined budget masked them, and they
-are a Phase E item.
+The combined clean rate is 0.71%. Per locale it is `en` 0.22%, `en-US` 0.18%,
+`fr` 1.36%, `es` 1.28% and `it` 0.42%. French and Spanish remain above the 1%
+guard because the production context path already produces most of those
+corrections: on the same test split the context-free French heuristic is at
+2.05% and Spanish at 1.06%, and the calibration model cannot remove a
+production apply. A production-level clean guard for those two languages is the
+next item rather than a calibration-threshold change.
 
 In the v4 measurement, the accent rescue raised accent correct applies from 511
-to 954 (+443) for three more wrong applies. The v5 retrain keeps the same gate,
-and the combined accent result is 988 correct / 61 wrong. It applies only a rare
+to 954 (+443) for three more wrong applies. The v6 retrain keeps the same gate,
+and the combined accent result is 989 correct / 61 wrong. It applies only a rare
 known typed word (frequency score below 6.7), only the production top candidate,
 only when the candidate adds an accent, only when the typed word is not
 context-listed, and only when the tier/rate/step guards pass.
@@ -1684,8 +1684,8 @@ even though the known-word promotion gate would keep it. The rescue never
 applies a contraction and still requires the close-contraction guard to pass.
 In the v4 sweep the safe threshold moved from 0.50 to 0.35: `0.35` gave 6,934
 missing correct applies and 278 clean false, while `0.40` reached 7,012 and
-crossed the budget at 282. The v5 retrain re-selected the operating point and
-keeps the same rescue. `T1_INSERTION_KEEP_MAX` overrides the 0.35 threshold.
+crossed the budget at 282. The v6 retrain re-selected the per-language operating points
+and keeps the same rescue. `T1_INSERTION_KEEP_MAX` overrides the 0.35 threshold.
 
 ```text
 # Production decision (model enabled by default):

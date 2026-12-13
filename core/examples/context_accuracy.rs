@@ -935,13 +935,13 @@ fn main() {
 		}
 	}
 	let mut cases: Vec<(&str, &str, &str)> = vec![
-		("en", "qwerty", "tests/data/en_daily_sentences.tsv"),
+		("en", "qwerty", "tests/data/en_uk_daily_sentences.tsv"),
 		("fr", "azerty", "tests/data/fr_daily_sentences.tsv"),
 		("es", "qwerty", "tests/data/es_daily_sentences.tsv"),
 		("it", "qwerty", "tests/data/it_daily_sentences.tsv"),
 	];
 	if include_en_us() {
-		cases.push(("en-US", "qwerty", "tests/data/en_daily_sentences.tsv"));
+		cases.push(("en-US", "qwerty", "tests/data/en_us_daily_sentences.tsv"));
 	}
 	for (language, layout, file) in cases {
 		evaluate(

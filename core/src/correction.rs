@@ -3291,21 +3291,25 @@ fn calibration_softmax(scores: &[f32]) -> Vec<f32> {
 #[cfg(feature = "calibration_apply")]
 struct CalibrationThresholds {
 	keep_threshold: f32,
+	keep_override: Option<f32>,
 	candidate: f32,
 	accent_keep_max: f32,
 	insertion_keep_max: f32,
 }
 
 #[cfg(feature = "calibration_apply")]
+fn keep_override() -> Option<f32> {
+	std::env::var("T1_KEEP_THRESHOLD")
+	. ok()
+	. and_then(|value| value.parse().ok())
+}
+
+#[cfg(feature = "calibration_apply")]
 fn calibration_thresholds() -> &'static CalibrationThresholds {
 	static THRESHOLDS: std::sync::OnceLock<CalibrationThresholds> = std::sync::OnceLock::new();
 	THRESHOLDS.get_or_init(|| CalibrationThresholds {
-		keep_threshold: (
-			std::env::var("T1_KEEP_THRESHOLD")
-			. ok()
-			. and_then(|value| value.parse().ok())
-			. unwrap_or(calibration_model::KEEP_THRESHOLD)
-		),
+		keep_threshold: keep_override().unwrap_or(calibration_model::KEEP_THRESHOLD),
+		keep_override: keep_override(),
 		candidate: (
 			std::env::var("T1_CANDIDATE_THRESHOLD")
 			. ok()
@@ -3325,6 +3329,21 @@ fn calibration_thresholds() -> &'static CalibrationThresholds {
 			. unwrap_or(INSERTION_KEEP_MAX)
 		),
 	})
+}
+
+/// The base keep threshold for a language. An explicit `T1_KEEP_THRESHOLD`
+/// wins for every language; otherwise the trained per-language value applies.
+#[cfg(feature = "calibration_apply")]
+fn keep_threshold_for(language: &str) -> f32 {
+	let thresholds = calibration_thresholds();
+	if let Some(value) = thresholds.keep_override {
+		return value;
+	}
+	calibration_model::KEEP_THRESHOLD_BY_LANGUAGE
+	. iter()
+	. find(|(id, _)| *id == language)
+	. map(|(_, value)| *value)
+	. unwrap_or(thresholds.keep_threshold)
 }
 
 #[cfg(feature = "calibration_apply")]
@@ -3396,7 +3415,7 @@ impl Corrector {
 		} else if insertion_top {
 			thresholds.insertion_keep_max
 		} else {
-			thresholds.keep_threshold
+			keep_threshold_for(language)
 		};
 		if keep_probability >= keep_limit {
 			return Some(false);

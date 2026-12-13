@@ -333,6 +333,7 @@ def main():
     case_order = list(cases.keys())
     split_of = np.asarray([case_meta[case][0] for case in case_order])
     class_of = np.asarray([case_meta[case][1] for case in case_order])
+    language_of = np.asarray([case_meta[case][2] for case in case_order])
     present_of = np.asarray([case_meta[case][4] for case in case_order], dtype=bool)
     is_clean = class_of == "clean"
 
@@ -413,13 +414,58 @@ def main():
             results.append((keep_threshold, candidate_threshold, v))
     clean_val = int(np.sum((split_of == "val") & is_clean))
     budget = max(1, int(round(clean_val * 0.01)))
+    validate = split_of == "val"
+    languages = sorted(set(language_of))
+    clean_val_langs = {
+        language: int(np.sum(validate & is_clean & (language_of == language)))
+        for language in languages
+    }
+    budget_langs = {
+        language: max(1, int(round(clean_val_langs[language] * 0.01)))
+        for language in languages
+    }
+
+    def clean_false_by_language(keep_threshold, candidate_threshold, mask):
+        applied = (keep_prob[mask] < keep_threshold) & (
+            top_prob[mask] >= candidate_threshold
+        )
+        clean = is_clean[mask]
+        langs = language_of[mask]
+        return {
+            language: int(np.sum(applied & clean & (langs == language)))
+            for language in languages
+        }
+
+    def within_language_budget(keep_threshold, candidate_threshold):
+        counts = clean_false_by_language(keep_threshold, candidate_threshold, validate)
+        return all(
+            counts[language] <= budget_langs[language] for language in languages
+        ), counts
+
     print(
-        f"val clean cases: {clean_val}, clean-false budget (1%): {budget}, "
-        f"baseline wrong: {baseline_val_wrong}"
+        f"val clean cases: {clean_val}, combined budget (1%): {budget}, "
+        f"per language: "
+        + ", ".join(
+            f"{language}={clean_val_langs[language]}/{budget_langs[language]}"
+            for language in languages
+        )
+        + f", baseline wrong: {baseline_val_wrong}"
     )
-    clean_feasible = [row for row in results if row[2][3] <= budget]
+    clean_feasible = [
+        row for row in results if within_language_budget(row[0], row[1])[0]
+    ]
     if not clean_feasible:
-        clean_feasible = results
+        # No point meets every locale's budget; take the smallest overshoot.
+        def excess(row):
+            _, counts = within_language_budget(row[0], row[1])
+            return sum(
+                max(0, counts[language] - budget_langs[language])
+                for language in languages
+            )
+
+        smallest = min(excess(row) for row in results)
+        clean_feasible = [row for row in results if excess(row) == smallest]
+        print("no point meets every locale budget; using the smallest overshoot")
     strict = [row for row in clean_feasible if row[2][1] <= baseline_val_wrong]
     if strict:
         chosen = max(strict, key=lambda row: row[2][0])
@@ -430,22 +476,98 @@ def main():
         f"chosen on val: keep_threshold={keep_threshold:.2f} "
         f"candidate_threshold={candidate_threshold:.2f}"
     )
+
+    baseline_wrong_by_language = {}
+    for language in languages:
+        language_mask = validate & (language_of == language)
+        language_cases = list(np.asarray(case_order)[language_mask])
+        _, wrong, _, _, _ = baseline_arrays(
+            data,
+            {case: cases[case] for case in language_cases},
+            language_cases,
+        )
+        baseline_wrong_by_language[language] = wrong
+
+    keep_by_language = {}
+    for language in languages:
+        language_mask = validate & (language_of == language)
+        error = ~is_clean[language_mask]
+        best = None
+        best_fallback = None
+        for keep_candidate in np.arange(0.05, 0.96, 0.05):
+            applied = (keep_prob[language_mask] < keep_candidate) & (
+                top_prob[language_mask] >= candidate_threshold
+            )
+            correct = int(
+                np.sum(applied & error & (top_label[language_mask] == 1))
+            )
+            wrong = int(
+                np.sum(applied & error & (top_label[language_mask] == 0))
+            )
+            clean_false = int(np.sum(applied & is_clean[language_mask]))
+            key = (correct, -wrong)
+            if (
+                clean_false <= budget_langs[language]
+                and wrong <= baseline_wrong_by_language[language]
+            ):
+                if best is None or key > best[0]:
+                    best = (key, float(keep_candidate))
+            fallback_key = (
+                -max(0, clean_false - budget_langs[language]),
+                correct,
+                -wrong,
+            )
+            if best_fallback is None or fallback_key > best_fallback[0]:
+                best_fallback = (fallback_key, float(keep_candidate))
+        keep_by_language[language] = (best or best_fallback)[1]
+
+    print(
+        "per-language keep thresholds: "
+        + ", ".join(
+            f"{language}={keep_by_language[language]:.2f}"
+            for language in languages
+        )
+    )
+
+    def applied_for(mask):
+        thresholds = np.asarray(
+            [keep_by_language[language] for language in language_of[mask]]
+        )
+        return (keep_prob[mask] < thresholds) & (
+            top_prob[mask] >= candidate_threshold
+        )
+
     for split in ["val", "test"]:
         mask = split_of == split
-        correct, wrong, applied, clean_false, missed = evaluate_grid(
-            keep_prob[mask],
-            top_prob[mask],
-            top_label[mask],
-            class_of[mask],
-            split_of[mask],
-            keep_threshold,
-            candidate_threshold,
-        )
-        precision = 100.0 * correct / applied if applied else 0.0
+        applied = applied_for(mask)
+        error = ~is_clean[mask]
+        correct = int(np.sum(applied & error & (top_label[mask] == 1)))
+        wrong = int(np.sum(applied & error & (top_label[mask] == 0)))
+        clean_false = int(np.sum(applied & is_clean[mask]))
+        missed = int(np.sum(~applied & error))
+        applied_count = correct + wrong
+        precision = 100.0 * correct / applied_count if applied_count else 0.0
         print(
-            f"{split} two-stage: correct={correct} wrong={wrong} applied={applied} "
-            f"missed={missed} clean_false={clean_false} precision={precision:.2f}%"
+            f"{split} two-stage: correct={correct} wrong={wrong} "
+            f"applied={applied_count} missed={missed} "
+            f"clean_false={clean_false} precision={precision:.2f}%"
         )
+        languages_here = language_of[mask]
+        per_language = {
+            language: int(
+                np.sum(applied & is_clean[mask] & (languages_here == language))
+            )
+            for language in languages
+        }
+        language_clean = {
+            language: int(np.sum(mask & is_clean & (language_of == language)))
+            for language in languages
+        }
+        rates = ", ".join(
+            f"{language} {per_language[language]}/{language_clean[language]}"
+            for language in languages
+        )
+        print(f"{split} clean by language: {rates}")
     print("test keep-threshold trade (candidate_threshold fixed):")
     test_mask = split_of == "test"
     print("keep_threshold\tcorrect\twrong\tapplied\tmissed\tclean_false\tprecision")
@@ -491,6 +613,7 @@ def main():
     )
     model = {
         "feature_names": names,
+        "keep_by_language": keep_by_language,
         "keep": {
             "mean": keep_mean.tolist(),
             "scale": keep_scale.tolist(),
