@@ -116,7 +116,7 @@ pub static ENGLISH: Language = Language {
 pub static ENGLISH_US: Language = Language {
 	id: "en-US",
 	label: "English (US)",
-	short: "EN",
+	short: "US",
 	dictionary: &ENGLISH_US_DICTIONARY,
 	script: Script::Latin,
 	elisions: None,
@@ -171,6 +171,28 @@ pub fn find(id: &str) -> Option<&'static Language> {
 	LANGUAGES.iter().copied().find(|language| language.id == id)
 }
 
+/// Resolve a system locale tag (`en_US`, `en-US`, `fr-FR`, ...) to a language.
+/// Any `en-US` tag selects American English; every other English region uses
+/// the British dictionary.
+pub fn for_locale(locale: &str) -> Option<&'static Language> {
+	let normalized = locale.replace('_', "-").to_ascii_lowercase();
+	let primary = normalized.split('-').next().unwrap_or("");
+	match primary {
+		"en" => {
+			if normalized == "en-us" || normalized.starts_with("en-us-") {
+				Some(&ENGLISH_US)
+			} else {
+				Some(&ENGLISH)
+			}
+		}
+		"fr" => Some(&FRENCH),
+		"es" => Some(&SPANISH),
+		"it" => Some(&ITALIAN),
+		"ko" => Some(&KOREAN),
+		_ => None,
+	}
+}
+
 pub fn catalog_json() -> String {
 	let mut out = String::from("[");
 	for (index, language) in LANGUAGES.iter().enumerate() {
@@ -219,7 +241,7 @@ mod tests {
 	fn american_english_is_available() {
 		let american = find("en-US").unwrap();
 		assert_eq!(american.label, "English (US)");
-		assert_eq!(american.short, "EN");
+		assert_eq!(american.short, "US");
 		assert!(american.elisions.is_none());
 		assert!(american.dictionary.words().len() >= 15_000);
 		assert!(american.dictionary.exact("color").is_some());
@@ -233,6 +255,22 @@ mod tests {
 			. any(|&(typed, contraction)| typed == "dont" && contraction == "don't")
 		);
 		assert!(american.ambiguous_contractions.contains(&"its"));
+	}
+
+	#[test]
+	fn locale_tags_select_the_matching_language() {
+		assert_eq!(for_locale("en-US").unwrap().id, "en-US");
+		assert_eq!(for_locale("en_US").unwrap().id, "en-US");
+		assert_eq!(for_locale("en-US-u-hc-h12").unwrap().id, "en-US");
+		assert_eq!(for_locale("en-GB").unwrap().id, "en");
+		assert_eq!(for_locale("en").unwrap().id, "en");
+		assert_eq!(for_locale("en-AU").unwrap().id, "en");
+		assert_eq!(for_locale("fr-FR").unwrap().id, "fr");
+		assert_eq!(for_locale("es_ES").unwrap().id, "es");
+		assert_eq!(for_locale("it_IT").unwrap().id, "it");
+		assert_eq!(for_locale("ko-KR").unwrap().id, "ko");
+		assert!(for_locale("de-DE").is_none());
+		assert!(for_locale("").is_none());
 	}
 
 	#[test]

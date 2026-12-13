@@ -52,3 +52,26 @@ data class KeyboardProfile(
 		}
 	}
 }
+
+/**
+ * Locale-derived layout and language ids, used to preselect or fall back to a
+ * profile before the user saves one.
+ */
+data class DefaultProfile(
+	val layoutId: String,
+	val languageIds: List<String>,
+) {
+	companion object {
+		fun parse(json: String?): DefaultProfile? {
+			if (json.isNullOrBlank()) return null
+			val item = JSONObject(json)
+			val layoutId = item.optString("layout")
+			val languageIds = item.stringList("languages")
+			return if (layoutId.isEmpty() || languageIds.isEmpty()) {
+				null
+			} else {
+				DefaultProfile(layoutId, languageIds)
+			}
+		}
+	}
+}

@@ -23,6 +23,7 @@ import android.view.inputmethod.InputConnection
 import fr.type1.keyboard.core.KeyboardController
 import fr.type1.keyboard.core.PersonalDictionary
 import fr.type1.keyboard.model.KeyAction
+import java.util.Locale
 import java.util.concurrent.Executors
 import kotlin.math.abs
 
@@ -181,7 +182,16 @@ class Type1Ime : InputMethodService(), KeyboardView.Listener {
 		val activeId = Prefs.activeProfileId(this)
 		val profile = profiles.firstOrNull { it.id == activeId } ?: profiles.firstOrNull()
 		if (profile == null) {
-			controller.setDefaultProfile()
+			// No saved profile: fall back to the device language instead of
+			// always starting in French.
+			val localeDefault = KeyboardController.defaultProfile(
+				Locale.getDefault().toLanguageTag(),
+			)
+			if (localeDefault == null ||
+				!controller.setProfile(localeDefault.layoutId, localeDefault.languageIds)
+			) {
+				controller.setDefaultProfile()
+			}
 		} else {
 			if (profile.id != activeId) {
 				Prefs.setActiveProfileId(this, profile.id)

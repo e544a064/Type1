@@ -15,6 +15,7 @@ import android.widget.Toast
 import fr.type1.keyboard.core.KeyboardController
 import fr.type1.keyboard.model.CatalogEntry
 import fr.type1.keyboard.model.KeyboardProfile
+import java.util.Locale
 
 /** Create, edit and select the user's keyboard profiles. */
 class ProfilesActivity : SettingsPageActivity() {
@@ -111,6 +112,9 @@ class ProfilesActivity : SettingsPageActivity() {
 
 	private fun showEditor(existing: KeyboardProfile?) {
 		if (layouts.isEmpty() || languages.isEmpty()) return
+		val localeDefault = KeyboardController.defaultProfile(
+			Locale.getDefault().toLanguageTag(),
+		)
 
 		val palette = ThemeManager.palette(this)
 		val container = LinearLayout(this)
@@ -129,7 +133,9 @@ class ProfilesActivity : SettingsPageActivity() {
 			setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
 		}
 		spinner.setSelection(
-			layouts.indexOfFirst { it.id == existing?.layoutId }.coerceAtLeast(0),
+			layouts.indexOfFirst {
+				it.id == (existing?.layoutId ?: localeDefault?.layoutId)
+			}.coerceAtLeast(0),
 			false,
 		)
 		container.addView(spinner)
@@ -144,6 +150,7 @@ class ProfilesActivity : SettingsPageActivity() {
 			toggle.text = language.label
 			toggle.applyPalette(palette)
 			toggle.isChecked = existing?.languageIds?.contains(language.id)
+				?: localeDefault?.languageIds?.contains(language.id)
 				?: (language.id == languages.first().id)
 			toggles[language.id] = toggle
 			container.addView(toggle)

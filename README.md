@@ -35,8 +35,11 @@ strip and release on the letter you want.
   **Keyboard profiles** (main settings → Keyboard profiles; *Profils de clavier*
   in French): the layout comes from a dropdown and the languages are toggles
   (Français, English (UK), English (US), Español, Italiano, 한국어). The list
-  starts empty, and the keyboard falls back to `AZERTY · Français` until a
-  profile exists.
+  starts empty, and until a profile exists the keyboard follows the device
+  language (`QWERTY · English (US)` on an `en-US` device, `AZERTY · Français`
+  on a French or unknown one). The new-profile dialog preselects the same
+  locale. The spacebar shows `EN` for British English and `US` for American;
+  a profile with both shows `EN-US`.
 - Settings are split into a main page and five sub-pages, each with a sticky
   title and a test field:
   - **Setup** — enable Type1 and choose it as the current keyboard.
@@ -549,7 +552,7 @@ keyboard switcher.
 ### 3. Test without a device
 
 ```powershell
-# core logic: 310 tests, over 200,000 daily-life sentences across five
+# core logic: 314 tests, over 200,000 daily-life sentences across five
 # languages (with separate British and American English), 16,195
 # typo/contraction fixture rows, ~30,000 full interaction
 # sessions, 1,836 exact contraction cases, 7,695 fuzzy contraction executions
@@ -694,7 +697,7 @@ otherwise `assembleRelease` produces an unsigned APK.
 
 This snapshot was built and linted on Windows with:
 
-- Rust 1.101 (nightly), `cargo test`: 310 tests, 14 ignored slow/report layers,
+- Rust 1.101 (nightly), `cargo test`: 314 tests, 14 ignored slow/report layers,
   over 200,000 daily-life sentences across five languages (with separate British
   and American English), plus
   the 16,195 typo/contraction fixture rows, ~30,000 generated interaction

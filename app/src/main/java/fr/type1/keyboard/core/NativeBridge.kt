@@ -48,6 +48,9 @@ internal object NativeBridge {
 
 	external fun nativeSetDefaultProfile(handle: Long)
 
+	/** JSON `{"layout": "...", "languages": [...]}` for a system locale tag. */
+	external fun nativeDefaultProfile(locale: String): String
+
 	/** JSON row model: keys, weights, page, shift state. */
 	external fun nativeRender(handle: Long): String
 

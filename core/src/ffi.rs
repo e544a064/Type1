@@ -295,6 +295,20 @@ pub extern "system" fn Java_fr_type1_keyboard_core_NativeBridge_nativeSetDefault
 	}));
 }
 
+/// Layout and language ids for a system locale tag, as JSON.
+#[no_mangle]
+pub extern "system" fn Java_fr_type1_keyboard_core_NativeBridge_nativeDefaultProfile(
+	mut env: JNIEnv<'_>,
+	_this: JObject<'_>,
+	locale: JString<'_>,
+) -> jstring {
+	let locale = match env.get_string(&locale) {
+		Ok(value) => value.to_string_lossy().into_owned(),
+		Err(_) => String::new(),
+	};
+	reply(&env, Profile::default_json(&locale))
+}
+
 #[no_mangle]
 pub extern "system" fn Java_fr_type1_keyboard_core_NativeBridge_nativeSpellSuggest(
 	mut env: JNIEnv<'_>,

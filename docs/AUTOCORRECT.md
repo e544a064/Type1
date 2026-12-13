@@ -893,6 +893,12 @@ American spellings in `en_us.tsv`. The calibration model also has a separate
 `en-US` language slot, retrained on both locales, so each variety gets its own
 keep prior.
 
+The active locale follows the profile. Before a profile exists, the keyboard
+resolves the device language tag (`en-US` → `en-US`, any other `en-*` → `en`,
+`fr*`, `es*`, `it*`, `ko*` → the matching language) and falls back to French
+for an unknown language. The spacebar shows `EN` for British English and `US`
+for American, so a profile with both reads `EN-US`.
+
 ## 8. Automatic correction
 
 ### 8.1 When correction may run
@@ -1696,7 +1702,7 @@ cargo run --release --no-default-features --features calibration \
 --example context_accuracy
 ```
 
-The full Rust suite passes (310 tests, including all 30 interaction tests).
+The full Rust suite passes (314 tests, including all 30 interaction tests).
 
 ## 15. Performance and memory
 
@@ -1721,7 +1727,7 @@ The correction path is bounded and allocation-conscious:
 - Known words pay one insertion scan: at most 26 × length folded dictionary
   lookups, capped to two candidates; the engine suggestion cache amortises it.
 
-The full Rust suite (310 tests, including all 30 interaction tests) passes, and
+The full Rust suite (314 tests, including all 30 interaction tests) passes, and
 `lintDebug` and `assembleDebug` build successfully with this change.
 
 ## 16. Future work

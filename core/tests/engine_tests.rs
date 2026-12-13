@@ -190,6 +190,17 @@ fn spacebar_shows_the_active_language_codes() {
 }
 
 #[test]
+fn spacebar_distinguishes_the_english_locales() {
+	let mut engine = plain();
+	assert!(engine.set_profile_ids("qwerty", &["en"]));
+	assert_eq!(space_label(&mut engine), "EN");
+	assert!(engine.set_profile_ids("qwerty", &["en-US"]));
+	assert_eq!(space_label(&mut engine), "US");
+	assert!(engine.set_profile_ids("qwerty", &["en", "en-US"]));
+	assert_eq!(space_label(&mut engine), "EN-US");
+}
+
+#[test]
 fn single_letter_suggestions_put_french_words_before_neighbours() {
 	let mut engine = plain();
 	assert!(engine.set_profile_ids("azerty", &["fr"]));

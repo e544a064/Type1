@@ -3,6 +3,7 @@ package fr.type1.keyboard.core
 import android.text.InputType
 import android.view.inputmethod.EditorInfo
 import fr.type1.keyboard.model.CatalogEntry
+import fr.type1.keyboard.model.DefaultProfile
 import fr.type1.keyboard.model.KeyAction
 import fr.type1.keyboard.model.RowModel
 
@@ -87,5 +88,9 @@ class KeyboardController {
 		fun layouts(): List<CatalogEntry> = CatalogEntry.parseList(NativeBridge.nativeLayouts())
 
 		fun languages(): List<CatalogEntry> = CatalogEntry.parseList(NativeBridge.nativeLanguages())
+
+		/** Layout and language ids for a system locale tag, or null when unknown. */
+		fun defaultProfile(locale: String): DefaultProfile? =
+			DefaultProfile.parse(NativeBridge.nativeDefaultProfile(locale))
 	}
 }

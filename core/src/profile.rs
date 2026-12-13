@@ -6,9 +6,11 @@
 use std::sync::OnceLock;
 
 use crate::correction::{Corrector, SuggestContext, Suggestion};
+use crate::json;
 use crate::language::{self, Language};
 use crate::layout::{self, Layout};
 use crate::personal::PersonalLexicon;
+use crate::script::Script;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SpacingRules {
 	French,
@@ -74,6 +76,35 @@ impl Profile {
 
 	pub fn default_profile() -> Self {
 		Self::new(&layout::AZERTY, vec![&language::FRENCH])
+	}
+
+	/// Default profile for a system locale tag, falling back to French AZERTY.
+	pub fn default_for_locale(locale: &str) -> Self {
+		let language = language::for_locale(locale).unwrap_or(&language::FRENCH);
+		let layout = if language.script == Script::Hangul {
+			&layout::SEBEOLSIK
+		} else if language.id == "fr" {
+			&layout::AZERTY
+		} else {
+			&layout::QWERTY
+		};
+		Self::new(layout, vec![language])
+	}
+
+	/// Layout and language ids for the locale default, as JSON.
+	pub fn default_json(locale: &str) -> String {
+		let profile = Self::default_for_locale(locale);
+		let mut out = String::from("{\"layout\":");
+		json::string_into(&mut out, profile.layout.id);
+		out.push_str(",\"languages\":[");
+		for (index, language) in profile.languages.iter().enumerate() {
+			if index > 0 {
+				out.push(',');
+			}
+			json::string_into(&mut out, language.id);
+		}
+		out.push_str("]}");
+		out
 	}
 
 	pub fn same_as(&self, other: &Profile) -> bool {
@@ -234,6 +265,38 @@ mod tests {
 		assert!(Profile::from_ids("missing", &["fr"]).is_none());
 		assert!(Profile::from_ids("azerty", &["missing"]).is_none());
 		assert!(Profile::from_ids("azerty", &[]).is_none());
+	}
+
+	#[test]
+	fn default_profile_follows_the_locale() {
+		let us = Profile::default_for_locale("en-US");
+		assert_eq!(us.layout.id, "qwerty");
+		assert_eq!(us.languages[0].id, "en-US");
+		let uk = Profile::default_for_locale("en_GB");
+		assert_eq!(uk.layout.id, "qwerty");
+		assert_eq!(uk.languages[0].id, "en");
+		let french = Profile::default_for_locale("fr-FR");
+		assert_eq!(french.layout.id, "azerty");
+		assert_eq!(french.spacing, SpacingRules::French);
+		let korean = Profile::default_for_locale("ko-KR");
+		assert_eq!(korean.layout.id, "sebeolsik");
+		let unknown = Profile::default_for_locale("de-DE");
+		assert_eq!(unknown.layout.id, "azerty");
+		assert_eq!(unknown.languages[0].id, "fr");
+	}
+
+	#[test]
+	fn locale_default_json_carries_the_ids() {
+		let json: serde_json::Value = serde_json::from_str(
+			&Profile::default_json("en_US")
+		).unwrap();
+		assert_eq!(json["layout"], "qwerty");
+		assert_eq!(json["languages"][0], "en-US");
+		let unknown: serde_json::Value = serde_json::from_str(
+			&Profile::default_json("de-DE")
+		).unwrap();
+		assert_eq!(unknown["layout"], "azerty");
+		assert_eq!(unknown["languages"][0], "fr");
 	}
 
 	#[test]
