@@ -1602,12 +1602,12 @@ absent-intended cases:
 | Test split | Correct | Wrong | Applied | Precision | Clean false |
 |---|---:|---:|---:|---:|---:|
 | Previous production | 65,122 | 13,430 | 78,552 | 82.90% | 238 (0.85%) |
-| Two-stage model | **70,060** | 14,392 | 84,452 | 82.96% | 273 (0.97%) |
+| Two-stage model | **70,459** | 14,404 | 84,863 | **83.03%** | 274 (0.98%) |
 
-This adds **4,938 correct applies** and 962 wrong applies; precision moves from
-82.90% to 82.96% and the clean-false guard stays under 1%. Every error class
+This adds **5,337 correct applies** and 974 wrong applies; precision moves from
+82.90% to 83.03% and the clean-false guard stays under 1%. Every error class
 gains correct applies; the largest gains are adjacent (+1,970), missing
-(+1,576), accent (+422), transpose (+336), extra (+329) and double (+285). With
+(+1,975), accent (+422), transpose (+336), extra (+329) and double (+285). With
 `candidate_threshold = 0.0`, the keep classifier is the gate and the ranker
 chooses among candidates.
 
@@ -1624,8 +1624,15 @@ forms such as `te`, `sue` and `lik` never reached `the`, `sure` and `like`.
 The channel scans one-character insertions against the dictionary, adds at most
 two candidates with a `2.0` penalty, and skips tokens that are near a
 contraction key. Missing-class `present` rises from 34.4% to 57.4%, correct
-applies from 4,935 to 6,189 (+1,254), and wrong applies fall from 3,210 to 3,036
-(−174); clean false rises by only three tokens.
+applies from 4,935 to 6,588 (+1,653), and wrong applies fall from 3,210 to 3,047
+(−163); clean false rises by only four tokens.
+
+The insertion rescue adds the final recall. When the production top is a known
+insertion and the keep classifier gives it `P_keep < 0.50`, the model applies it
+even though the known-word promotion gate would keep it. The rescue never
+applies a contraction and still requires the close-contraction guard to pass.
+It adds 399 correct applies for 11 wrong and one clean false.
+`T1_INSERTION_KEEP_MAX` overrides the 0.50 threshold.
 
 ```text
 # Production decision (model enabled by default):

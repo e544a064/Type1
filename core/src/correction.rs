@@ -97,6 +97,11 @@ const INSERTION_CANDIDATE_CAP: usize = 2;
 /// Known-word insertions are suggestions first; keep them below strong
 /// contraction and neighbour hypotheses.
 const INSERTION_PENALTY: f32 = 2.0;
+/// Cost of a known-word insertion: one insertion, the length change, and the
+/// insertion priority penalty.
+const INSERTION_COST: f32 = 1.0 + LENGTH_PENALTY + INSERTION_PENALTY;
+/// The model may rescue a known-word insertion top below this keep probability.
+const INSERTION_KEEP_MAX: f32 = 0.50;
 /// A substituted letter must be this close to count as a neighbouring key.
 const NEIGHBOUR_COST: f32 = 1.5;
 /// A second ring around the intended key, used when nothing closer exists.
@@ -1673,7 +1678,7 @@ impl Corrector {
 				Candidate::from_word(
 					word,
 					word_tier(word, 2),
-					distance.cost + LENGTH_PENALTY + INSERTION_PENALTY,
+					INSERTION_COST,
 					typed_units.len().max(word.folded.len()) as u32,
 					distance.max_step,
 				),
@@ -3281,6 +3286,7 @@ struct CalibrationThresholds {
 	keep_threshold: f32,
 	candidate: f32,
 	accent_keep_max: f32,
+	insertion_keep_max: f32,
 }
 
 #[cfg(feature = "calibration_apply")]
@@ -3304,6 +3310,12 @@ fn calibration_thresholds() -> &'static CalibrationThresholds {
 			. ok()
 			. and_then(|value| value.parse().ok())
 			. unwrap_or(ACCENT_KEEP_MAX)
+		),
+		insertion_keep_max: (
+			std::env::var("T1_INSERTION_KEEP_MAX")
+			. ok()
+			. and_then(|value| value.parse().ok())
+			. unwrap_or(INSERTION_KEEP_MAX)
 		),
 	})
 }
@@ -3362,8 +3374,20 @@ impl Corrector {
 			&& typed_rare
 			&& keep_probability < thresholds.accent_keep_max
 		);
+		let insertion_top = top.is_some_and(|row| {
+			row.typed_known
+			&& row.tier == 2
+			&& row.candidate_len == row.typed_len + 1
+			&& (row.cost - INSERTION_COST).abs() <= 0.01
+		});
+		let insertion_rescue = (
+			insertion_top
+			&& keep_probability < thresholds.insertion_keep_max
+		);
 		let keep_limit = if accent_top {
 			thresholds.accent_keep_max
+		} else if insertion_top {
+			thresholds.insertion_keep_max
 		} else {
 			thresholds.keep_threshold
 		};
@@ -3408,6 +3432,10 @@ impl Corrector {
 			// The accent rescue only applies the production top candidate.
 			return Some(false);
 		}
+		if insertion_top && best != 0 {
+			// The insertion rescue only applies the production top candidate.
+			return Some(false);
+		}
 		let chosen = candidates[best];
 		if chosen.tier >= 3 {
 			// Last-resort candidates are offered but never auto-applied.
@@ -3427,7 +3455,7 @@ impl Corrector {
 			return Some(false);
 		}
 		let is_known = self.is_known(lower);
-		if is_known && !accent_only(&chosen.candidate, lower) {
+		if is_known && !accent_only(&chosen.candidate, lower) && !insertion_rescue {
 			// A valid typed word is only replaced when the context strongly
 			// supports the alternative and does not already support the typed
 			// word. This mirrors the production real-word promotion gate.
@@ -3476,6 +3504,10 @@ impl Corrector {
 		}
 		let contraction_surfaces = self.contraction_surfaces();
 		let chosen_is_contraction = contraction_surfaces.contains(&chosen.candidate.to_lowercase());
+		if insertion_rescue && chosen_is_contraction {
+			// The insertion rescue never applies a contraction.
+			return Some(false);
+		}
 		let contractions: Vec<&Candidate> = (
 			list
 			. iter()
@@ -3490,7 +3522,11 @@ impl Corrector {
 			&& chosen.score - candidate.score < CONTRACTION_APPLY_MARGIN
 		});
 		if !chosen_is_contraction {
-			if !contractions.is_empty() {
+			if insertion_rescue {
+				if close {
+					return Some(false);
+				}
+			} else if !contractions.is_empty() {
 				// Any contraction on offer makes a bare-word replacement unsafe.
 				return Some(false);
 			}
