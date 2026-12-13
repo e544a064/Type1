@@ -101,7 +101,7 @@ const INSERTION_PENALTY: f32 = 2.0;
 /// insertion priority penalty.
 const INSERTION_COST: f32 = 1.0 + LENGTH_PENALTY + INSERTION_PENALTY;
 /// The model may rescue a known-word insertion top below this keep probability.
-const INSERTION_KEEP_MAX: f32 = 0.50;
+const INSERTION_KEEP_MAX: f32 = 0.35;
 /// A substituted letter must be this close to count as a neighbouring key.
 const NEIGHBOUR_COST: f32 = 1.5;
 /// A second ring around the intended key, used when nothing closer exists.

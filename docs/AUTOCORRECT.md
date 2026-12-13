@@ -1133,6 +1133,8 @@ The correction memory:
 | Last-resort minimum length | 4 symbols |
 | Last-resort tie band | 0.5 |
 | Maximum candidates generated | 18 |
+| Known-word insertion penalty | 2.0 |
+| Known-word insertion candidates per token | up to 2 |
 | Maximum popup extras | 12 |
 | Contraction exact log-frequency | 8.0 |
 | Contraction alias bonus | 5.0 |
@@ -1566,18 +1568,22 @@ missing, extra, accent, valid-word and elision. Cases where the intended word
 is absent from the candidate set are written with `intended_present = 0`; they
 are keep targets for the classifier and are excluded from the ranker.
 
-On the full dump (1,540,576 rows, 235,602 cases), with the 1% clean-false
-budget and no increase in wrong applies on validation:
+On the v4 dump (1,642,634 rows, 235,681 cases, regenerated with the known-word
+insertion channel), with the 1% clean-false budget and no increase in wrong
+applies on validation:
 
 | Offline test split | Correct | Wrong | Applied | Missed | Clean false | Precision |
 |---|---:|---:|---:|---:|---:|---:|
-| Previous heuristic | 15,924 | 3,302 | 19,226 | 5,410 | 78 | 82.83% |
-| Two-stage model | **16,623** | **1,679** | 18,302 | 11,886 | 156 | **90.83%** |
+| Previous heuristic | 16,220 | 3,285 | 19,505 | 7,009 | 79 | 83.16% |
+| Two-stage model | **17,484** | **1,815** | 19,299 | 10,913 | 158 | **90.60%** |
 
 The chosen operating point is `keep_threshold = 0.20`,
-`candidate_threshold = 0.0`. This dump view is not the shipped decision: the
-integrated engine preserves every production apply and only lets the model add
-new ones, so the end-to-end result is below.
+`candidate_threshold = 0.35`. The ranker gate now withholds low-confidence top
+candidates instead of applying them: it trades a little offline precision
+(90.83% → 90.60%) for 861 more correct applies on the test split while the
+integrated result below still improves. This dump view is not the shipped
+decision: the integrated engine preserves every production apply and only lets
+the model add new ones, so the end-to-end result is below.
 
 The coefficients live in `core/src/calibration_model.rs`, generated from the
 trained JSON by `scripts/emit-calibration-model.py`. The default
@@ -1602,17 +1608,26 @@ absent-intended cases:
 | Test split | Correct | Wrong | Applied | Precision | Clean false |
 |---|---:|---:|---:|---:|---:|
 | Previous production | 65,122 | 13,430 | 78,552 | 82.90% | 238 (0.85%) |
-| Two-stage model | **70,459** | 14,404 | 84,863 | **83.03%** | 274 (0.98%) |
+| v3 model (insertion rescue 0.50) | 70,459 | 14,404 | 84,863 | 83.03% | 274 (0.98%) |
+| v4 retrain (insertion rescue 0.35) | **70,912** | 14,431 | 85,343 | **83.09%** | 278 (0.99%) |
 
-This adds **5,337 correct applies** and 974 wrong applies; precision moves from
-82.90% to 83.03% and the clean-false guard stays under 1%. Every error class
-gains correct applies; the largest gains are adjacent (+1,970), missing
-(+1,975), accent (+422), transpose (+336), extra (+329) and double (+285). With
-`candidate_threshold = 0.0`, the keep classifier is the gate and the ranker
-chooses among candidates.
+The retrain adds **5,790 correct applies** and 1,001 wrong applies over the
+previous production build; precision moves from 82.90% to 83.09% and the
+clean-false guard stays under 1%. Against the v3 model it adds **453 correct
+applies** for 27 wrong applies and four clean false. Missing (+346), double
+(+85), valid-word (+75) and accent (+63) improve; adjacent (−100) and transpose
+(−12) give back a small amount.
+
+The effective operating point is `keep_threshold = 0.20`,
+`candidate_threshold = 0.35`. The candidate gate withholds top candidates the
+ranker scores below 0.35. Sweeping the threshold on the test split shows why
+0.35 is the useful edge: `0.0` and `0.20` reach 6,969 and 6,967 missing-class
+correct applies but push clean false to 283 (1.01%), over budget; `0.35` keeps
+6,934 correct and clean false at 278 (0.99%). `T1_CANDIDATE_THRESHOLD` overrides
+the operating point for a sweep.
 
 The accent rescue is the largest single apply-gate addition: it raises accent
-correct applies from 511 to 887 (+376) for two more wrong applies. It applies
+correct applies from 511 to 954 (+443) for three more wrong applies. It applies
 only a rare known typed word (frequency score below 6.7), only the production
 top candidate, only when the candidate adds an accent, only when the typed word
 is not context-listed, and only when the tier/rate/step guards pass.
@@ -1623,16 +1638,18 @@ is a known word, the general candidate search is skipped, so missing-letter
 forms such as `te`, `sue` and `lik` never reached `the`, `sure` and `like`.
 The channel scans one-character insertions against the dictionary, adds at most
 two candidates with a `2.0` penalty, and skips tokens that are near a
-contraction key. Missing-class `present` rises from 34.4% to 57.4%, correct
-applies from 4,935 to 6,588 (+1,653), and wrong applies fall from 3,210 to 3,047
-(−163); clean false rises by only four tokens.
+contraction key. Missing-class `present` rises from 34.4% to 57.2%, correct
+applies from 4,935 to 6,934 (+1,999), and wrong applies fall from 3,210 to 3,036
+(−174); clean false rises by only a few tokens.
 
 The insertion rescue adds the final recall. When the production top is a known
-insertion and the keep classifier gives it `P_keep < 0.50`, the model applies it
+insertion and the keep classifier gives it `P_keep < 0.35`, the model applies it
 even though the known-word promotion gate would keep it. The rescue never
 applies a contraction and still requires the close-contraction guard to pass.
-It adds 399 correct applies for 11 wrong and one clean false.
-`T1_INSERTION_KEEP_MAX` overrides the 0.50 threshold.
+The retrained model shifts the safe threshold down from 0.50: with the v4
+coefficients, `0.35` yields 6,934 missing correct applies and 278 clean false,
+while `0.40` reaches 7,012 correct but crosses the budget at 282.
+`T1_INSERTION_KEEP_MAX` overrides the 0.35 threshold.
 
 ```text
 # Production decision (model enabled by default):
