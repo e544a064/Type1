@@ -107,6 +107,27 @@ def main() -> int:
 		words.add(british)
 	# Keep-both families must retain the American form while adding British.
 	words.update({"rigor", "rigour", "rigors", "rigours"})
+	# The double-l rule must not drop distinct single-l words in either variety.
+	words.update(
+		{
+			"ruling",
+			"rulling",
+			"filed",
+			"filled",
+			"paler",
+			"paller",
+			"piled",
+			"pilled",
+			"tiled",
+			"tilled",
+			"appealing",
+			"appealling",
+			"traveled",
+			"travelled",
+			"canceled",
+			"cancelled",
+		}
+	)
 	# These names/rare words used to shadow the common words under the old
 	# substring rewrite; they must not be able to drop more/morning/horse/etc.
 	words.update({"moure", "mourning", "hourse", "bourn", "fourm", "soure", "lourd"})
@@ -141,6 +162,12 @@ def main() -> int:
 	assert "form" in result
 	assert "sore" in result
 	assert "lord" in result
+
+	# Distinct single-l words must survive the curated double-l pass.
+	for word in ("ruling", "filed", "paler", "piled", "tiled", "appealing"):
+		assert word in result, f"{word} was dropped from the UK build"
+	assert "travelled" in result and "traveled" not in result
+	assert "cancelled" in result and "canceled" not in result
 
 	# The American build mirrors the same rules: American forms survive,
 	# British-only forms are dropped, and keep-both concepts stay in both.

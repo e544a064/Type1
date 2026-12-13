@@ -329,12 +329,6 @@ def build(freq: dict[str, float], variety: str = "uk") -> dict[str, float]:
 				promote(word, stem + suffix.replace("z", "s"), choose_frequent=True)
 		if re.match(r"^(defen|offen|preten)se(s)?$", word):
 			promote(word, word[:-2] + "ce", choose_frequent=True)
-		if variety == "uk":
-			for suffix in L_SUFFIXES:
-				if word.endswith(suffix):
-					stem = word[: -len(suffix)]
-					if len(stem) >= 3 and stem.endswith("l") and not stem.endswith("ll"):
-						promote(word, stem + "l" + suffix)
 
 	for word in drop:
 		freq.pop(word, None)
@@ -345,11 +339,10 @@ def build(freq: dict[str, float], variety: str = "uk") -> dict[str, float]:
 	drop.clear()
 	for american, british in CURATED:
 		promote(american, british, add=True)
-	if variety == "us":
-		# The American list drops the British double-l forms only for the
-		# curated verbs; everything else keeps both spellings.
-		for american, british in DOUBLE_L:
-			promote(american, british, add=True)
+	# The curated double-l verbs keep the British form in the UK list and the
+	# American form in the US list; every other pair keeps both spellings.
+	for american, british in DOUBLE_L:
+		promote(american, british, add=True)
 	for word in drop:
 		freq.pop(word, None)
 	return freq

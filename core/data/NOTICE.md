@@ -28,9 +28,10 @@
   valid in both varieties (`meter`/`metre`, `program`/`programme`,
   `tire`/`tyre`) are kept. American `-or` forms are converted through an
   explicit base and suffix table rather than a substring rule, so words such as
-  `more`, `morning`, `doctor` and `error` are not rewritten. The pronoun `I` is
-  kept capitalised. Each line is
-  `word<TAB>ln(frequency per million + 1) × 100<TAB>0`.
+  `more`, `morning`, `doctor` and `error` are not rewritten. Double-l verbs are
+  likewise a curated stem list, so distinct words such as `filed`/`filled` and
+  `ruling`/`rulling` are not paired. The pronoun `I` is kept capitalised. Each
+  line is `word<TAB>ln(frequency per million + 1) × 100<TAB>0`.
 - This derived data is distributed with the GPL-3.0 application under the same
   CC BY-SA 4.0 terms for the data itself.
 
@@ -44,7 +45,8 @@
 - Derivation: the same pipeline as `en.tsv` mirrored to American spellings
   (`color`, `center`, `organize`, `favorite`); British-only variants are
   dropped, while `KEEP_BOTH` concepts (`meter`/`metre`,
-  `program`/`programme`, `tire`/`tyre`) stay valid in both. Each line is
+  `program`/`programme`, `tire`/`tyre`) stay valid in both. Double-l verbs use
+  the same curated stem list. Each line is
   `word<TAB>ln(frequency per million + 1) × 100<TAB>0`.
 - This derived data is distributed with the GPL-3.0 application under the same
   CC BY-SA 4.0 terms for the data itself.

@@ -416,9 +416,12 @@ probability, including names, places, brands and modern terms such as `nike`,
 Words valid in both varieties (`meter`/`metre`, `program`/`programme`,
 `tire`/`tyre`) are kept in both. The `-or`/`-our` families use an explicit base
 and suffix table, so words such as `more`, `morning`, `doctor` and `error` are
-never rewritten. The pronoun `I` is kept capitalised. Each list has about
-287,600 forms (3.6 MB). Scores use the same hundredths of
-`ln(frequency per million + 1)` scale as French.
+never rewritten. Double-l verbs (`traveled`/`travelled`,
+`canceled`/`cancelled`) use a curated stem list rather than a suffix rule, so
+distinct words such as `filed`/`filled` and `ruling`/`rulling` are not paired.
+The pronoun `I` is kept capitalised. Each list has about 287,600 forms (3.6 MB).
+Scores use the same hundredths of `ln(frequency per million + 1)` scale as
+French.
 `scripts/export-wordfreq.py` exports the full package list (it requires the
 `wordfreq` Python package) and `scripts/build-english-dictionary.py` regenerates
 `en.tsv` and, with `--variety us`, `en_us.tsv`;
