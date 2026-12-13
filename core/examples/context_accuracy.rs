@@ -147,6 +147,14 @@ fn dump_absent() -> bool {
 	*ABSENT.get_or_init(|| std::env::var_os("T1_DUMP_ABSENT").is_some())
 }
 
+/// Include the American English locale in the evaluation. Disabled by default
+/// so the historical report keeps the same language mix; the calibration dump
+/// enables it with `T1_INCLUDE_EN_US=1`.
+fn include_en_us() -> bool {
+	static INCLUDE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+	*INCLUDE.get_or_init(|| std::env::var_os("T1_INCLUDE_EN_US").is_some())
+}
+
 #[cfg(not(feature = "calibration"))]
 struct Dump;
 
@@ -926,12 +934,16 @@ fn main() {
 			dump = Some(Dump::new(&path, max_candidates));
 		}
 	}
-	for (language, layout, file) in [
+	let mut cases: Vec<(&str, &str, &str)> = vec![
 		("en", "qwerty", "tests/data/en_daily_sentences.tsv"),
 		("fr", "azerty", "tests/data/fr_daily_sentences.tsv"),
 		("es", "qwerty", "tests/data/es_daily_sentences.tsv"),
 		("it", "qwerty", "tests/data/it_daily_sentences.tsv"),
-	] {
+	];
+	if include_en_us() {
+		cases.push(("en-US", "qwerty", "tests/data/en_daily_sentences.tsv"));
+	}
+	for (language, layout, file) in cases {
 		evaluate(
 			language,
 			layout,

@@ -889,8 +889,9 @@ and `organise`, and the American list contains `color`, `center` and `organize`,
 so a valid spelling in one locale is corrected to the other locale's form.
 Both locales ship their own bigram and trigram models: the American models are
 built from the same corpus and mined pairs with every token normalized to the
-American spellings in `en_us.tsv`. The calibration model still shares the
-English language slot until it is retrained with an explicit American index.
+American spellings in `en_us.tsv`. The calibration model also has a separate
+`en-US` language slot, retrained on both locales, so each variety gets its own
+keep prior.
 
 ## 8. Automatic correction
 
@@ -1457,9 +1458,10 @@ row now lists the interrogative forms (`qué` 25/255, `cómo` 9/255 in the shipp
 model), so `que → qué` and `como → cómo` are corrected inside questions while
 ordinary prose keeps the typed form.
 
-The shipped trigram tables total about 6.5 MiB across the four languages. That
-is the main cost of this phase. A future size pass can trade contexts for app
-size if needed.
+The shipped trigram tables total about 8.1 MiB across the five model sets
+(British English, American English, French, Spanish and Italian). That is the
+main cost of this phase. A future size pass can trade contexts for app size if
+needed.
 
 ### 14.8 Context-evidence-gated real-word promotion
 
@@ -1581,27 +1583,27 @@ missing, extra, accent, valid-word and elision. Cases where the intended word
 is absent from the candidate set are written with `intended_present = 0`; they
 are keep targets for the classifier and are excluded from the ranker.
 
-On the v4 dump (1,642,634 rows, 235,681 cases, regenerated with the known-word
-insertion channel), with the 1% clean-false budget and no increase in wrong
+On the v5 dump (2,088,188 rows, 293,295 cases, 40 features, with both British
+and American English), with the 1% clean-false budget and no increase in wrong
 applies on validation:
 
 | Offline test split | Correct | Wrong | Applied | Missed | Clean false | Precision |
 |---|---:|---:|---:|---:|---:|---:|
-| Previous heuristic | 16,220 | 3,285 | 19,505 | 7,009 | 79 | 83.16% |
-| Two-stage model | **17,484** | **1,815** | 19,299 | 10,913 | 158 | **90.60%** |
+| Previous heuristic | 19,791 | 3,918 | 23,709 | 8,452 | 88 | 83.47% |
+| Two-stage model | **21,273** | **2,260** | 23,533 | 13,508 | 179 | **90.40%** |
 
 The chosen operating point is `keep_threshold = 0.20`,
-`candidate_threshold = 0.35`. The ranker gate now withholds low-confidence top
-candidates instead of applying them: it trades a little offline precision
-(90.83% → 90.60%) for 861 more correct applies on the test split while the
-integrated result below still improves. This dump view is not the shipped
-decision: the integrated engine preserves every production apply and only lets
-the model add new ones, so the end-to-end result is below.
+`candidate_threshold = 0.0`. The fifth language slot (`en-US`) lets the
+classifier learn a locale-specific keep prior: the American rows are mostly
+canonical US spellings, while the British rows see those spellings as unknown.
+This dump view is not the shipped decision: the integrated engine preserves
+every production apply and only lets the model add new ones, so the end-to-end
+result is below.
 
 The coefficients live in `core/src/calibration_model.rs`, generated from the
 trained JSON by `scripts/emit-calibration-model.py`. The default
 `calibration_apply` feature runs the model after the production candidate
-decision, only on the engine context path (`rerank_apply`) and only for the four
+decision, only on the engine context path (`rerank_apply`) and only for the five
 languages the model was trained on. `T1_KEEP_THRESHOLD` and
 `T1_CANDIDATE_THRESHOLD` override the operating point for a sweep.
 
@@ -1622,28 +1624,43 @@ absent-intended cases:
 |---|---:|---:|---:|---:|---:|
 | Previous production | 65,122 | 13,430 | 78,552 | 82.90% | 238 (0.85%) |
 | v3 model (insertion rescue 0.50) | 70,459 | 14,404 | 84,863 | 83.03% | 274 (0.98%) |
-| v4 retrain (insertion rescue 0.35) | **70,912** | 14,431 | 85,343 | **83.09%** | 278 (0.99%) |
+| v4 retrain (insertion rescue 0.35) | 70,912 | 14,431 | 85,343 | 83.09% | 278 (0.99%) |
+| v5 retrain with `en-US` (5 locales) | **89,395** | 18,092 | 107,487 | **83.17%** | 298 (0.82%) |
 
-The retrain adds **5,790 correct applies** and 1,001 wrong applies over the
-previous production build; precision moves from 82.90% to 83.09% and the
-clean-false guard stays under 1%. Against the v3 model it adds **453 correct
-applies** for 27 wrong applies and four clean false. Missing (+346), double
-(+85), valid-word (+75) and accent (+63) improve; adjacent (−100) and transpose
-(−12) give back a small amount.
+The first three rows cover the four original languages (28,014 clean tokens);
+the v5 row adds the American English locale (36,350 clean tokens), so its
+absolute totals are larger for that reason.
+
+Per English locale in the v5 run:
+
+| Locale | Correct | Wrong | Precision | Clean false |
+|---|---:|---:|---:|---:|
+| `en` (British) | 19,355 | 3,584 | 84.4% | 52 (0.62%) |
+| `en-US` (American) | 18,268 | 3,438 | 84.2% | 16 (0.19%) |
+
+Against the v4 model, the British locale gains **80 correct applies** for 33
+wrong ones with its clean false unchanged at 52. The American locale cuts clean
+false to 16, because the US dictionary treats `color`, `favorite` and `traveled`
+as canonical instead of correcting them. Its remaining examples are mostly
+genuine errors plus a few legitimate UK→US corrections (`recognised →
+recognized`) from the mixed clean corpus; locale-matched corpora in Phase E
+will separate those.
 
 The effective operating point is `keep_threshold = 0.20`,
-`candidate_threshold = 0.35`. The candidate gate withholds top candidates the
-ranker scores below 0.35. Sweeping the threshold on the test split shows why
-0.35 is the useful edge: `0.0` and `0.20` reach 6,969 and 6,967 missing-class
-correct applies but push clean false to 283 (1.01%), over budget; `0.35` keeps
-6,934 correct and clean false at 278 (0.99%). `T1_CANDIDATE_THRESHOLD` overrides
-the operating point for a sweep.
+`candidate_threshold = 0.0`. With the separate locale signal on the shared
+numeric features, the combined clean-false rate is 0.82% and the ranker gate is
+no longer needed on validation. `T1_CANDIDATE_THRESHOLD` overrides the operating
+point for a sweep. Per locale the clean-false rates are `en` 0.62%, `en-US`
+0.19%, `fr` 1.37%, `es` 1.32% and `it` 0.42%; French and Spanish were already
+above 1% before this change because the combined budget masked them, and they
+are a Phase E item.
 
-The accent rescue is the largest single apply-gate addition: it raises accent
-correct applies from 511 to 954 (+443) for three more wrong applies. It applies
-only a rare known typed word (frequency score below 6.7), only the production
-top candidate, only when the candidate adds an accent, only when the typed word
-is not context-listed, and only when the tier/rate/step guards pass.
+In the v4 measurement, the accent rescue raised accent correct applies from 511
+to 954 (+443) for three more wrong applies. The v5 retrain keeps the same gate,
+and the combined accent result is 988 correct / 61 wrong. It applies only a rare
+known typed word (frequency score below 6.7), only the production top candidate,
+only when the candidate adds an accent, only when the typed word is not
+context-listed, and only when the tier/rate/step guards pass.
 `T1_ACCENT_KEEP_MAX` overrides the 0.25 keep threshold.
 
 The known-word insertion channel is the largest recall addition. Once a token
@@ -1659,18 +1676,22 @@ The insertion rescue adds the final recall. When the production top is a known
 insertion and the keep classifier gives it `P_keep < 0.35`, the model applies it
 even though the known-word promotion gate would keep it. The rescue never
 applies a contraction and still requires the close-contraction guard to pass.
-The retrained model shifts the safe threshold down from 0.50: with the v4
-coefficients, `0.35` yields 6,934 missing correct applies and 278 clean false,
-while `0.40` reaches 7,012 correct but crosses the budget at 282.
-`T1_INSERTION_KEEP_MAX` overrides the 0.35 threshold.
+In the v4 sweep the safe threshold moved from 0.50 to 0.35: `0.35` gave 6,934
+missing correct applies and 278 clean false, while `0.40` reached 7,012 and
+crossed the budget at 282. The v5 retrain re-selected the operating point and
+keeps the same rescue. `T1_INSERTION_KEEP_MAX` overrides the 0.35 threshold.
 
 ```text
 # Production decision (model enabled by default):
 T1_EVAL_SPLIT=test cargo run --release --features calibration \
 --example context_accuracy
 
-# Training dump without the model:
-T1_DUMP_ABSENT=1 T1_DUMP_PATH=target/calibration.tsv \
+# Include the American English locale in the report:
+T1_EVAL_SPLIT=test T1_INCLUDE_EN_US=1 cargo run --release --features calibration \
+--example context_accuracy
+
+# Training dump without the model, with both English locales:
+T1_INCLUDE_EN_US=1 T1_DUMP_ABSENT=1 T1_DUMP_PATH=target/calibration.tsv \
 cargo run --release --no-default-features --features calibration \
 --example context_accuracy
 ```

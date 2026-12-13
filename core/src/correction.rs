@@ -3181,10 +3181,9 @@ fn calibration_features(
 	let rate = row.cost / row.span.max(1) as f32;
 	let top_score = calibration_finite(decision.top_score);
 	let second_score = calibration_finite(decision.second_score);
-	// `en-US` shares the English slot until the model is retrained with a
-	// separate American language index.
 	let language = [
-		language == "en" || language == "en-US",
+		language == "en",
+		language == "en-US",
 		language == "fr",
 		language == "es",
 		language == "it",
@@ -3231,6 +3230,7 @@ fn calibration_features(
 		language[1] as u8 as f32,
 		language[2] as u8 as f32,
 		language[3] as u8 as f32,
+		language[4] as u8 as f32,
 		boundary[0] as u8 as f32,
 		boundary[1] as u8 as f32,
 		boundary[2] as u8 as f32,

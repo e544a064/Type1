@@ -72,7 +72,7 @@ NUMERIC = [
     "context_only",
 ]
 
-LANGUAGES = ["en", "fr", "es", "it"]
+LANGUAGES = ["en", "en-US", "fr", "es", "it"]
 BOUNDARIES = ["start", "space", ",", ";", ":", "¿", "¡"]
 
 
