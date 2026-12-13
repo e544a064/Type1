@@ -92,6 +92,11 @@ const COMMON_WORD_SCORE: f32 = 10.5;
 const TIER1_FALLBACK_MARGIN: f32 = 5.5;
 /// Changing the word length is less likely than pressing a neighbouring key.
 const LENGTH_PENALTY: f32 = 2.0;
+/// Maximum number of known-word insertion candidates added per token.
+const INSERTION_CANDIDATE_CAP: usize = 2;
+/// Known-word insertions are suggestions first; keep them below strong
+/// contraction and neighbour hypotheses.
+const INSERTION_PENALTY: f32 = 2.0;
 /// A substituted letter must be this close to count as a neighbouring key.
 const NEIGHBOUR_COST: f32 = 1.5;
 /// A second ring around the intended key, used when nothing closer exists.
@@ -1624,6 +1629,58 @@ impl Corrector {
 		}
 	}
 
+	/// One-letter insertions for a known token (`te` -> `the`, `lik` -> `like`).
+	/// The general candidate channel is skipped for known words, so this small
+	/// hash-lookup scan fills the known-word missing-letter gap.
+	fn add_insertions(&self, folded_typed: &str, found: &mut HashMap<String, Candidate>) {
+		if !(2..=24).contains(&folded_typed.chars().count()) {
+			return;
+		}
+		let characters: Vec<char> = folded_typed.chars().collect();
+		let mut candidates: Vec<&Word> = Vec::new();
+		let mut seen: HashSet<&'static str> = HashSet::new();
+		for language in &self.languages {
+			for position in 0..=characters.len() {
+				for letter in 'a'..='z' {
+					let mut inserted = String::with_capacity(folded_typed.len() + 1);
+					inserted.extend(&characters[..position]);
+					inserted.push(letter);
+					inserted.extend(&characters[position..]);
+					let Some(word) = self.folded_in(language.dictionary, &inserted) else {
+						continue;
+					};
+					if word.flags & dictionary::GENERATED != 0 {
+						continue;
+					}
+					if seen.insert(word.text) {
+						candidates.push(word);
+					}
+				}
+			}
+		}
+		candidates.sort_by(|left, right| right.log_freq.total_cmp(&left.log_freq));
+		candidates.truncate(INSERTION_CANDIDATE_CAP);
+		let typed_units = folded_typed.as_bytes();
+		for word in candidates {
+			let Some(distance) = (
+				self
+				. distance_match(typed_units, word.folded.as_bytes(), MAX_COST)
+			) else {
+				continue;
+			};
+			insert(
+				found,
+				Candidate::from_word(
+					word,
+					word_tier(word, 2),
+					distance.cost + LENGTH_PENALTY + INSERTION_PENALTY,
+					typed_units.len().max(word.folded.len()) as u32,
+					distance.max_step,
+				),
+			);
+		}
+	}
+
 	/// Elisions whose clitic and remainder are both key slips, with the apostrophe
 	/// missing: `vqjmd` -> `t'aime`.
 	fn add_aggressive_elisions(
@@ -2058,6 +2115,12 @@ impl Corrector {
 			phase!(
 				Contractions,
 				self.add_contractions(&lower, &mut found)
+			);
+		}
+		if !self.hangul && is_known && !self.near_contraction_key(&lower) {
+			phase!(
+				KnownInsertions,
+				self.add_insertions(&folded, &mut found)
 			);
 		}
 		let mut list: Vec<Candidate> = into_candidate_list(found);
@@ -3683,6 +3746,25 @@ mod tests {
 		assert_eq!(best("daccord").as_deref(), Some("d'accord"));
 		assert_eq!(best("quil").as_deref(), Some("qu'il"));
 		assert_eq!(best("jusqua").as_deref(), Some("jusqu'à"));
+	}
+
+	#[test]
+	fn known_word_missing_letter_insertions_are_suggested() {
+		let profile = crate::profile::Profile::from_ids("qwerty", &["en"]).unwrap();
+		for (typed, expected) in [("te", "the"), ("sue", "sure"), ("lik", "like")] {
+			let suggestion = profile.suggest(typed);
+			let texts: Vec<&str> = (
+				suggestion
+				. candidates
+				. iter()
+				. map(|candidate| candidate.text.as_str())
+				.collect()
+			);
+			assert!(
+				texts.contains(&expected),
+				"{typed}: expected {expected} in {texts:?}"
+			);
+		}
 	}
 
 	#[test]

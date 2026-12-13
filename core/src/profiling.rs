@@ -11,19 +11,21 @@ use std::time::Duration;
 pub(crate) enum Phase {
 	Candidates = 0,
 	KnownElisions = 1,
-	Neighbour = 2,
-	Alias = 3,
-	Personal = 4,
-	AggressiveElisions = 5,
-	Contractions = 6,
-	LastResort = 7,
+	KnownInsertions = 2,
+	Neighbour = 3,
+	Alias = 4,
+	Personal = 5,
+	AggressiveElisions = 6,
+	Contractions = 7,
+	LastResort = 8,
 }
 
-const PHASE_COUNT: usize = 8;
+const PHASE_COUNT: usize = 9;
 
 const NAMES: [&str; PHASE_COUNT] = [
 	"candidates",
 	"known elisions",
+	"known insertions",
 	"neighbour",
 	"alias",
 	"personal",

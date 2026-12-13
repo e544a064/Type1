@@ -1602,22 +1602,30 @@ absent-intended cases:
 | Test split | Correct | Wrong | Applied | Precision | Clean false |
 |---|---:|---:|---:|---:|---:|
 | Previous production | 65,122 | 13,430 | 78,552 | 82.90% | 238 (0.85%) |
-| Two-stage model | **68,804** | 14,442 | 83,277 | 82.62% | 270 (0.96%) |
+| Two-stage model | **70,060** | 14,392 | 84,452 | 82.96% | 273 (0.97%) |
 
-This adds **3,682 correct applies** and 1,012 wrong applies; precision moves from
-82.90% to 82.62% and the clean-false guard stays under 1%. Every error class
-gains correct applies; the largest gains are adjacent (+1,970) and accent
-(+418), then missing/extra/double (+322/+329/+285). With
+This adds **4,938 correct applies** and 962 wrong applies; precision moves from
+82.90% to 82.96% and the clean-false guard stays under 1%. Every error class
+gains correct applies; the largest gains are adjacent (+1,970), missing
+(+1,576), accent (+422), transpose (+336), extra (+329) and double (+285). With
 `candidate_threshold = 0.0`, the keep classifier is the gate and the ranker
 chooses among candidates.
 
-The accent rescue is the largest single addition: it raises accent correct
-applies from 511 to 887 (+376) for two more wrong applies, while clean false
-moves from 262 to 270 (0.96%). It applies only a rare known typed word
-(frequency score below 6.7), only the production top candidate, only when the
-candidate adds an accent, only when the typed word is not context-listed, and
-only when the tier/rate/step guards pass. `T1_ACCENT_KEEP_MAX` overrides the
-0.25 keep threshold.
+The accent rescue is the largest single apply-gate addition: it raises accent
+correct applies from 511 to 887 (+376) for two more wrong applies. It applies
+only a rare known typed word (frequency score below 6.7), only the production
+top candidate, only when the candidate adds an accent, only when the typed word
+is not context-listed, and only when the tier/rate/step guards pass.
+`T1_ACCENT_KEEP_MAX` overrides the 0.25 keep threshold.
+
+The known-word insertion channel is the largest recall addition. Once a token
+is a known word, the general candidate search is skipped, so missing-letter
+forms such as `te`, `sue` and `lik` never reached `the`, `sure` and `like`.
+The channel scans one-character insertions against the dictionary, adds at most
+two candidates with a `2.0` penalty, and skips tokens that are near a
+contraction key. Missing-class `present` rises from 34.4% to 57.4%, correct
+applies from 4,935 to 6,189 (+1,254), and wrong applies fall from 3,210 to 3,036
+(−174); clean false rises by only three tokens.
 
 ```text
 # Production decision (model enabled by default):
@@ -1630,7 +1638,7 @@ cargo run --release --no-default-features --features calibration \
 --example context_accuracy
 ```
 
-The full Rust suite passes (306 tests, including all 30 interaction tests).
+The full Rust suite passes (307 tests, including all 30 interaction tests).
 
 ## 15. Performance and memory
 
@@ -1652,8 +1660,10 @@ The correction path is bounded and allocation-conscious:
   for known words when auto-apply is off.
 - The calibration model runs only after the production decision and only when
   production kept the token; a production apply short-circuits it.
+- Known words pay one insertion scan: at most 26 × length folded dictionary
+  lookups, capped to two candidates; the engine suggestion cache amortises it.
 
-The full Rust suite (306 tests, including all 30 interaction tests) passes, and
+The full Rust suite (307 tests, including all 30 interaction tests) passes, and
 `lintDebug` and `assembleDebug` build successfully with this change.
 
 ## 16. Future work
