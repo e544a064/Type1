@@ -810,21 +810,24 @@ the list is genuinely ambiguous:
 
 1. the previous word (or the sentence start marker) must have a row in the
    model;
-2. there must be at least two candidates;
-3. the candidates at the best tier must number at least two, and the gap between
-   the two best scores must be at most `3.0`;
-4. at least one of those top-tier candidates must be a listed continuation.
+2. at least one candidate must be a listed continuation;
+3. the strongest listed continuation must be at least `1.0` above the floor
+   (`ln(1 / 255)`). A near-floor hit is not strong enough to replace the
+   fallback ranking.
 
 When the gates pass, every listed candidate receives
 
 ```
-bonus = 0.4 × (ln(p / 255) − ln(1 / 255))
+bonus = 1.0 × (ln(p / 255) − ln(1 / 255))
 ```
 
 where `p` is the 8-bit continuation probability. The floor `ln(1 / 255)` is the
 probability of an unlisted continuation, so unlisted candidates back off
 neutrally instead of being penalised. The implementation uses the rounded
-constant `−5.541`. This bonus changes the suggestion order only.
+constant `−5.541`. The same weight is used by the ranking and by the apply
+posterior; the ranking bonus is removed before the posterior adds its own
+context term, so context is counted once. This bonus changes the suggestion
+order and, when it is strong enough, the applied candidate.
 
 When two previous words are available, the scorer first uses the trigram row for
 `(previous2, previous1)`. If the trigram row does not list the word, it backs off
@@ -931,10 +934,14 @@ The best candidate is not applied if it is identical to the typed token.
 
 ### 8.2 Confidence rules
 
-Ranking and applying are deliberately separate. Ranking uses the strip score
-`1.5 × L − cost` and the tier order, so the suggestion list stays frequency-led.
-The auto-apply decision never compares that score to a threshold. It computes a
-separate, length-normalized belief for every candidate:
+When sentence context has no evidence (no model, no row, or only a weak hit),
+ranking uses the historical strip score `1.5 × L − cost` and the tier order as
+the fallback, so the suggestion list stays frequency-led. When the context has
+strong evidence (§8.1), ranking uses the length-normalized belief below plus the
+context bonus, so the n-grams can lift a two-key or valid-word candidate above
+a contextually impossible tier-1 one. The auto-apply decision never compares the
+strip score to a threshold. It computes the length-normalized belief for every
+candidate:
 
 ```
 rate       = cost / span
@@ -1160,11 +1167,10 @@ The correction memory:
 | Contraction fallback log-frequency | 3.0 |
 | Personal word base score | 8.0 |
 | Personal frequency bonus | 0.01 per frequency unit |
-| Context ranking weight | 0.4 |
-| Context apply weight | 1.0 |
+| Context ranking/apply weight | 1.0 |
+| Context active minimum log delta | 1.0 |
 | Context auto-promote margin | 4.5 |
 | Context unlisted log-floor | −5.541 (ln 1/255) |
-| Context rerank maximum gap | 3.0 |
 | Context candidate strength (typed listed) | +16 |
 | Context candidate strength (typed unlisted) | probability ≥ 24 |
 | Context candidate maximum length change | 1 symbol |
@@ -1733,8 +1739,37 @@ added to the report. Baseline on the integrated test split
 The two new classes make the failure visible: `two-key` precision is 36.8% and
 `word-ctx` suppresses 2,091 correct corrections. Both are dominated by the
 tier-first ordering and by context being unable to lift a lower-tier candidate
-(or override a valid typed word). The next step is score-first ranking
-(Phase 1).
+(or override a valid typed word).
+
+### 14.13 Phase 1: score-first ranking with context
+
+Phase 1 lets context replace the tier-first order when the strongest candidate
+continuation is at least `1.0` above the context floor. Without that evidence
+the historical tier/score order remains the fallback. On the same integrated
+test split:
+
+| Class | top-1 before → after | top-3 before → after | correct before → after | wrong before → after | precision before → after | suppressed-right before → after |
+|---|---:|---:|---:|---:|---:|---:|
+| two-key | 8,184 → 8,851 | 9,188 → 9,181 | 3,941 → 4,971 | 6,477 → 8,537 | 37.8% → 36.8% | 3,246 → 2,847 |
+| word-ctx | 8,113 → 9,257 | 10,038 → 10,232 | 5,295 → 6,075 | 2,718 → 2,874 | 66.1% → 67.9% | 2,091 → 2,344 |
+
+Across all ten classes the integrated test split moves from
+99,626 correct / 29,132 wrong / 128,758 applied / 77.37% precision to
+**103,687 correct / 30,127 wrong / 133,814 applied / 77.49% precision**:
+**+4,061 correct applies for +995 wrong**, with precision slightly up. Missing
+(+1,810), valid-word (+592), transpose (+480), adjacent (+300), word-ctx (+780)
+and two-key (+1,030) all gain; two-key precision drops because the class now
+applies many more candidates, so the Phase 2 learned threshold is still needed.
+
+Clean false moves from 258 (0.71%) to 276 (0.76%). Per locale: `en` 18 → 20
+(0.24%), `en-US` 15 (0.18%), `fr` 72 → 74 (1.39%), `es` 138 → 152 (1.41%),
+`it` 15 (0.42%). Spanish and French remain above their 1% per-locale guard, still
+driven by production applies.
+
+The fuzzy-contraction recall tests now check the full long-press suggestion list
+rather than the visible strip, because the visible strip is context-ordered;
+the re-caret interaction test compares suggestion sets instead of the
+context-free order. The full suite remains 316 tests.
 
 ## 15. Performance and memory
 

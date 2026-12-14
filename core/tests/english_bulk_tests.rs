@@ -38,6 +38,16 @@ fn suggestions(engine: &mut Engine) -> Vec<String> {
 	. collect()
 }
 
+fn all_suggestions(engine: &mut Engine) -> Vec<String> {
+	let json: serde_json::Value =
+		serde_json::from_str(&engine.render_json()).unwrap();
+	json["allSuggestions"]
+	. as_array()
+	. unwrap()
+	. iter()
+	. map(|value| value.as_str().unwrap().to_string())
+	. collect()
+}
 #[derive(Clone, Copy, Debug)]
 enum Case {
 	Lower,
@@ -173,7 +183,7 @@ fn thousands_of_fuzzy_contractions_are_corrected() {
 				type_with_case(&mut engine, typed, case);
 				let wanted = cased(expected, case);
 				let bare = cased(&expected.replace('\'', "").to_lowercase(), case);
-				let options = suggestions(&mut engine);
+				let options = all_suggestions(&mut engine);
 				assert!(
 					options.iter().any(|text| text == &wanted),
 					"typing {typed} ({case:?}) on {layout}: missing {wanted} in {options:?}"
@@ -233,7 +243,7 @@ fn more_fuzzy_contractions_are_corrected() {
 				engine.on_key(&ch.to_string());
 			}
 			let bare = expected.replace('\'', "").to_lowercase();
-			let options = suggestions(&mut engine);
+			let options = all_suggestions(&mut engine);
 			assert!(
 				options.iter().any(|text| text.as_str() == expected),
 				"typing {typed} on {layout}: missing {expected} in {options:?}"

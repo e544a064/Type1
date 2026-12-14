@@ -131,18 +131,16 @@ const CONTRACTION_LOG_FREQ: f32 = 8.0;
 /// Frequency used for a contraction key that the lexicon does not store at all
 /// and whose apostrophe surface is also absent.
 const CONTRACTION_FALLBACK_LOG_FREQ: f32 = 3.0;
-/// Weight of the sentence-context log-probability in candidate ranking.
-const CONTEXT_WEIGHT: f32 = 0.4;
 /// Log-probability used when the context row exists but the candidate is not a
 /// listed continuation.
 const CONTEXT_FLOOR: f32 = -5.541;
+/// Minimum log-probability above the floor before context is considered strong
+/// enough to switch ranking from the tier/score fallback to the belief order.
+const CONTEXT_MIN_DELTA: f32 = 1.0;
 /// Log-space penalty when a trigram row exists but backs off to the bigram.
 const TRIGRAM_BACKOFF_PENALTY: f32 = -0.7;
-/// Largest gap between the two best same-tier candidates before context is
-/// allowed to rescore the list.
-const CONTEXT_MAX_GAP: f32 = 3.0;
-/// Weight of the signed context log-ratio in the automatic-apply belief.
-/// Unlike the suggestion bonus this can be negative, so context may defend the
+/// Weight of the sentence-context log-probability in ranking and in the
+/// automatic-apply belief. It can be negative, so context may defend the
 /// typed word instead of only promoting candidates.
 const CONTEXT_APPLY_WEIGHT: f32 = 1.0;
 /// Minimum context log-ratio before a strongly supported continuation may be
@@ -1878,32 +1876,24 @@ impl Corrector {
 		})
 		. fold(CONTEXT_FLOOR, f32::max)
 	}
-	/// Boost candidates that the previous words make likely. Only the top tier
-	/// is considered, and only when its first two entries are close enough for
-	/// context to change the answer. This pass changes suggestion order only.
+	/// Add the previous words' n-gram evidence to every candidate that has it
+	/// when at least one candidate has strong evidence. A weak near-floor hit is
+	/// not enough to replace the historical tier/score fallback.
 	fn apply_context(&self, list: &mut [Candidate], context: &SuggestContext) -> bool {
 		let Some(keys) = self.context_keys(context) else {
 			return false;
 		};
-		if list.len() < 2 {
-			return false;
-		}
-		sort_candidates(list);
-		let top_tier = list[0].tier;
-		let mut top = Vec::new();
+		let mut strongest = f32::NEG_INFINITY;
 		for candidate in list.iter() {
-			if candidate.tier != top_tier {
-				break;
+			if !self.context_has_evidence(&keys, &candidate.text) {
+				continue;
 			}
-			top.push(candidate);
+			let log_probability = self.context_log_probability(&keys, &candidate.text);
+			if log_probability > strongest {
+				strongest = log_probability;
+			}
 		}
-		if top.len() < 2 || top[0].score - top[1].score > CONTEXT_MAX_GAP {
-			return false;
-		}
-		let listed = top
-		.iter()
-		. any(|candidate| self.context_has_evidence(&keys, &candidate.text));
-		if !listed {
+		if strongest <= CONTEXT_FLOOR + CONTEXT_MIN_DELTA {
 			return false;
 		}
 		let mut changed = false;
@@ -1915,14 +1905,13 @@ impl Corrector {
 			if log_probability <= CONTEXT_FLOOR {
 				continue;
 			}
-			let bonus = CONTEXT_WEIGHT * (log_probability - CONTEXT_FLOOR);
+			let bonus = tuning().context_apply_weight * (log_probability - CONTEXT_FLOOR);
 			candidate.context_bonus = bonus;
 			candidate.score += bonus;
 			changed = true;
 		}
 		changed
 	}
-
 	/// Dictionary words whose hash appears in the context model.
 	fn context_word_map(&self) -> Option<&HashMap<u64, &'static Word>> {
 		let context = self.primary_context()?;
@@ -2228,14 +2217,13 @@ impl Corrector {
 		}
 		list.truncate(MAX_RESULTS);
 
-		// A mixed-language profile can have a sentence-start continuation that
-		// only one of its models knows. Let the best model reorder the strip
-		// before the apply decision, so `<start> my` can beat a French elision
-		// that the French model does not support at a sentence start.
-		if context.sentence_start && self.context_models.len() > 1 {
-			if self.apply_context(&mut list, context) {
-				sort_candidates(&mut list);
-			}
+		// Context reranks the whole candidate list when at least one candidate
+		// has n-gram evidence. Without evidence the historical tier/score order
+		// is the fallback; with evidence the score-first belief order lets the
+		// n-grams lift a two-key or valid-word candidate above tier-1 noise.
+		let context_active = self.apply_context(&mut list, context);
+		if context_active {
+			sort_candidates_by_belief(&mut list);
 		}
 
 		let Some(best) = list.first() else {
@@ -2268,7 +2256,9 @@ impl Corrector {
 			list
 			. iter()
 			. map(|candidate| {
-				let mut belief = candidate.apply_belief();
+				// The ranking already added the context bonus; the apply
+				// posterior weighs the context on its own at the same weight.
+				let mut belief = candidate.apply_belief() - candidate.context_bonus;
 				if let (Some(keys), Some(typed_log)) = (context_keys.as_ref(), typed_context) {
 					let candidate_log = self.context_log_probability(keys, &candidate.text);
 					belief += tuning.context_apply_weight * (candidate_log - typed_log);
@@ -2432,19 +2422,12 @@ impl Corrector {
 				}
 			}
 			if added {
-				sort_candidates(&mut list);
+				if context_active {
+					sort_candidates_by_belief(&mut list);
+				} else {
+					sort_candidates(&mut list);
+				}
 				list.truncate(MAX_RESULTS);
-			}
-			// Known words only gain a context candidate; their existing order
-			// is left alone. Unknown typos use the context reranker. When the
-			// caller already reranked for auto-apply, do not apply it twice.
-			if (
-				!is_known
-				&& !context.rerank_apply
-				&& lower.chars().count() >= 4
-				&& self.apply_context(&mut list, context)
-			) {
-				sort_candidates(&mut list);
 			}
 		}
 		#[allow(unused_mut)]
@@ -3714,6 +3697,8 @@ fn levenshtein(left: &str, right: &str) -> usize {
 	previous[right.len()]
 }
 
+/// Fallback ranking when the context has no evidence: the historical
+/// tier-first order, then the raw prior-minus-cost score.
 fn sort_candidates(list: &mut [Candidate]) {
 	list.sort_by(|a, b| {
 		a.tier
@@ -3723,6 +3708,18 @@ fn sort_candidates(list: &mut [Candidate]) {
 			. partial_cmp(&a.score)
 			. unwrap_or(std::cmp::Ordering::Equal)
 		})
+		. then_with(|| a.text.cmp(&b.text))
+	});
+}
+
+/// Context-active ranking: length-normalized belief (prior, edit rate and key
+/// step) plus the context bonus, without tier precedence.
+fn sort_candidates_by_belief(list: &mut [Candidate]) {
+	list.sort_by(|a, b| {
+		b.apply_belief()
+		. partial_cmp(&a.apply_belief())
+		. unwrap_or(std::cmp::Ordering::Equal)
+		. then_with(|| a.tier.cmp(&b.tier))
 		. then_with(|| a.text.cmp(&b.text))
 	});
 }

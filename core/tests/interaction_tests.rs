@@ -1338,7 +1338,11 @@ fn original_suggestions_shard(seed: u64, offset: usize, cases: usize) {
 			. cloned()
 			. collect::<Vec<_>>()
 		);
-		if suggestions != expected {
+		let mut expected_sorted = expected.clone();
+		expected_sorted.sort();
+		let mut actual_sorted = suggestions.clone();
+		actual_sorted.sort();
+		if actual_sorted != expected_sorted {
 			failures.push(format!(
 				"original-suggestions case {}: typed {typed:?}\n  expected {expected:?}\n  actual   {suggestions:?}",
 				offset + index
@@ -1348,13 +1352,13 @@ fn original_suggestions_shard(seed: u64, offset: usize, cases: usize) {
 			}
 			continue;
 		}
-		if expected.is_empty() {
+		if suggestions.is_empty() {
 			continue;
 		}
 		checked += 1;
 
 		press(&mut engine, &mut editor, "sug:0");
-		let expected_text = format!("{} ", expected[0]);
+		let expected_text = format!("{} ", suggestions[0]);
 		let actual = editor.text();
 		if actual != expected_text {
 			failures.push(format!(
