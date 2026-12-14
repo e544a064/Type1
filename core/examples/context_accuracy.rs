@@ -26,6 +26,7 @@ use std::fs::File;
 #[cfg(feature = "calibration")]
 use std::io::{BufWriter, Write};
 
+use type1_core::context;
 use type1_core::correction::{Candidate, SuggestContext, Suggestion};
 #[cfg(feature = "calibration")]
 use type1_core::correction::{CalibrationDecision, CalibrationRow};
@@ -198,9 +199,11 @@ enum Kind {
 	Accent,
 	ValidWord,
 	Elision,
+	TwoKey,
+	ValidWordContext,
 }
 
-const KINDS: [Kind; 8] = [
+const KINDS: [Kind; 10] = [
 	Kind::Adjacent,
 	Kind::Transpose,
 	Kind::Double,
@@ -209,6 +212,8 @@ const KINDS: [Kind; 8] = [
 	Kind::Accent,
 	Kind::ValidWord,
 	Kind::Elision,
+	Kind::TwoKey,
+	Kind::ValidWordContext,
 ];
 
 const KIND_COUNT: usize = KINDS.len();
@@ -224,6 +229,8 @@ impl Kind {
 			Kind::Accent => "accent",
 			Kind::ValidWord => "valid-word",
 			Kind::Elision => "elision",
+			Kind::TwoKey => "two-key",
+			Kind::ValidWordContext => "word-ctx",
 		}
 	}
 }
@@ -237,6 +244,7 @@ struct Stats {
 	wrong_absent: usize,
 	suppressed_right: usize,
 	suppressed_wrong: usize,
+	top3: usize,
 }
 
 impl Stats {
@@ -249,12 +257,16 @@ impl Stats {
 			wrong_absent: 0,
 			suppressed_right: 0,
 			suppressed_wrong: 0,
+			top3: 0,
 		}
 	}
 
 	fn record(&mut self, suggestion: &Suggestion, target: &str) {
 		let rank = rank(&suggestion.candidates, target);
 		self.cases += 1;
+		if rank.is_some_and(|index| index < 3) {
+			self.top3 += 1;
+		}
 		if suggestion.apply {
 			self.applied += 1;
 			match rank {
@@ -285,6 +297,7 @@ impl Stats {
 		self.wrong_absent += other.wrong_absent;
 		self.suppressed_right += other.suppressed_right;
 		self.suppressed_wrong += other.suppressed_wrong;
+		self.top3 += other.top3;
 	}
 }
 
@@ -494,6 +507,39 @@ fn is_known(profile: &Profile, word: &str) -> bool {
 	.any(|language| language.dictionary.exact(&lower).is_some())
 }
 
+/// True when the active language's n-gram model lists `word` for the context
+/// before the current token. Used to isolate context-supported valid-word
+/// errors (`comment ?a va` typed as `comment ?a fa`).
+fn context_supports(
+	language: &str,
+	previous: &[String],
+	sentence_start: bool,
+	word: &str,
+) -> bool {
+	let hash = context::hash_word(word);
+	if let (Some(key), Some(model)) = (
+		context::trigram_key(previous),
+		context::trigram_for_language(language),
+	) {
+		if model.has_context(key) && model.probability(key, hash).is_some() {
+			return true;
+		}
+	}
+	let bigram_key = if let Some(last) = previous.last() {
+		Some(context::hash_word(last))
+	} else if sentence_start {
+		Some(context::start_hash())
+	} else {
+		None
+	};
+	if let (Some(key), Some(model)) = (bigram_key, context::for_language(language)) {
+		if model.has_context(key) && model.probability(key, hash).is_some() {
+			return true;
+		}
+	}
+	false
+}
+
 fn rank(candidates: &[Candidate], target: &str) -> Option<usize> {
 	candidates
 	.iter()
@@ -537,15 +583,24 @@ fn base_letter(character: char) -> Option<char> {
 /// Build one error for `word`. Returns `None` when the class does not apply.
 fn generate(kind: Kind, word: &str, keys: &Keys, profile: &Profile) -> Option<String> {
 	let characters: Vec<char> = word.chars().collect();
-	let value = seed(word, kind);
+	let value = seed(
+		word,
+		if kind == Kind::ValidWordContext {
+			Kind::ValidWord
+		} else {
+			kind
+		},
+	);
 	match kind {
 		Kind::Adjacent => {
-			let positions: Vec<usize> = (0..characters.len())
-			.filter(|&index| {
-				characters[index].is_ascii_lowercase()
-				&& !keys.neighbours(characters[index]).is_empty()
-			})
-			.collect();
+			let positions: Vec<usize> = (
+				(0..characters.len())
+				. filter(|&index| {
+					characters[index].is_ascii_lowercase()
+					&& !keys.neighbours(characters[index]).is_empty()
+				})
+				. collect()
+			);
 			let index = *positions.get(pick(value, positions.len()))?;
 			let neighbours = keys.neighbours(characters[index]);
 			let replacement = *neighbours.get(pick(value ^ 0x9E3779B97F4A7C15, neighbours.len()))?;
@@ -554,22 +609,26 @@ fn generate(kind: Kind, word: &str, keys: &Keys, profile: &Profile) -> Option<St
 			Some(result.into_iter().collect())
 		}
 		Kind::Transpose => {
-			let positions: Vec<usize> = (0..characters.len().saturating_sub(1))
-			.filter(|&index| {
-				characters[index] != characters[index + 1]
-				&& characters[index].is_ascii_lowercase()
-				&& characters[index + 1].is_ascii_lowercase()
-			})
-			.collect();
+			let positions: Vec<usize> = (
+				(0..characters.len().saturating_sub(1))
+				. filter(|&index| {
+					characters[index] != characters[index + 1]
+					&& characters[index].is_ascii_lowercase()
+					&& characters[index + 1].is_ascii_lowercase()
+				})
+				. collect()
+			);
 			let index = *positions.get(pick(value, positions.len()))?;
 			let mut result = characters;
 			result.swap(index, index + 1);
 			Some(result.into_iter().collect())
 		}
 		Kind::Double => {
-			let positions: Vec<usize> = (0..characters.len())
-			.filter(|&index| characters[index].is_ascii_lowercase())
-			.collect();
+			let positions: Vec<usize> = (
+				(0..characters.len())
+				. filter(|&index| characters[index].is_ascii_lowercase())
+				. collect()
+			);
 			let index = *positions.get(pick(value, positions.len()))?;
 			let mut result = characters;
 			let character = result[index];
@@ -580,9 +639,11 @@ fn generate(kind: Kind, word: &str, keys: &Keys, profile: &Profile) -> Option<St
 			if characters.len() < 3 {
 				return None;
 			}
-			let positions: Vec<usize> = (0..characters.len())
-			.filter(|&index| characters[index].is_ascii_lowercase())
-			.collect();
+			let positions: Vec<usize> = (
+				(0..characters.len())
+				. filter(|&index| characters[index].is_ascii_lowercase())
+				. collect()
+			);
 			let index = *positions.get(pick(value, positions.len()))?;
 			let mut result = characters;
 			result.remove(index);
@@ -615,7 +676,7 @@ fn generate(kind: Kind, word: &str, keys: &Keys, profile: &Profile) -> Option<St
 			result[index] = base;
 			Some(result.into_iter().collect())
 		}
-		Kind::ValidWord => {
+		Kind::ValidWord | Kind::ValidWordContext => {
 			let mut options = Vec::new();
 			for index in 0..characters.len() {
 				if !characters[index].is_ascii_lowercase() {
@@ -632,6 +693,40 @@ fn generate(kind: Kind, word: &str, keys: &Keys, profile: &Profile) -> Option<St
 			}
 			options.get(pick(value, options.len())).cloned()
 		}
+		Kind::TwoKey => {
+			let positions: Vec<usize> = (
+				(0..characters.len())
+				. filter(|&index| {
+					characters[index].is_ascii_lowercase()
+					&& !keys.neighbours(characters[index]).is_empty()
+				})
+				. collect()
+			);
+			if positions.len() < 2 {
+				return None;
+			}
+			let first = positions[pick(value, positions.len())];
+			let remaining: Vec<usize> = (
+				positions
+				. iter()
+				. copied()
+				. filter(|&index| index != first)
+				. collect()
+			);
+			let second = *remaining.get(pick(value ^ 0x243F6A8885A308D3, remaining.len()))?;
+			let first_neighbours = keys.neighbours(characters[first]);
+			let first_replacement = *first_neighbours.get(
+				pick(value ^ 0x9E3779B97F4A7C15, first_neighbours.len()),
+			)?;
+			let second_neighbours = keys.neighbours(characters[second]);
+			let second_replacement = *second_neighbours.get(
+				pick(value ^ 0x243F6A8885A308D3, second_neighbours.len()),
+			)?;
+			let mut result = characters;
+			result[first] = first_replacement;
+			result[second] = second_replacement;
+			Some(result.into_iter().collect())
+		}
 		Kind::Elision => None,
 	}
 }
@@ -643,10 +738,11 @@ fn report(language: &str, kind: Kind, label: &str, stats: &Stats) {
 		100.0 * stats.correct as f64 / stats.applied as f64
 	};
 	println!(
-		"{language:<3} {:<10} {label:<4} n={:<6} present={:<6} applied={:<6} correct={:<6} wrong={:<5} rerank={:<5} recall={:<5} suppressed-right={:<5} precision={precision:.1}%",
+		"{language:<3} {:<10} {label:<4} n={:<6} present={:<6} top3={:<6} applied={:<6} correct={:<6} wrong={:<5} rerank={:<5} recall={:<5} suppressed-right={:<5} precision={precision:.1}%",
 		kind.name(),
 		stats.cases,
 		stats.present(),
+		stats.top3,
 		stats.applied,
 		stats.correct,
 		stats.wrong(),
@@ -861,6 +957,11 @@ fn evaluate(
 				let Some(error) = generate(*kind, &lower, &keys, &profile) else {
 					continue;
 				};
+				if *kind == Kind::ValidWordContext
+					&& !context_supports(language, &previous, sentence_start, &lower)
+				{
+					continue;
+				}
 				let suggestion = profile.suggest(&error);
 				baseline[index].record(&suggestion, &lower);
 				let suggestion = profile.suggest_with_context(

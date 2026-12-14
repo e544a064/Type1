@@ -1585,8 +1585,13 @@ probability is below `candidate_threshold`; otherwise apply the ranker’s top
 candidate. `keep_threshold` is the minimum keep probability needed to leave the
 token alone, so raising it makes the model apply more often.
 
-The dump now contains eight error classes: adjacent, transpose, double,
-missing, extra, accent, valid-word and elision. Cases where the intended word
+The dump now contains ten error classes: adjacent, transpose, double, missing,
+extra, accent, valid-word, elision, two-key and word-ctx. `two-key` changes
+two neighbouring letters (including both letters of a two-letter word, so `va`
+can be typed as `fq`); `word-ctx` is a valid-word neighbour substitution where
+the intended word is listed in the active context row (`comment ça va` typed as
+`comment ça fa`). The report also shows `top3`, the count whose intended word is
+in the first three candidates. Cases where the intended word
 is absent from the candidate set are written with `intended_present = 0`; they
 are keep targets for the classifier and are excluded from the ranker.
 
@@ -1704,6 +1709,32 @@ cargo run --release --no-default-features --features calibration \
 ```
 
 The full Rust suite passes (316 tests, including all 30 interaction tests).
+
+### 14.12 Phase 0: short-word and context-word baseline
+
+The original eight error classes did not expose the two-key and valid-word
+context failures. Two classes were added to `context_accuracy` and `top3` was
+added to the report. Baseline on the integrated test split
+(`T1_EVAL_SPLIT=test T1_INCLUDE_EN_US=1`):
+
+| Class | n | top-1 | top-3 | Applied | Correct | Wrong | Precision | Suppressed right |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| two-key | 26,718 | 8,611 | 9,233 | 13,342 | 4,904 | 8,438 | 36.8% | 2,724 |
+| word-ctx | 15,976 | 8,113 | 10,038 | 8,013 | 5,295 | 2,718 | 66.1% | 2,091 |
+
+| Locale | two-key top-1/top-3 | two-key correct/wrong | word-ctx top-1/top-3 | word-ctx correct/wrong |
+|---|---:|---:|---:|---:|
+| `en` | 1,591 / 1,740 | 1,083 / 2,094 | 2,065 / 2,651 | 1,499 / 798 |
+| `en-US` | 1,490 / 1,724 | 942 / 1,361 | 2,050 / 2,647 | 1,476 / 798 |
+| `fr` | 2,058 / 2,085 | 1,075 / 1,965 | 993 / 1,351 | 418 / 190 |
+| `es` | 2,055 / 2,236 | 1,129 / 1,879 | 2,231 / 2,514 | 1,468 / 608 |
+| `it` | 1,417 / 1,448 | 675 / 1,139 | 774 / 875 | 434 / 324 |
+
+The two new classes make the failure visible: `two-key` precision is 36.8% and
+`word-ctx` suppresses 2,091 correct corrections. Both are dominated by the
+tier-first ordering and by context being unable to lift a lower-tier candidate
+(or override a valid typed word). The next step is score-first ranking
+(Phase 1).
 
 ## 15. Performance and memory
 
