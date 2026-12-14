@@ -67,8 +67,8 @@ const CONTRACTION_APPLY_MARGIN: f32 = 3.0;
 /// Context-log margin required to apply `it's` mid-sentence. This keeps
 /// possessive `its` unless the left context strongly prefers the contraction.
 const CONTRACTION_CONTEXT_MARGIN: f32 = 1.5;
-/// Accent-only candidates are normally question-gated. The model can rescue a
-/// high-confidence production top candidate below this keep probability.
+/// Accent-only variants of a known word are only rescued when the typed word
+/// is rare and the model keep probability is below this value.
 const ACCENT_KEEP_MAX: f32 = 0.25;
 /// Only rare typed words take the accent rescue. Common known words such as
 /// Italian `perche` or French `sur` keep their unaccented form.
@@ -100,8 +100,17 @@ const INSERTION_PENALTY: f32 = 2.0;
 /// Cost of a known-word insertion: one insertion, the length change, and the
 /// insertion priority penalty.
 const INSERTION_COST: f32 = 1.0 + LENGTH_PENALTY + INSERTION_PENALTY;
-/// The model may rescue a known-word insertion top below this keep probability.
+/// A known-word insertion top candidate may be applied below this keep
+/// probability.
 const INSERTION_KEEP_MAX: f32 = 0.35;
+/// A known-word production apply is only suppressed when the calibrated keep
+/// model is at least this confident; milder keep probabilities leave the
+/// heuristic's established correction in place.
+const PRODUCTION_SUPPRESS_THRESHOLD: f32 = 0.65;
+/// A production apply is also suppressed when the keep model is confident and
+/// the candidate ranker gives the top candidate low probability.
+const PRODUCTION_SUPPRESS_KEEP_MIN: f32 = 0.40;
+const PRODUCTION_SUPPRESS_TOP_PROB_MAX: f32 = 0.20;
 /// A substituted letter must be this close to count as a neighbouring key.
 const NEIGHBOUR_COST: f32 = 1.5;
 /// A second ring around the intended key, used when nothing closer exists.
@@ -420,6 +429,10 @@ pub struct CalibrationRow {
 	pub personal: bool,
 	pub generated: bool,
 	pub context_only: bool,
+	pub belief: f32,
+	pub context_bonus: f32,
+	pub accent_only: bool,
+	pub adds_accent: bool,
 }
 
 /// Candidate rows plus the current decision, for calibration.
@@ -430,6 +443,9 @@ pub struct CalibrationDecision {
 	pub candidate_count: usize,
 	pub top_score: f32,
 	pub second_score: f32,
+	pub context_active: bool,
+	pub top_belief: f32,
+	pub second_belief: f32,
 }
 
 fn char_index(byte: u8) -> usize {
@@ -519,6 +535,7 @@ pub struct Corrector {
 	context_models: Vec<ContextModel>,
 	/// First language with a context model; used for the calibration slot and
 	/// the suggestion-only next-word channel.
+	#[cfg_attr(not(feature = "calibration_apply"), allow(dead_code))]
 	context_language: Option<&'static Language>,
 	/// Words whose hashes appear in the context model, built on first use.
 	context_words: OnceLock<HashMap<u64, &'static Word>>,
@@ -2440,7 +2457,7 @@ impl Corrector {
 			let language = self.context_language.map(|language| language.id);
 			let supported = (
 				context.rerank_apply
-				&& matches!(language, Some("en" | "fr" | "es" | "it"))
+				&& matches!(language, Some("en" | "en-US" | "fr" | "es" | "it"))
 			);
 			if supported && !personal_exact {
 				let decision = self.calibration_rows(
@@ -2448,6 +2465,7 @@ impl Corrector {
 					context,
 					&suggestion.candidates,
 					suggestion.apply,
+					None,
 				);
 				if let Some(apply) = (
 					self
@@ -2458,9 +2476,10 @@ impl Corrector {
 						&mut suggestion.candidates,
 					)
 				) {
-					// The model may add applies, but it must not suppress an
-					// apply the production decision already supports.
-					suggestion.apply = apply || suggestion.apply;
+					// For supported languages the calibrated model is the primary
+					// decision: it may apply where the heuristic kept and keep where
+					// the heuristic applied.
+					suggestion.apply = apply;
 				}
 			}
 		}
@@ -3062,7 +3081,18 @@ impl Corrector {
 		context: &SuggestContext,
 	) -> CalibrationDecision {
 		let suggestion = self.suggest_with_context(typed, personal, context);
-		self.calibration_rows(typed, context, &suggestion.candidates, suggestion.apply)
+		self.calibration_rows(typed, context, &suggestion.candidates, suggestion.apply, None)
+	}
+
+	/// Same rows as [`Self::calibration_decision`], built from a suggestion that
+	/// was already produced for the same typed token and context.
+	pub fn calibration_decision_from(
+		&self,
+		typed: &str,
+		context: &SuggestContext,
+		suggestion: &Suggestion,
+	) -> CalibrationDecision {
+		self.calibration_rows(typed, context, &suggestion.candidates, suggestion.apply, None)
 	}
 
 	fn calibration_rows(
@@ -3071,6 +3101,7 @@ impl Corrector {
 		context: &SuggestContext,
 		candidates: &[Candidate],
 		apply: bool,
+		candidate_limit: Option<usize>,
 	) -> CalibrationDecision {
 		let lower = typed.to_lowercase();
 		let typed_word = self.exact(&lower);
@@ -3088,8 +3119,11 @@ impl Corrector {
 		let typed_listed = keys
 		. as_ref()
 		. is_some_and(|keys| self.context_has_evidence(keys, &lower));
-		let mut rows = Vec::with_capacity(candidates.len() + 1);
-		for candidate in candidates {
+		let row_candidate_count = candidate_limit
+		. map(|limit| limit.min(candidates.len()))
+		. unwrap_or(candidates.len());
+		let mut rows = Vec::with_capacity(row_candidate_count + 1);
+		for candidate in &candidates[..row_candidate_count] {
 			let candidate_log = (
 				keys
 				. as_ref()
@@ -3121,6 +3155,10 @@ impl Corrector {
 				personal: candidate.personal,
 				generated: candidate.generated,
 				context_only: candidate.context_only,
+				belief: candidate.apply_belief(),
+				context_bonus: candidate.context_bonus,
+				accent_only: accent_only(&candidate.text, &lower),
+				adds_accent: adds_accent(&candidate.text, &lower),
 			});
 		}
 		rows.push(CalibrationRow {
@@ -3143,6 +3181,10 @@ impl Corrector {
 			personal: false,
 			generated: false,
 			context_only: false,
+			belief: typed_log_freq * AGGRESSIVE_WEIGHT,
+			context_bonus: 0.0,
+			accent_only: false,
+			adds_accent: false,
 		});
 		let top_score = (
 			candidates
@@ -3156,12 +3198,32 @@ impl Corrector {
 			. map(|candidate| candidate.score)
 			. unwrap_or(f32::NEG_INFINITY)
 		);
+		let context_active = (
+			candidates
+			. iter()
+			. any(|candidate| candidate.context_bonus != 0.0)
+		);
+		let top_belief = (
+			candidates
+			. first()
+			. map(|candidate| candidate.apply_belief())
+			. unwrap_or(f32::NEG_INFINITY)
+		);
+		let second_belief = (
+			candidates
+			. get(1)
+			. map(|candidate| candidate.apply_belief())
+			. unwrap_or(f32::NEG_INFINITY)
+		);
 		CalibrationDecision {
 			rows,
 			apply,
 			candidate_count: candidates.len() + 1,
 			top_score,
 			second_score,
+			context_active,
+			top_belief,
+			second_belief,
 		}
 	}
 
@@ -3222,6 +3284,13 @@ fn calibration_features(
 ) -> [f32; calibration_model::FEATURES] {
 	let typed_prior = row.typed_log_freq * AGGRESSIVE_WEIGHT;
 	let rate = row.cost / row.span.max(1) as f32;
+	let typed_belief = typed_prior;
+	let belief = row.belief;
+	let belief_diff = if row.is_keep { 0.0 } else { belief - typed_belief };
+	let context_active = decision.context_active as u8 as f32;
+	let top_belief = calibration_finite(decision.top_belief);
+	let second_belief = calibration_finite(decision.second_belief);
+	let belief_gap = top_belief - second_belief;
 	let top_score = calibration_finite(decision.top_score);
 	let second_score = calibration_finite(decision.second_score);
 	let language = [
@@ -3269,6 +3338,16 @@ fn calibration_features(
 		row.personal as u8 as f32,
 		row.generated as u8 as f32,
 		row.context_only as u8 as f32,
+		belief,
+		belief_diff,
+		row.context_bonus,
+		context_active,
+		top_belief,
+		second_belief,
+		belief_gap,
+		row.accent_only as u8 as f32,
+		row.adds_accent as u8 as f32,
+		decision.apply as u8 as f32,
 		language[0] as u8 as f32,
 		language[1] as u8 as f32,
 		language[2] as u8 as f32,
@@ -3338,6 +3417,9 @@ struct CalibrationThresholds {
 	candidate: f32,
 	accent_keep_max: f32,
 	insertion_keep_max: f32,
+	production_suppress: f32,
+	suppress_keep_min: f32,
+	suppress_top_prob_max: f32,
 }
 
 #[cfg(feature = "calibration_apply")]
@@ -3371,6 +3453,24 @@ fn calibration_thresholds() -> &'static CalibrationThresholds {
 			. and_then(|value| value.parse().ok())
 			. unwrap_or(INSERTION_KEEP_MAX)
 		),
+		production_suppress: (
+			std::env::var("T1_PRODUCTION_SUPPRESS_THRESHOLD")
+			. ok()
+			. and_then(|value| value.parse().ok())
+			. unwrap_or(PRODUCTION_SUPPRESS_THRESHOLD)
+		),
+		suppress_keep_min: (
+			std::env::var("T1_SUPPRESS_KEEP_MIN")
+			. ok()
+			. and_then(|value| value.parse().ok())
+			. unwrap_or(PRODUCTION_SUPPRESS_KEEP_MIN)
+		),
+		suppress_top_prob_max: (
+			std::env::var("T1_SUPPRESS_TOP_PROB_MAX")
+			. ok()
+			. and_then(|value| value.parse().ok())
+			. unwrap_or(PRODUCTION_SUPPRESS_TOP_PROB_MAX)
+		),
 	})
 }
 
@@ -3393,8 +3493,10 @@ fn keep_threshold_for(language: &str) -> f32 {
 impl Corrector {
 	/// Apply the two-stage calibration model to the finished candidate list.
 	/// Returns `None` when the model cannot decide, otherwise `Some(apply)`.
-	/// A production apply is always preserved; the model may reorder the strip
-	/// only when it is adding a new apply.
+	/// For the supported Latin languages the calibrated keep model is the
+	/// primary decision: it may suppress a production apply and it may rescue a
+	/// correction the heuristic withheld. The candidate ranker picks the rescued
+	/// candidate; production applies keep their established top candidate.
 	fn calibration_apply(
 		&self,
 		lower: &str,
@@ -3408,11 +3510,6 @@ impl Corrector {
 			// keep the production decision unchanged.
 			return None;
 		}
-		if decision.apply {
-			// Never disturb a correction the production decision already
-			// trusts; the model is only allowed to rescue missed applies.
-			return Some(true);
-		}
 		let boundary = calibration_boundary(context);
 		// Repeated-letter interjections (`mmm`, `hmmm`, `zzz`) are deliberate
 		// tokens, not doubled-letter typos.
@@ -3424,45 +3521,22 @@ impl Corrector {
 		}
 		let keep = decision.rows.iter().find(|row| row.is_keep)?;
 		let top = decision.rows.iter().find(|row| !row.is_keep);
-		let keep_features = calibration_features(keep, decision, language, boundary, context.question);
+		let keep_features = calibration_features(
+			keep,
+			decision,
+			language,
+			boundary,
+			context.question,
+		);
 		let top_features = (
 			top
-			. map(|row| calibration_features(row, decision, language, boundary, context.question))
+			. map(|row| {
+				calibration_features(row, decision, language, boundary, context.question)
+			})
 			. unwrap_or([0.0; calibration_model::FEATURES])
 		);
 		let keep_probability = calibration_keep_probability(&keep_features, &top_features);
 		let thresholds = calibration_thresholds();
-		let tuning = tuning();
-		let typed_score = keep.typed_log_freq * AGGRESSIVE_WEIGHT;
-		let typed_rare = typed_score < ACCENT_RARE_SCORE;
-		let accent_top = top.is_some_and(|row| {
-			row.typed_known && adds_accent(&row.candidate, lower)
-		});
-		let accent_rescue = (
-			accent_top
-			&& typed_rare
-			&& keep_probability < thresholds.accent_keep_max
-		);
-		let insertion_top = top.is_some_and(|row| {
-			row.typed_known
-			&& row.tier == 2
-			&& row.candidate_len == row.typed_len + 1
-			&& (row.cost - INSERTION_COST).abs() <= 0.01
-		});
-		let insertion_rescue = (
-			insertion_top
-			&& keep_probability < thresholds.insertion_keep_max
-		);
-		let keep_limit = if accent_top {
-			thresholds.accent_keep_max
-		} else if insertion_top {
-			thresholds.insertion_keep_max
-		} else {
-			keep_threshold_for(language)
-		};
-		if keep_probability >= keep_limit {
-			return Some(false);
-		}
 		let candidates: Vec<&CalibrationRow> = (
 			decision
 			. rows
@@ -3476,7 +3550,9 @@ impl Corrector {
 		let features: Vec<[f32; calibration_model::FEATURES]> = (
 			candidates
 			. iter()
-			. map(|row| calibration_features(row, decision, language, boundary, context.question))
+			. map(|row| {
+				calibration_features(row, decision, language, boundary, context.question)
+			})
 			. collect()
 		);
 		let scores: Vec<f32> = (
@@ -3486,6 +3562,47 @@ impl Corrector {
 			. collect()
 		);
 		let probabilities = calibration_softmax(&scores);
+		let top_probability = probabilities[0];
+		if decision.apply {
+			let known_suppress = (
+				top.is_some_and(|row| row.typed_known)
+				&& keep_probability >= thresholds.production_suppress
+			);
+			let ranker_suppress = (
+				keep_probability >= thresholds.suppress_keep_min
+				&& top_probability < thresholds.suppress_top_prob_max
+			);
+			if known_suppress || ranker_suppress {
+				return Some(false);
+			}
+			// A production apply already passed the heuristic guards; keep its
+			// top candidate unless the calibrated model suppressed it.
+			return Some(true);
+		}
+		let accent_top = (
+			top.is_some_and(|row| {
+				row.typed_known && adds_accent(&row.candidate, lower)
+			})
+		);
+		let insertion_top = (
+			top.is_some_and(|row| {
+				row.typed_known
+				&& row.tier == 2
+				&& row.candidate_len == row.typed_len + 1
+				&& (row.cost - INSERTION_COST).abs() <= 0.01
+				&& row.typed_log_freq * AGGRESSIVE_WEIGHT < tuning().common_word_score
+			})
+		);
+		let keep_limit = if accent_top {
+			thresholds.accent_keep_max
+		} else if insertion_top {
+			thresholds.insertion_keep_max
+		} else {
+			keep_threshold_for(language)
+		};
+		if keep_probability >= keep_limit {
+			return Some(false);
+		}
 		let best = (
 			probabilities
 			. iter()
@@ -3497,21 +3614,51 @@ impl Corrector {
 		if probabilities[best] < thresholds.candidate {
 			return Some(false);
 		}
-		if accent_top && best != 0 {
-			// The accent rescue only applies the production top candidate.
-			return Some(false);
-		}
-		if insertion_top && best != 0 {
-			// The insertion rescue only applies the production top candidate.
-			return Some(false);
-		}
 		let chosen = candidates[best];
-		if chosen.tier >= 3 {
-			// Last-resort candidates are offered but never auto-applied.
+		if chosen.tier >= 3 || chosen.personal || chosen.generated || chosen.context_only {
+			// Last-resort, personal, generated and context-only candidates are
+			// suggestions, never automatic replacements.
 			return Some(false);
 		}
-		if chosen.personal || chosen.context_only || chosen.generated {
+		if (accent_top || insertion_top) && best != 0 {
+			// The accent/insertion rescue thresholds only apply to the
+			// production top candidate.
 			return Some(false);
+		}
+		let is_known = self.is_known(lower);
+		// Accent-only variants of a word that is already valid cannot normally
+		// be separated by a word prior: the more frequent unaccented form wins.
+		// Inside a question or exclamation the `?`/`?` row is a strong signal for
+		// interrogative forms (`que`/`qu?`, `como`/`c?mo`); otherwise only a rare
+		// typed word may take the accent rescue.
+		if is_known && accent_only(&chosen.candidate, lower) {
+			let candidate_rate = chosen.cost / chosen.span.max(1) as f32;
+			let question_support = (
+				context.question
+				&& !self.near_contraction_key(lower)
+				&& chosen.candidate_listed
+				&& (
+					chosen.context_log - chosen.typed_context_log
+					>= tuning().accent_question_margin
+				)
+				&& chosen.tier < 3
+				&& candidate_rate <= tuning().max_apply_rate
+				&& chosen.max_step <= tuning().max_apply_step
+			);
+			let typed_score = keep.typed_log_freq * AGGRESSIVE_WEIGHT;
+			let rescue_support = (
+				adds_accent(&chosen.candidate, lower)
+				&& typed_score < ACCENT_RARE_SCORE
+				&& keep_probability < thresholds.accent_keep_max
+				&& !chosen.typed_listed
+				&& !self.near_contraction_key(lower)
+				&& chosen.tier < 3
+				&& candidate_rate <= tuning().max_apply_rate
+				&& chosen.max_step <= tuning().max_apply_step
+			);
+			if !(question_support || rescue_support) {
+				return Some(false);
+			}
 		}
 		// Never apply the bare form of a contraction that is also on offer:
 		// `were` must not replace `ewve` when `we're` is the contraction.
@@ -3523,58 +3670,11 @@ impl Corrector {
 		if contraction_form {
 			return Some(false);
 		}
-		let is_known = self.is_known(lower);
-		if is_known && !accent_only(&chosen.candidate, lower) && !insertion_rescue {
-			// A valid typed word is only replaced when the context strongly
-			// supports the alternative and does not already support the typed
-			// word. This mirrors the production real-word promotion gate.
-			let supported = (
-				chosen.candidate_listed
-				&& !chosen.typed_listed
-				&& (
-					chosen.context_log - chosen.typed_context_log
-					>= tuning.context_auto_promote_margin
-				)
-			);
-			if !supported {
-				return Some(false);
-			}
-		}
-		if is_known && accent_only(&chosen.candidate, lower) {
-			let question_support = (
-				context.question
-				&& !self.near_contraction_key(lower)
-				&& chosen.candidate_listed
-				&& (
-					chosen.context_log - chosen.typed_context_log
-					>= tuning.accent_question_margin
-				)
-				&& chosen.tier < 3
-				&& chosen.cost / chosen.span.max(1) as f32 <= tuning.max_apply_rate
-				&& chosen.max_step <= tuning.max_apply_step
-			);
-			let rescue_support = (
-				accent_rescue
-				&& adds_accent(&chosen.candidate, lower)
-				&& !chosen.typed_listed
-				&& !self.near_contraction_key(lower)
-				&& chosen.tier < 3
-				&& chosen.cost / chosen.span.max(1) as f32 <= tuning.max_apply_rate
-				&& chosen.max_step <= tuning.max_apply_step
-			);
-			if !(question_support || rescue_support) {
-				return Some(false);
-			}
-		}
-		if is_known && self.near_contraction_key(lower) {
-			// A valid word one key away from a contraction stays as typed; the
-			// engine only promotes the forced contraction at a sentence start.
-			return Some(false);
-		}
 		let contraction_surfaces = self.contraction_surfaces();
-		let chosen_is_contraction = contraction_surfaces.contains(&chosen.candidate.to_lowercase());
-		if insertion_rescue && chosen_is_contraction {
-			// The insertion rescue never applies a contraction.
+		let chosen_is_contraction = contraction_surfaces.contains(&chosen_bare);
+		if is_known && !chosen_is_contraction && self.near_contraction_key(lower) {
+			// A valid word one key away from a contraction stays as typed when the
+			// chosen candidate is not that contraction.
 			return Some(false);
 		}
 		let contractions: Vec<&Candidate> = (
@@ -3591,16 +3691,31 @@ impl Corrector {
 			&& chosen.score - candidate.score < CONTRACTION_APPLY_MARGIN
 		});
 		if !chosen_is_contraction {
-			if insertion_rescue {
-				if close {
-					return Some(false);
-				}
-			} else if !contractions.is_empty() {
+			if !contractions.is_empty() && !insertion_top {
 				// Any contraction on offer makes a bare-word replacement unsafe.
+				return Some(false);
+			}
+			if insertion_top && close {
 				return Some(false);
 			}
 		} else if close {
 			return Some(false);
+		}
+		if is_known && !accent_only(&chosen.candidate, lower) && !insertion_top {
+			// A valid typed word is only replaced by a strongly supported
+			// continuation: the candidate is listed, the typed word is not, and
+			// the context ratio clears the promotion margin.
+			let supported = (
+				chosen.candidate_listed
+				&& !chosen.typed_listed
+				&& (
+					chosen.context_log - chosen.typed_context_log
+					>= tuning().context_auto_promote_margin
+				)
+			);
+			if !supported {
+				return Some(false);
+			}
 		}
 		if best != 0 {
 			let Some(index) = (

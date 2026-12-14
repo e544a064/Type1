@@ -47,7 +47,7 @@ impl Dump {
 		let mut writer = BufWriter::new(file);
 		writeln!(
 			writer,
-			"case_id\tlanguage\tclass\tsplit\tboundary\tquestion\tintended\tcandidate\tcandidate_len\ttyped_len\tis_keep\tlabel\tapply\tcandidate_count\ttop_score\tsecond_score\tscore\tprior\tcost\tspan\tmax_step\ttier\tcontext_log\ttyped_context_log\tcontext_ratio\ttyped_listed\tcandidate_listed\ttyped_known\ttyped_log_freq\tpersonal\tgenerated\tcontext_only\tintended_present"
+			"case_id\tlanguage\tclass\tsplit\tboundary\tquestion\tintended\tcandidate\tcandidate_len\ttyped_len\tis_keep\tlabel\tapply\tcandidate_count\ttop_score\tsecond_score\tscore\tprior\tcost\tspan\tmax_step\ttier\tcontext_log\ttyped_context_log\tcontext_ratio\ttyped_listed\tcandidate_listed\ttyped_known\ttyped_log_freq\tpersonal\tgenerated\tcontext_only\tintended_present\tbelief\tcontext_bonus\taccent_only\tadds_accent\tcontext_active\ttop_belief\tsecond_belief"
 		)
 		. expect("dump header");
 		Dump {
@@ -102,7 +102,7 @@ impl Dump {
 			};
 			writeln!(
 				self.writer,
-				"{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+				"{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
 				case_id,
 				language,
 				class,
@@ -136,10 +136,28 @@ impl Dump {
 				row.generated as u8,
 				row.context_only as u8,
 				intended_present as u8,
+				row.belief,
+				row.context_bonus,
+				row.accent_only as u8,
+				row.adds_accent as u8,
+				decision.context_active as u8,
+				decision.top_belief,
+				decision.second_belief,
 			)
 			.expect("dump row");
 		}
 	}
+}
+
+#[cfg(feature = "calibration")]
+fn dump_only() -> bool {
+	static ONLY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+	*ONLY.get_or_init(|| std::env::var_os("T1_DUMP_ONLY").is_some())
+}
+
+#[cfg(not(feature = "calibration"))]
+fn dump_only() -> bool {
+	false
 }
 
 #[cfg(feature = "calibration")]
@@ -857,32 +875,32 @@ fn evaluate(
 					.position(|kind| *kind == Kind::Elision)
 					.expect("elision kind");
 					if baseline[index].cases < class_cap {
-						let suggestion = profile.suggest(&error);
+						let suggestion_context = SuggestContext {
+							previous: &previous,
+							sentence_start,
+							question,
+							rerank_apply: true,
+						};
+						let suggestion = profile.suggest_with_context(
+							&error,
+							&personal,
+							&suggestion_context,
+						);
 						// Train only elisions the corrector can actually offer.
 						if rank(&suggestion.candidates, &lower).is_some() {
-							baseline[index].record(&suggestion, &lower);
-							let suggestion = profile.suggest_with_context(
-								&error,
-								&personal,
-								&SuggestContext {
-									previous: &previous,
-									sentence_start,
-									question,
-									rerank_apply: true,
-								},
-							);
+							if dump_only() {
+								baseline[index].cases += 1;
+							} else {
+								let baseline_suggestion = profile.suggest(&error);
+								baseline[index].record(&baseline_suggestion, &lower);
+							}
 							contextual[index].record(&suggestion, &lower);
 							#[cfg(feature = "calibration")]
 							if let Some(dump) = dump.as_mut() {
-								let decision = profile.calibration_decision(
+								let decision = profile.calibration_decision_from(
 									&error,
-									&personal,
-									&SuggestContext {
-										previous: &previous,
-										sentence_start,
-										question,
-										rerank_apply: true,
-									},
+									&suggestion_context,
+									&suggestion,
 								);
 								let case_id = format!(
 									"{language}:elision:{sentence_index}:{token_index}"
@@ -908,30 +926,33 @@ fn evaluate(
 			}
 			let known = is_known(&profile, &lower);
 			if clean_baseline.tokens < clean_cap {
-				let suggestion = profile.suggest(&lower);
-				clean_baseline.record(&lower, known, &suggestion);
+				let suggestion_context = SuggestContext {
+					previous: &previous,
+					sentence_start,
+					question,
+					rerank_apply: true,
+				};
 				let suggestion = profile.suggest_with_context(
 					&lower,
 					&personal,
-					&SuggestContext {
-						previous: &previous,
-						sentence_start,
-						question,
-						rerank_apply: true,
-					},
+					&suggestion_context,
 				);
 				clean_context.record(&lower, known, &suggestion);
+				if dump_only() {
+					clean_baseline.tokens += 1;
+					if known {
+						clean_baseline.known += 1;
+					}
+				} else {
+					let baseline_suggestion = profile.suggest(&lower);
+					clean_baseline.record(&lower, known, &baseline_suggestion);
+				}
 				#[cfg(feature = "calibration")]
 				if let Some(dump) = dump.as_mut() {
-					let decision = profile.calibration_decision(
+					let decision = profile.calibration_decision_from(
 						&lower,
-						&personal,
-						&SuggestContext {
-							previous: &previous,
-							sentence_start,
-							question,
-							rerank_apply: true,
-						},
+						&suggestion_context,
+						&suggestion,
 					);
 					let case_id =
 						format!("{language}:clean:{sentence_index}:{token_index}");
@@ -962,30 +983,30 @@ fn evaluate(
 				{
 					continue;
 				}
-				let suggestion = profile.suggest(&error);
-				baseline[index].record(&suggestion, &lower);
+				let suggestion_context = SuggestContext {
+					previous: &previous,
+					sentence_start,
+					question,
+					rerank_apply: true,
+				};
 				let suggestion = profile.suggest_with_context(
 					&error,
 					&personal,
-					&SuggestContext {
-						previous: &previous,
-						sentence_start,
-						question,
-						rerank_apply: true,
-					},
+					&suggestion_context,
 				);
 				contextual[index].record(&suggestion, &lower);
+				if dump_only() {
+					baseline[index].cases += 1;
+				} else {
+					let baseline_suggestion = profile.suggest(&error);
+					baseline[index].record(&baseline_suggestion, &lower);
+				}
 				#[cfg(feature = "calibration")]
 				if let Some(dump) = dump.as_mut() {
-					let decision = profile.calibration_decision(
+					let decision = profile.calibration_decision_from(
 						&error,
-						&personal,
-						&SuggestContext {
-							previous: &previous,
-							sentence_start,
-							question,
-							rerank_apply: true,
-						},
+						&suggestion_context,
+						&suggestion,
 					);
 					let case_id =
 						format!("{language}:{}:{sentence_index}:{token_index}", kind.name());

@@ -198,6 +198,17 @@ impl Profile {
 		self.corrector().calibration_decision(typed, personal, context)
 	}
 
+	/// Dev-only: calibration rows built from an existing suggestion.
+	#[cfg(feature = "calibration")]
+	pub fn calibration_decision_from(
+		&self,
+		typed: &str,
+		context: &SuggestContext,
+		suggestion: &Suggestion,
+	) -> crate::correction::CalibrationDecision {
+		self.corrector().calibration_decision_from(typed, context, suggestion)
+	}
+
 	/// Dev-only: production context log probability for one word.
 	#[cfg(feature = "calibration")]
 	pub fn context_log(&self, context: &SuggestContext, word: &str) -> f32 {
