@@ -877,11 +877,12 @@ The active dictionaries are pooled:
 The contraction conflict rule in §5.7 prevents a contraction key from
 overriding a valid word in another active language.
 
-Sentence context is available for English, French, Spanish and Italian. The
-corrector uses the model of the first active language that ships one, so a
-mixed profile still gets a single consistent prior. Korean has no bigram model;
-its particle and spacing behaviour is left to the dictionary and morphology
-channels.
+Sentence context is available for English, French, Spanish and Italian. In a
+mixed profile the corrector consults **every** active model and gives each
+candidate its best n-gram evidence, so `<start> my` from the English model can
+outweigh a French elision that the French start row does not support. Korean
+has no bigram model; its particle and spacing behaviour is left to the
+dictionary and morphology channels.
 
 English has two locale dictionaries: `en` (British) and `en-US` (American).
 Each is canonical for its variety: the British list contains `colour`, `centre`
@@ -1702,7 +1703,7 @@ cargo run --release --no-default-features --features calibration \
 --example context_accuracy
 ```
 
-The full Rust suite passes (314 tests, including all 30 interaction tests).
+The full Rust suite passes (316 tests, including all 30 interaction tests).
 
 ## 15. Performance and memory
 
@@ -1727,7 +1728,7 @@ The correction path is bounded and allocation-conscious:
 - Known words pay one insertion scan: at most 26 × length folded dictionary
   lookups, capped to two candidates; the engine suggestion cache amortises it.
 
-The full Rust suite (314 tests, including all 30 interaction tests) passes, and
+The full Rust suite (316 tests, including all 30 interaction tests) passes, and
 `lintDebug` and `assembleDebug` build successfully with this change.
 
 ## 16. Future work

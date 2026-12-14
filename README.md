@@ -124,7 +124,10 @@ strip and release on the letter you want.
 - Sentence-context n-gram reranking (British and American English, French,
   Spanish and Italian) uses the previous two context tokens, including clause
   punctuation (`petit, peut` is not treated as `petit peu`), with a trigram
-  table that backs off to the bigram. Question and exclamation openers (`¿`, `¡`) get their own rows, so
+  table that backs off to the bigram. In a mixed-language profile every active
+  model is consulted and each candidate takes its best evidence, so an English
+  sentence start can prefer `my` over a French elision that the French model
+  does not support there. Question and exclamation openers (`¿`, `¡`) get their own rows, so
   Spanish interrogative accents (`que → qué`, `como → cómo`) are corrected in
   questions. The same prior joins the automatic keep/replace decision as a
   signed term, can add a suggestion-only alternative for valid words
@@ -553,7 +556,7 @@ keyboard switcher.
 ### 3. Test without a device
 
 ```powershell
-# core logic: 314 tests, over 200,000 daily-life sentences across five
+# core logic: 316 tests, over 200,000 daily-life sentences across five
 # languages (with separate British and American English), 16,195
 # typo/contraction fixture rows, ~30,000 full interaction
 # sessions, 1,836 exact contraction cases, 7,695 fuzzy contraction executions
@@ -698,7 +701,7 @@ otherwise `assembleRelease` produces an unsigned APK.
 
 This snapshot was built and linted on Windows with:
 
-- Rust 1.101 (nightly), `cargo test`: 314 tests, 14 ignored slow/report layers,
+- Rust 1.101 (nightly), `cargo test`: 316 tests, 14 ignored slow/report layers,
   over 200,000 daily-life sentences across five languages (with separate British
   and American English), plus
   the 16,195 typo/contraction fixture rows, ~30,000 generated interaction
