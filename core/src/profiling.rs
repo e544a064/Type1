@@ -12,20 +12,22 @@ pub(crate) enum Phase {
 	Candidates = 0,
 	KnownElisions = 1,
 	KnownInsertions = 2,
-	Neighbour = 3,
-	Alias = 4,
-	Personal = 5,
-	AggressiveElisions = 6,
-	Contractions = 7,
-	LastResort = 8,
+	KnownDeletions = 3,
+	Neighbour = 4,
+	Alias = 5,
+	Personal = 6,
+	AggressiveElisions = 7,
+	Contractions = 8,
+	LastResort = 9,
 }
 
-const PHASE_COUNT: usize = 9;
+const PHASE_COUNT: usize = 10;
 
 const NAMES: [&str; PHASE_COUNT] = [
 	"candidates",
 	"known elisions",
 	"known insertions",
+	"known deletions",
 	"neighbour",
 	"alias",
 	"personal",

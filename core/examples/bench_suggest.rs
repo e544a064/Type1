@@ -8,6 +8,8 @@
 
 use std::time::Instant;
 
+use type1_core::correction::SuggestContext;
+use type1_core::personal::PersonalLexicon;
 use type1_core::profiling;
 use type1_core::Profile;
 
@@ -42,6 +44,42 @@ fn run(name: &str, layout: &str, languages: &[&str], tokens: &[&str], rounds: us
 	println!(
 		"{name}: {total_ms:.3} ms/suggestion over {count} calls"
 	);
+	print_phases(count, total_ms);
+}
+
+fn run_context(
+	name: &str,
+	layout: &str,
+	languages: &[&str],
+	tokens: &[&str],
+	previous: &[&str],
+	question: bool,
+	rounds: usize,
+) {
+	let profile = Profile::from_ids(layout, languages).expect("profile");
+	let personal = PersonalLexicon::default();
+	let previous: Vec<String> = previous.iter().map(|word| word.to_string()).collect();
+	let context = SuggestContext {
+		previous: &previous,
+		sentence_start: previous.is_empty(),
+		question,
+		rerank_apply: true,
+	};
+	for token in tokens {
+		let _ = profile.suggest_with_context(token, &personal, &context);
+	}
+	profiling::reset();
+	let start = Instant::now();
+	let mut count = 0usize;
+	for _ in 0..rounds {
+		for token in tokens {
+			let _ = profile.suggest_with_context(token, &personal, &context);
+			count += 1;
+		}
+	}
+	let elapsed = start.elapsed();
+	let total_ms = elapsed.as_secs_f64() * 1000.0 / count as f64;
+	println!("{name}: {total_ms:.3} ms/suggestion over {count} calls");
 	print_phases(count, total_ms);
 }
 
@@ -86,4 +124,40 @@ fn main() {
 		100,
 	);
 	run("ko known", "sebeolsik", &["ko"], &["한국", "사람", "안녕"], 200);
+	run_context(
+		"en context typos",
+		"qwerty",
+		&["en"],
+		&["breathtakng", "recieve", "teh", "thier", "ndppl"],
+		&["this", "is"],
+		false,
+		200,
+	);
+	run_context(
+		"en context known",
+		"qwerty",
+		&["en"],
+		&["hello", "keyboard"],
+		&["this", "is"],
+		false,
+		300,
+	);
+	run_context(
+		"fr context typos",
+		"azerty",
+		&["fr"],
+		&["bonjor", "magnifiqe", "ecole", "taipe", "jai", "vqjmd"],
+		&["ce", "est"],
+		false,
+		200,
+	);
+	run_context(
+		"es context known",
+		"qwerty",
+		&["es"],
+		&["hola", "cielo", "teclado"],
+		&["como", "esta"],
+		true,
+		200,
+	);
 }

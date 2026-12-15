@@ -84,6 +84,8 @@ NUMERIC = [
     "accent_context_ratio",
     "insertion_candidate",
     "insertion_context_ratio",
+    "deletion_candidate",
+    "deletion_context_ratio",
     "known_context_ratio",
 ]
 
@@ -94,19 +96,29 @@ BOUNDARIES = ["start", "space", ",", ";", ":", "¿", "¡"]
 # Shipped runtime policy (core/src/correction.rs). The offline selection
 # evaluates the same rescue guards and production-apply suppression as the
 # integrated engine.
-PRODUCTION_SUPPRESS_THRESHOLD = 0.65
-PRODUCTION_SUPPRESS_KEEP_MIN = 0.40
-PRODUCTION_SUPPRESS_TOP_PROB_MAX = 0.20
+PRODUCTION_SUPPRESS_THRESHOLD = 0.75
+PRODUCTION_SUPPRESS_KEEP_MIN = 0.50
+PRODUCTION_SUPPRESS_TOP_PROB_MAX = 0.30
+QUESTION_ACCENT_SUPPRESS_THRESHOLD = 0.85
 CANDIDATE_THRESHOLD_BY_LANGUAGE = {
-    "en": 0.35,
-    "en-US": 0.35,
+    "en": 0.30,
+    "en-US": 0.30,
     "es": 0.30,
-    "fr": 0.40,
-    "it": 0.35,
+    "fr": 0.20,
+    "it": 0.20,
+}
+SUPPRESS_THRESHOLD_BY_LANGUAGE = {
+    "en": 0.95,
+    "en-US": 0.95,
+    "es": 0.75,
+    "fr": 0.95,
+    "it": 0.92,
 }
 ACCENT_KEEP_MAX = 0.30
 ACCENT_RARE_SCORE = 6.7
 INSERTION_KEEP_MAX = 0.30
+DELETION_RARE_SCORE = 5.0
+DELETION_KEEP_MAX = 0.30
 INSERTION_COST = 5.0
 COMMON_WORD_SCORE = 10.5
 CONTEXT_AUTO_PROMOTE_MARGIN = 4.5
@@ -159,13 +171,20 @@ def features(row):
         and abs(cost - 5.0) <= 0.01
         and typed_log_freq * 1.5 < 10.5
     ) else 0.0
+    deletion_candidate = 1.0 if (
+        typed_known_flag > 0.0
+        and abs(finite(row["tier"]) - 2.0) <= 0.01
+        and abs(typed_len - candidate_len - 1.0) <= 0.01
+        and abs(cost - 5.0) <= 0.01
+    ) else 0.0
+    prior_diff = 0.0 if is_keep != 0.0 else candidate_prior - typed_prior
     numeric = [
         finite(row["is_keep"]),
         finite(row["typed_known"]),
         typed_log_freq,
         typed_prior,
         candidate_prior,
-        candidate_prior - typed_prior,
+        prior_diff,
         finite(row["score"]),
         cost,
         cost / span,
@@ -201,6 +220,8 @@ def features(row):
         accent_only * context_ratio,
         insertion_candidate,
         insertion_candidate * context_ratio,
+        deletion_candidate,
+        deletion_candidate * context_ratio,
         finite(row["typed_known"]) * context_ratio,
     ]
     categorical = (
@@ -444,6 +465,7 @@ def main():
     keep_idx = np.empty(case_count, dtype=np.int64)
     top_idx = np.full(case_count, -1, dtype=np.int64)
     top_prob = np.zeros(case_count)
+    top_second_prob = np.zeros(case_count)
     top_label = np.zeros(case_count, dtype=np.int64)
     ranker_label = np.zeros(case_count, dtype=np.int64)
     ranker_prob = np.zeros(case_count)
@@ -455,6 +477,10 @@ def main():
             top = candidates[0]
             top_idx[position] = top
             top_prob[position] = candidate_prob[top]
+            if len(candidates) > 1:
+                top_second_prob[position] = max(
+                    candidate_prob[index] for index in candidates[1:]
+                )
             top_label[position] = data[top][1]
             ranked = max(candidates, key=lambda index: candidate_prob[index])
             ranker_label[position] = data[ranked][1]
@@ -507,6 +533,13 @@ def main():
         & (np.abs(cost - INSERTION_COST) <= 0.01)
         & (typed_score < COMMON_WORD_SCORE)
     )
+    deletion_candidate = (
+        known
+        & (tier == 2)
+        & (candidate_len + 1 == typed_len)
+        & (np.abs(cost - INSERTION_COST) <= 0.01)
+    )
+    deletion_top = deletion_candidate & (typed_score < DELETION_RARE_SCORE)
     question_support = (
         adds_accent_top
         & (question == 1)
@@ -534,7 +567,10 @@ def main():
     rescue_guard = (
         ~known
         | (accent_only_top & accent_guard_ok)
-        | (~accent_only_top & (insertion_top | known_gate_ok))
+        | (
+            ~accent_only_top
+            & (insertion_top | deletion_top | (known_gate_ok & ~deletion_candidate))
+        )
     )
     rescue_allowed = base_guard & rescue_guard
 
@@ -545,14 +581,36 @@ def main():
     # is not the intended word.
     suppress_train = (split_of == "train") & production_apply & has_top
     suppress_y = (1 - top_label[suppress_train]).astype(np.float64)
+    suppress_extras = np.stack(
+        [
+            top_prob,
+            top_second_prob,
+            ranker_prob,
+            top_prob - top_second_prob,
+            ranker_prob - top_prob,
+        ],
+        axis=1,
+    )
+    suppress_features = np.concatenate([keep_x, suppress_extras], axis=1)
+    suppress_clean_weight = float(os.environ.get("T1_SUPPRESS_CLEAN_WEIGHT", "1.0"))
+    suppress_weight = np.where(
+        is_clean[suppress_train], suppress_clean_weight, 1.0
+    ).astype(np.float64)
     suppress_mean, suppress_scale, suppress_weights = train_binary(
-        keep_x[suppress_train], suppress_y
+        suppress_features[suppress_train],
+        suppress_y,
+        sample_weight=suppress_weight,
     )
     suppress_prob = predict_binary(
-        keep_x, suppress_mean, suppress_scale, suppress_weights
+        suppress_features, suppress_mean, suppress_scale, suppress_weights
     )
 
-    def applied_for(keep_thresholds, candidate_threshold, suppress_threshold):
+    def applied_for(
+        keep_thresholds,
+        candidate_threshold,
+        suppress_threshold,
+        suppress_by_language=None,
+    ):
         if isinstance(keep_thresholds, dict):
             thresholds = np.asarray(
                 [keep_thresholds[language] for language in language_of]
@@ -562,7 +620,11 @@ def main():
         limit = np.where(
             accent_top,
             ACCENT_KEEP_MAX,
-            np.where(insertion_top, INSERTION_KEEP_MAX, thresholds),
+            np.where(
+                insertion_top,
+                INSERTION_KEEP_MAX,
+                np.where(deletion_top, DELETION_KEEP_MAX, thresholds),
+            ),
         )
         if isinstance(candidate_threshold, dict):
             candidate_limits = np.asarray(
@@ -576,15 +638,34 @@ def main():
             & rescue_allowed
             & (ranker_prob >= candidate_limits)
         )
+        if suppress_by_language is None:
+            suppress_by_language = SUPPRESS_THRESHOLD_BY_LANGUAGE
+        suppress_limits = np.asarray(
+            [
+                suppress_by_language.get(language, suppress_threshold)
+                for language in language_of
+            ]
+        )
+        question_accent = (
+            (question == 1) & known & accent_only_top & adds_accent_top
+        )
+        known_suppress = known & np.where(
+            question_accent,
+            keep_prob >= QUESTION_ACCENT_SUPPRESS_THRESHOLD,
+            keep_prob >= PRODUCTION_SUPPRESS_THRESHOLD,
+        )
+        short_unknown_low_rank = (
+            (~known) & (typed_len <= 4) & (top_prob < 0.35)
+        )
         suppress = (
             production_apply
             & (
-                (known & (keep_prob >= PRODUCTION_SUPPRESS_THRESHOLD))
+                known_suppress
                 | (
                     (keep_prob >= PRODUCTION_SUPPRESS_KEEP_MIN)
                     & (top_prob < PRODUCTION_SUPPRESS_TOP_PROB_MAX)
                 )
-                | (suppress_prob >= suppress_threshold)
+                | ((suppress_prob >= suppress_limits) & ~short_unknown_low_rank)
             )
         )
         production = production_apply & ~suppress
@@ -808,6 +889,44 @@ def main():
                 f"{class_name}\t{int(np.sum(class_mask))}\t{correct}\t{wrong}\t{missed}\t{absent}\t{precision:.2f}%"
             )
 
+    cache_path = os.environ.get("T1_TRAIN_CACHE")
+    if cache_path:
+        np.savez_compressed(
+            cache_path,
+            lang=language_of,
+            split=split_of,
+            cls=class_of,
+            prod=production_apply.astype(bool),
+            kp=keep_prob.astype(float),
+            sp=suppress_prob.astype(float),
+            top_prob=top_prob.astype(float),
+            top_second_prob=top_second_prob.astype(float),
+            ranker_prob=ranker_prob.astype(float),
+            top_label=top_label.astype(bool),
+            ranker_label=ranker_label.astype(bool),
+            question=(question == 1),
+            typed_known=(typed_known == 1),
+            typed_score=typed_score.astype(float),
+            tier=tier.astype(float),
+            personal=(personal == 1),
+            generated=(generated == 1),
+            context_only=(context_only == 1),
+            accent_only=accent_only_top.astype(bool),
+            adds_accent=adds_accent_top.astype(bool),
+            candidate_listed=candidate_listed.astype(bool),
+            typed_listed=typed_listed.astype(bool),
+            context_log=context_log.astype(float),
+            typed_context_log=typed_context_log.astype(float),
+            cost=cost.astype(float),
+            span=span.astype(float),
+            max_step=max_step.astype(float),
+            candidate_len=candidate_len.astype(float),
+            typed_len=typed_len.astype(float),
+            present=present_of.astype(bool),
+            has_top=has_top.astype(bool),
+        )
+        print(f"wrote case cache {cache_path}")
+
     names = (
         NUMERIC
         + [f"language_{language}" for language in LANGUAGES]
@@ -825,6 +944,10 @@ def main():
         "candidate_by_language": {
             language: float(value)
             for language, value in candidate_threshold.items()
+        },
+        "suppress_by_language": {
+            language: float(value)
+            for language, value in SUPPRESS_THRESHOLD_BY_LANGUAGE.items()
         },
         "ranker": {
             "mean": ranker_mean.tolist(),

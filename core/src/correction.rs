@@ -93,7 +93,9 @@ const TIER1_FALLBACK_MARGIN: f32 = 5.5;
 /// Changing the word length is less likely than pressing a neighbouring key.
 const LENGTH_PENALTY: f32 = 2.0;
 /// Maximum number of known-word insertion candidates added per token.
-const INSERTION_CANDIDATE_CAP: usize = 2;
+const INSERTION_CANDIDATE_CAP: usize = 8;
+/// Maximum number of known-word deletion candidates added per token.
+const DELETION_CANDIDATE_CAP: usize = 4;
 /// Known-word insertions are suggestions first; keep them below strong
 /// contraction and neighbour hypotheses.
 const INSERTION_PENALTY: f32 = 2.0;
@@ -103,14 +105,25 @@ const INSERTION_COST: f32 = 1.0 + LENGTH_PENALTY + INSERTION_PENALTY;
 /// A known-word insertion top candidate may be applied below this keep
 /// probability.
 const INSERTION_KEEP_MAX: f32 = 0.30;
+/// A known-word deletion top candidate must start from a rare typed word.
+/// Deleting a letter from an ordinary valid word (`test` -> `est`) is almost
+/// always wrong, while doubled/extra-letter typos surface as rare valid forms.
+const DELETION_RARE_SCORE: f32 = 5.0;
+/// A known-word deletion top candidate may be applied below this keep
+/// probability.
+const DELETION_KEEP_MAX: f32 = 0.30;
 /// A known-word production apply is only suppressed when the calibrated keep
 /// model is at least this confident; milder keep probabilities leave the
 /// heuristic's established correction in place.
-const PRODUCTION_SUPPRESS_THRESHOLD: f32 = 0.65;
+const PRODUCTION_SUPPRESS_THRESHOLD: f32 = 0.75;
 /// A production apply is also suppressed when the keep model is confident and
 /// the candidate ranker gives the top candidate low probability.
-const PRODUCTION_SUPPRESS_KEEP_MIN: f32 = 0.40;
-const PRODUCTION_SUPPRESS_TOP_PROB_MAX: f32 = 0.20;
+const PRODUCTION_SUPPRESS_KEEP_MIN: f32 = 0.50;
+const PRODUCTION_SUPPRESS_TOP_PROB_MAX: f32 = 0.30;
+/// A question/exclamation accent addition is a deliberate grammatical
+/// correction; require stronger keep evidence (and let the ranker/suppress
+/// checks still run) before suppressing it.
+const QUESTION_ACCENT_SUPPRESS_THRESHOLD: f32 = 0.85;
 /// A substituted letter must be this close to count as a neighbouring key.
 const NEIGHBOUR_COST: f32 = 1.5;
 /// A second ring around the intended key, used when nothing closer exists.
@@ -1721,6 +1734,55 @@ impl Corrector {
 		}
 	}
 
+	/// One-letter deletions for a known token (`thee` -> `the`). The general
+	/// candidate channel is skipped for known words, so this mirror of the
+	/// insertion channel fills the shorter-intended gap.
+	fn add_deletions(&self, folded_typed: &str, found: &mut HashMap<String, Candidate>) {
+		if !(3..=25).contains(&folded_typed.chars().count()) {
+			return;
+		}
+		let characters: Vec<char> = folded_typed.chars().collect();
+		let mut candidates: Vec<&Word> = Vec::new();
+		let mut seen: HashSet<&'static str> = HashSet::new();
+		for position in 0..characters.len() {
+			let mut deleted = String::with_capacity(folded_typed.len() - 1);
+			deleted.extend(&characters[..position]);
+			deleted.extend(&characters[position + 1..]);
+			for language in &self.languages {
+				let Some(word) = self.folded_in(language.dictionary, &deleted) else {
+					continue;
+				};
+				if word.flags & dictionary::GENERATED != 0 {
+					continue;
+				}
+				if seen.insert(word.text) {
+					candidates.push(word);
+				}
+			}
+		}
+		candidates.sort_by(|left, right| right.log_freq.total_cmp(&left.log_freq));
+		candidates.truncate(DELETION_CANDIDATE_CAP);
+		let typed_units = folded_typed.as_bytes();
+		for word in candidates {
+			let Some(distance) = (
+				self
+				. distance_match(typed_units, word.folded.as_bytes(), MAX_COST)
+			) else {
+				continue;
+			};
+			insert(
+				found,
+				Candidate::from_word(
+					word,
+					word_tier(word, 2),
+					INSERTION_COST,
+					typed_units.len().max(word.folded.len()) as u32,
+					distance.max_step,
+				),
+			);
+		}
+	}
+
 	/// Elisions whose clitic and remainder are both key slips, with the apostrophe
 	/// missing: `vqjmd` -> `t'aime`.
 	fn add_aggressive_elisions(
@@ -2175,6 +2237,10 @@ impl Corrector {
 				KnownInsertions,
 				self.add_insertions(&folded, &mut found)
 			);
+			phase!(
+				KnownDeletions,
+				self.add_deletions(&folded, &mut found)
+			);
 		}
 		let mut list: Vec<Candidate> = into_candidate_list(found);
 		let best_tier2 = (
@@ -2210,8 +2276,24 @@ impl Corrector {
 		}
 		if is_known {
 			// Keep the strip useful when the typed word happens to be valid:
-			// only offer alternatives with a plausible score.
-			list.retain(|candidate| candidate.score >= MIN_SCORE);
+			// only offer alternatives with a plausible score. The known-word
+			// insertion/deletion channels pay a fixed length-change cost, so
+			// retain them below the floor only when the typed word itself is
+			// rare (an ordinary word such as `bonjour` gets no noisy strip).
+			let rare_typed = typed_score.is_some_and(|score| score < DELETION_RARE_SCORE);
+			list.retain(|candidate| {
+				candidate.score >= MIN_SCORE
+				|| (
+					rare_typed
+					&& !self.hangul
+					&& candidate.tier == 2
+					&& (candidate.cost - INSERTION_COST).abs() <= 0.01
+					&& (
+						fold(&candidate.text).chars().count()
+						. abs_diff(typed_units.len()) == 1
+					)
+				)
+			});
 		}
 		// Generated conjugations are kept out of the attested list while it is
 		// filtered and ranked. Promote at most the best one back into the strip,
@@ -2232,16 +2314,16 @@ impl Corrector {
 				sort_candidates(&mut list);
 			}
 		}
-		list.truncate(MAX_RESULTS);
-
-		// Context reranks the whole candidate list when at least one candidate
-		// has n-gram evidence. Without evidence the historical tier/score order
-		// is the fallback; with evidence the score-first belief order lets the
-		// n-grams lift a two-key or valid-word candidate above tier-1 noise.
+		// Context reranks the whole candidate pool before the display/decision
+		// cap is applied. Without evidence the historical tier/score order is
+		// the fallback; with evidence the score-first belief order lets the
+		// n-grams lift a two-key or valid-word candidate above tier-1 noise,
+		// including candidates that would otherwise fall outside the cap.
 		let context_active = self.apply_context(&mut list, context);
 		if context_active {
 			sort_candidates_by_belief(&mut list);
 		}
+		list.truncate(MAX_RESULTS);
 
 		let Some(best) = list.first() else {
 			return Suggestion::empty();
@@ -2300,6 +2382,17 @@ impl Corrector {
 			&& best_prob >= tuning.apply_posterior
 			&& best_prob >= second_prob * tuning.apply_ratio
 		);
+		if (
+			is_known
+			&& !self.hangul
+			&& best.tier == 2
+			&& (best.cost - INSERTION_COST).abs() <= 0.01
+			&& fold(&best.text).chars().count() + 1 == folded.chars().count()
+		) {
+			// Removing a letter from a valid word is suggestion-only in the
+			// heuristic; the calibrated deletion guard may rescue it later.
+			apply = false;
+		}
 		if let Some(contraction) = ambiguous_contraction {
 			// `lets` stays sentence-start only. `its` can be disambiguated
 			// from the left context: apply `it's` mid-sentence only when the
@@ -3284,6 +3377,7 @@ fn calibration_features(
 	question: bool,
 ) -> [f32; calibration_model::FEATURES] {
 	let typed_prior = row.typed_log_freq * AGGRESSIVE_WEIGHT;
+	let prior_diff = if row.is_keep { 0.0 } else { row.prior - typed_prior };
 	let rate = row.cost / row.span.max(1) as f32;
 	let typed_belief = typed_prior;
 	let belief = row.belief;
@@ -3300,6 +3394,12 @@ fn calibration_features(
 		&& row.candidate_len == row.typed_len + 1
 		&& (row.cost - INSERTION_COST).abs() <= 0.01
 		&& row.typed_log_freq * AGGRESSIVE_WEIGHT < tuning().common_word_score
+	);
+	let deletion_candidate = (
+		row.typed_known
+		&& row.tier == 2
+		&& row.candidate_len + 1 == row.typed_len
+		&& (row.cost - INSERTION_COST).abs() <= 0.01
 	);
 	let context_active = decision.context_active as u8 as f32;
 	let top_belief = calibration_finite(decision.top_belief);
@@ -3329,7 +3429,7 @@ fn calibration_features(
 		row.typed_log_freq,
 		typed_prior,
 		row.prior,
-		row.prior - typed_prior,
+		prior_diff,
 		row.score,
 		row.cost,
 		rate,
@@ -3365,6 +3465,8 @@ fn calibration_features(
 		accent_only_value * context_ratio,
 		insertion_candidate as u8 as f32,
 		insertion_candidate as u8 as f32 * context_ratio,
+		deletion_candidate as u8 as f32,
+		deletion_candidate as u8 as f32 * context_ratio,
 		row.typed_known as u8 as f32 * context_ratio,
 		language[0] as u8 as f32,
 		language[1] as u8 as f32,
@@ -3408,20 +3510,21 @@ fn calibration_keep_probability(
 fn calibration_suppress_probability(
 	keep: &[f32; calibration_model::FEATURES],
 	top: &[f32; calibration_model::FEATURES],
+	extras: &[f32; 5],
 ) -> f32 {
 	let mut score = calibration_model::SUPPRESS_INTERCEPT;
-	for index in 0..calibration_model::FEATURES {
+	for index in 0..calibration_model::SUPPRESS_FEATURES {
+		let value = if index < calibration_model::FEATURES {
+			keep[index]
+		} else if index < calibration_model::KEEP_FEATURES {
+			top[index - calibration_model::FEATURES]
+		} else {
+			extras[index - calibration_model::KEEP_FEATURES]
+		};
 		score += (
 			calibration_model::SUPPRESS_WEIGHTS[index]
-			* (keep[index] - calibration_model::SUPPRESS_MEAN[index])
+			* (value - calibration_model::SUPPRESS_MEAN[index])
 			/ calibration_model::SUPPRESS_SCALE[index]
-		);
-	}
-	for index in 0..calibration_model::FEATURES {
-		score += (
-			calibration_model::SUPPRESS_WEIGHTS[calibration_model::FEATURES + index]
-			* (top[index] - calibration_model::SUPPRESS_MEAN[calibration_model::FEATURES + index])
-			/ calibration_model::SUPPRESS_SCALE[calibration_model::FEATURES + index]
 		);
 	}
 	1.0 / (1.0 + (-score).exp())
@@ -3459,10 +3562,12 @@ struct CalibrationThresholds {
 	candidate_override: Option<f32>,
 	accent_keep_max: f32,
 	insertion_keep_max: f32,
+	deletion_keep_max: f32,
 	production_suppress: f32,
 	suppress_keep_min: f32,
 	suppress_top_prob_max: f32,
 	suppress_threshold: f32,
+	suppress_override: Option<f32>,
 }
 
 #[cfg(feature = "calibration_apply")]
@@ -3496,6 +3601,12 @@ fn calibration_thresholds() -> &'static CalibrationThresholds {
 			. and_then(|value| value.parse().ok())
 			. unwrap_or(INSERTION_KEEP_MAX)
 		),
+		deletion_keep_max: (
+			std::env::var("T1_DELETION_KEEP_MAX")
+			. ok()
+			. and_then(|value| value.parse().ok())
+			. unwrap_or(DELETION_KEEP_MAX)
+		),
 		production_suppress: (
 			std::env::var("T1_PRODUCTION_SUPPRESS_THRESHOLD")
 			. ok()
@@ -3514,17 +3625,30 @@ fn calibration_thresholds() -> &'static CalibrationThresholds {
 			. and_then(|value| value.parse().ok())
 			. unwrap_or(PRODUCTION_SUPPRESS_TOP_PROB_MAX)
 		),
-		suppress_threshold: (
+		suppress_threshold: calibration_model::SUPPRESS_THRESHOLD,
+		suppress_override: (
 			std::env::var("T1_SUPPRESS_THRESHOLD")
 			. ok()
 			. and_then(|value| value.parse().ok())
-			. unwrap_or(calibration_model::SUPPRESS_THRESHOLD)
 		),
 	})
 }
 
 /// The base keep threshold for a language. An explicit `T1_KEEP_THRESHOLD`
 /// wins for every language; otherwise the trained per-language value applies.
+#[cfg(feature = "calibration_apply")]
+fn suppress_threshold_for(language: &str) -> f32 {
+	let thresholds = calibration_thresholds();
+	if let Some(value) = thresholds.suppress_override {
+		return value;
+	}
+	calibration_model::SUPPRESS_THRESHOLD_BY_LANGUAGE
+	. iter()
+	. find(|(id, _)| *id == language)
+	. map(|(_, value)| *value)
+	. unwrap_or(thresholds.suppress_threshold)
+}
+
 #[cfg(feature = "calibration_apply")]
 fn candidate_threshold_for(language: &str) -> f32 {
 	let thresholds = calibration_thresholds();
@@ -3625,19 +3749,63 @@ impl Corrector {
 		);
 		let probabilities = calibration_softmax(&scores);
 		let top_probability = probabilities[0];
+		let second_probability = (
+			probabilities[1..]
+			. iter()
+			. copied()
+			. fold(0.0f32, f32::max)
+		);
+		let ranker_best_probability = (
+			probabilities
+			. iter()
+			. copied()
+			. fold(0.0f32, f32::max)
+		);
+		let suppress_extras = [
+			top_probability,
+			second_probability,
+			ranker_best_probability,
+			top_probability - second_probability,
+			ranker_best_probability - top_probability,
+		];
 		if decision.apply {
+			// A question/exclamation accent added by the heuristic is a
+			// deliberate grammatical correction; require stronger keep evidence
+			// before suppressing it.
+			let question_accent = (
+				context.question
+				&& top.is_some_and(|row| {
+					row.typed_known && row.accent_only && row.adds_accent
+				})
+			);
 			let known_suppress = (
 				top.is_some_and(|row| row.typed_known)
-				&& keep_probability >= thresholds.production_suppress
+				&& keep_probability >= if question_accent {
+					QUESTION_ACCENT_SUPPRESS_THRESHOLD
+				} else {
+					thresholds.production_suppress
+				}
 			);
+
 			let ranker_suppress = (
 				keep_probability >= thresholds.suppress_keep_min
 				&& top_probability < thresholds.suppress_top_prob_max
 			);
-			let classifier_suppress = (
-				calibration_suppress_probability(&keep_features, &top_features)
-				>= thresholds.suppress_threshold
+			// Preserve short unknown production corrections when the ranker
+			// gives the top candidate weak support; these are established
+			// single-edit corrections that the suppress classifier otherwise
+			// over-rejects.
+			let short_unknown_low_rank = (
+				top.is_some_and(|row| {
+					!row.typed_known && row.typed_len <= 4 && top_probability < 0.35
+				})
 			);
+			let raw_sp = calibration_suppress_probability(
+				&keep_features,
+				&top_features,
+				&suppress_extras,
+			);
+			let classifier_suppress = !short_unknown_low_rank && raw_sp >= suppress_threshold_for(language);
 			if known_suppress || ranker_suppress || classifier_suppress {
 				return Some(false);
 			}
@@ -3659,10 +3827,26 @@ impl Corrector {
 				&& row.typed_log_freq * AGGRESSIVE_WEIGHT < tuning().common_word_score
 			})
 		);
+		let deletion_candidate = (
+			top.is_some_and(|row| {
+				row.typed_known
+				&& row.tier == 2
+				&& row.candidate_len + 1 == row.typed_len
+				&& (row.cost - INSERTION_COST).abs() <= 0.01
+			})
+		);
+		let deletion_top = (
+			deletion_candidate
+			&& top.is_some_and(|row| {
+				row.typed_log_freq * AGGRESSIVE_WEIGHT < DELETION_RARE_SCORE
+			})
+		);
 		let keep_limit = if accent_top {
 			thresholds.accent_keep_max
 		} else if insertion_top {
 			thresholds.insertion_keep_max
+		} else if deletion_top {
+			thresholds.deletion_keep_max
 		} else {
 			keep_threshold_for(language)
 		};
@@ -3686,9 +3870,13 @@ impl Corrector {
 			// suggestions, never automatic replacements.
 			return Some(false);
 		}
-		if (accent_top || insertion_top) && best != 0 {
-			// The accent/insertion rescue thresholds only apply to the
+		if (accent_top || insertion_top || deletion_candidate) && best != 0 {
+			// The accent/insertion/deletion rescue thresholds only apply to the
 			// production top candidate.
+			return Some(false);
+		}
+		if deletion_candidate && !deletion_top {
+			// Deleting a letter from a common valid word is never automatic.
 			return Some(false);
 		}
 		let is_known = self.is_known(lower);
@@ -3768,7 +3956,12 @@ impl Corrector {
 		} else if close {
 			return Some(false);
 		}
-		if is_known && !accent_only(&chosen.candidate, lower) && !insertion_top {
+		if (
+			is_known
+			&& !accent_only(&chosen.candidate, lower)
+			&& !insertion_top
+			&& !deletion_top
+		) {
 			// A valid typed word is only replaced by a strongly supported
 			// continuation: the candidate is listed, the typed word is not, and
 			// the context ratio clears the promotion margin.

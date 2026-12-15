@@ -51,6 +51,13 @@ def main():
         f"pub const KEEP_THRESHOLD: f32 = {keep['threshold']:.8f};",
         f"pub const CANDIDATE_THRESHOLD: f32 = {ranker['threshold']:.8f};",
         f"pub const SUPPRESS_THRESHOLD: f32 = {suppress['threshold']:.8f};",
+        f"pub const SUPPRESS_FEATURES: usize = {suppress_count};",
+        "pub const SUPPRESS_THRESHOLD_BY_LANGUAGE: &[(&str, f32)] = &[",
+        *[
+            f'\t("{language}", {value:.8f}),'
+            for language, value in sorted(model.get("suppress_by_language", {}).items())
+        ],
+        "];",
         "pub const CANDIDATE_THRESHOLD_BY_LANGUAGE: &[(&str, f32)] = &[",
         *[
             f'\t("{language}", {value:.8f}),'
