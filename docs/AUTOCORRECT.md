@@ -1173,11 +1173,11 @@ The correction memory:
 | Context unlisted log-floor | −5.541 (ln 1/255) |
 | Production apply suppression threshold (known typed word) | 0.65 |
 | Production suppress classifier threshold | 0.90 |
-| Calibration candidate confidence threshold (rescues) | 0.40 |
+| Calibration candidate confidence threshold (rescues) | 0.35 |
 | Clean-case keep sample weight | 3.0 |
-| Accent rescue keep cap | 0.25 |
+| Accent rescue keep cap | 0.30 |
 | Accent rescue rare-word score | 6.7 |
-| Insertion rescue keep cap | 0.35 |
+| Insertion rescue keep cap | 0.30 |
 | Insertion rescue common-word score cap | 10.5 |
 | Context candidate strength (typed listed) | +16 |
 | Context candidate strength (typed unlisted) | probability ≥ 24 |
@@ -1636,17 +1636,18 @@ the keep model, the low-ranker-confidence rule or the suppress classifier
 suppresses them. Rescues use the guarded decision, per-language keep thresholds,
 the accent/insertion caps and a candidate-ranker confidence gate. The offline
 operating point is selected on validation under a 1% **combined** clean-false
-budget and a wrong-applies target 5% below the heuristic baseline, maximising
+budget and a wrong-applies target 7.5% below the heuristic baseline, maximising
 correct applies first, then reducing wrong applies, then clean false. The
-selected thresholds are `en` `0.85`, `en-US` `0.85`, `es` `0.85`, `fr` `0.95`
-and `it` `0.90`, with `candidate_threshold = 0.40` and suppress threshold
-`0.90`. `T1_KEEP_THRESHOLD` still overrides every language for a sweep.
+selected per-language thresholds are `en` `0.85`, `en-US` `0.85`, `es` `0.75`,
+`fr` `0.75` and `it` `0.80`, with `candidate_threshold = 0.35`, suppress
+threshold `0.90`, accent cap `0.30` and insertion cap `0.30`.
+`T1_KEEP_THRESHOLD` still overrides every language for a sweep.
 
-On the v7 offline test split the selected policy reaches 25,335 correct error
-applies and 6,038 wrong error applies (80.75% precision, 110 clean false on
+On the v7 offline test split the selected policy reaches 25,405 correct error
+applies and 5,975 wrong error applies (80.96% precision, 103 clean false on
 18,834 clean tokens) against the heuristic baseline's 23,413 correct and 6,417
 wrong error applies at 80 clean false. This is the offline selection view; the
-end-to-end integrated result is in §14.15.
+end-to-end integrated result is in §14.16.
 
 The coefficients and the per-language threshold table live in
 `core/src/calibration_model.rs`, generated from the trained JSON by
@@ -1905,6 +1906,50 @@ down from Phase 2 (1.64% and 1.96%) but remain above 1% individually. Two-key
 wrong applies rose slightly because higher rescue thresholds admit more
 low-confidence two-key candidates even after the 0.40 ranker gate; the other
 large classes all improved precision.
+
+The 316-test suite passes, including all 30 interaction tests. The Android
+`arm64-v8a`/`armeabi-v7a`/`x86_64` libraries, `assembleDebug` and `lintDebug`
+build successfully with Semeru 17. Phase 4 (§14.16) refines this operating
+point.
+
+### 14.16 Phase 4: rescue caps, confidence and two-key precision
+
+Phase 4 keeps the 54-feature model and retunes the shipped decision policy from
+the validation sweep:
+
+- **Candidate-ranker confidence gate** drops to `0.35` for rescues, recovering
+  high-confidence rescues without re-admitting noisy low-confidence candidates.
+- **Accent rescue cap** rises to `0.30` to recover accent corrections, while the
+  **known-insertion cap** drops to `0.30` to suppress noisy insertion rescues.
+- Validation selection now requires wrong applies to be at least **7.5% below**
+  the heuristic baseline (in addition to the 1% combined clean-false budget).
+  The selected per-language thresholds are `en` `0.85`, `en-US` `0.85`, `es`
+  `0.75`, `fr` `0.75` and `it` `0.80`, with suppress threshold `0.90`.
+
+On the integrated test split (`T1_EVAL_SPLIT=test T1_INCLUDE_EN_US=1`):
+
+| Class | Correct Phase 3 → Phase 4 | Wrong Phase 3 → Phase 4 | Precision Phase 3 → Phase 4 |
+|---|---:|---:|---:|
+| adjacent | 15,583 → **15,604** (+21) | 4,333 → **4,294** (−39) | 78.2% → **78.4%** |
+| transpose | 23,802 → **23,817** (+15) | 926 → 934 (+8) | 96.3% → 96.2% |
+| double | 16,042 → **16,047** (+5) | 2,221 → 2,256 (+35) | 87.8% → 87.7% |
+| missing | 11,166 → 11,099 (−67) | 3,201 → 3,237 (+36) | 77.7% → 77.4% |
+| extra | 18,984 → **19,000** (+16) | 2,345 → 2,351 (+6) | 89.0% → 89.0% |
+| accent | 1,065 → **1,127** (+62) | 52 → 52 (0) | 95.3% → **95.6%** |
+| valid-word | 6,682 → 6,682 (0) | 2,815 → **2,802** (−13) | 70.4% → **70.5%** |
+| elision | 975 → 975 (0) | 15 → 15 (0) | 98.5% → 98.5% |
+| two-key | 5,132 → **5,136** (+4) | 8,056 → **7,786** (−270) | 38.9% → **39.7%** |
+| word-ctx | 6,146 → 6,146 (0) | 1,906 → **1,886** (−20) | 76.3% → **76.5%** |
+
+Across all ten classes: **105,633 correct / 25,613 wrong / 131,246 applied /
+80.48% precision**. Against Phase 3 that is **+56 correct applies, −257 wrong
+applies and +0.16 percentage points precision**; against Phase 1 it is **+1,946
+correct applies and −4,514 wrong applies**, with precision up 2.99 points.
+
+Clean false falls from 279 (0.768%) to **263 (0.723%, 72.4 per 10k)**. Per locale
+it is `en` 16 (0.19%), `en-US` 16 (0.19%), `fr` 56 (1.05%), `es` 156 (1.45%)
+and `it` 19 (0.53%). French is now close to the 1% per-locale guard; Spanish is
+still the remaining clean-text outlier.
 
 The 316-test suite passes, including all 30 interaction tests. The Android
 `arm64-v8a`/`armeabi-v7a`/`x86_64` libraries, `assembleDebug` and `lintDebug`

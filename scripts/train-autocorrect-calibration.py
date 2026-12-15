@@ -97,9 +97,9 @@ BOUNDARIES = ["start", "space", ",", ";", ":", "¿", "¡"]
 PRODUCTION_SUPPRESS_THRESHOLD = 0.65
 PRODUCTION_SUPPRESS_KEEP_MIN = 0.40
 PRODUCTION_SUPPRESS_TOP_PROB_MAX = 0.20
-ACCENT_KEEP_MAX = 0.25
+ACCENT_KEEP_MAX = 0.30
 ACCENT_RARE_SCORE = 6.7
-INSERTION_KEEP_MAX = 0.35
+INSERTION_KEEP_MAX = 0.30
 INSERTION_COST = 5.0
 COMMON_WORD_SCORE = 10.5
 CONTEXT_AUTO_PROMOTE_MARGIN = 4.5
@@ -615,7 +615,7 @@ def main():
         for language in languages
     }
 
-    candidate_threshold = 0.40
+    candidate_threshold = 0.35
     baseline_val_error_wrong = int(
         np.sum(validate & production_apply & (~is_clean) & (top_label == 0))
     )
@@ -633,10 +633,10 @@ def main():
         f"wrong={baseline_val_error_wrong}"
     )
     threshold_grid = [0.0] + [float(value) for value in np.arange(0.05, 0.96, 0.05)]
-    suppress_grid = [0.70, 0.75, 0.80, 0.85, 0.90, 0.95, 1.01]
+    suppress_grid = [0.70, 0.75, 0.80, 0.85, 0.86, 0.88, 0.90, 0.92, 0.95, 1.01]
 
     wrong_budget = baseline_val_error_wrong - max(
-        1, int(round(baseline_val_error_wrong * 0.05))
+        1, int(round(baseline_val_error_wrong * 0.075))
     )
 
     def selection_key(result):

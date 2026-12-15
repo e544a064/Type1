@@ -3,15 +3,15 @@
 
 pub const FEATURES: usize = 54;
 pub const KEEP_FEATURES: usize = 108;
-pub const KEEP_THRESHOLD: f32 = 0.95000000;
-pub const CANDIDATE_THRESHOLD: f32 = 0.40000000;
+pub const KEEP_THRESHOLD: f32 = 0.75000000;
+pub const CANDIDATE_THRESHOLD: f32 = 0.35000000;
 pub const SUPPRESS_THRESHOLD: f32 = 0.90000000;
 pub const KEEP_THRESHOLD_BY_LANGUAGE: &[(&str, f32)] = &[
 	("en", 0.85000000),
 	("en-US", 0.85000000),
-	("es", 0.85000000),
-	("fr", 0.95000000),
-	("it", 0.90000000),
+	("es", 0.75000000),
+	("fr", 0.75000000),
+	("it", 0.80000000),
 ];
 pub const KEEP_INTERCEPT: f32 = 0.26039037;
 pub const KEEP_MEAN: [f32; 108] = [

@@ -69,7 +69,7 @@ const CONTRACTION_APPLY_MARGIN: f32 = 3.0;
 const CONTRACTION_CONTEXT_MARGIN: f32 = 1.5;
 /// Accent-only variants of a known word are only rescued when the typed word
 /// is rare and the model keep probability is below this value.
-const ACCENT_KEEP_MAX: f32 = 0.25;
+const ACCENT_KEEP_MAX: f32 = 0.30;
 /// Only rare typed words take the accent rescue. Common known words such as
 /// Italian `perche` or French `sur` keep their unaccented form.
 const ACCENT_RARE_SCORE: f32 = 6.7;
@@ -102,7 +102,7 @@ const INSERTION_PENALTY: f32 = 2.0;
 const INSERTION_COST: f32 = 1.0 + LENGTH_PENALTY + INSERTION_PENALTY;
 /// A known-word insertion top candidate may be applied below this keep
 /// probability.
-const INSERTION_KEEP_MAX: f32 = 0.35;
+const INSERTION_KEEP_MAX: f32 = 0.30;
 /// A known-word production apply is only suppressed when the calibrated keep
 /// model is at least this confident; milder keep probabilities leave the
 /// heuristic's established correction in place.
