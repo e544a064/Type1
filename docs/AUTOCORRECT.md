@@ -1172,6 +1172,9 @@ The correction memory:
 | Context auto-promote margin | 4.5 |
 | Context unlisted log-floor | −5.541 (ln 1/255) |
 | Production apply suppression threshold (known typed word) | 0.65 |
+| Production suppress classifier threshold | 0.90 |
+| Calibration candidate confidence threshold (rescues) | 0.40 |
+| Clean-case keep sample weight | 3.0 |
 | Accent rescue keep cap | 0.25 |
 | Accent rescue rare-word score | 6.7 |
 | Insertion rescue keep cap | 0.35 |
@@ -1554,7 +1557,8 @@ thresholds (`T1_KNOWN_KEEP_BONUS`, `T1_RARE_KEEP_BONUS`,
 `T1_AUTO_PROMOTE_MARGIN`, ...). The calibration feature also accepts
 `T1_KEEP_THRESHOLD`, `T1_CANDIDATE_THRESHOLD`, `T1_ACCENT_KEEP_MAX`,
 `T1_INSERTION_KEEP_MAX`, `T1_PRODUCTION_SUPPRESS_THRESHOLD`,
-`T1_SUPPRESS_KEEP_MIN` and `T1_SUPPRESS_TOP_PROB_MAX` for dev-only sweeps. The
+`T1_SUPPRESS_KEEP_MIN`, `T1_SUPPRESS_TOP_PROB_MAX` and `T1_SUPPRESS_THRESHOLD`
+for dev-only sweeps. The
 tuning feature is dev-only and not enabled in production builds.
 `context_accuracy` also accepts `T1_CLASS_CAP` and `T1_CLEAN_CAP` for quick
 sweeps; with the `calibration` feature, `T1_EVAL_SPLIT` restricts the run to
@@ -1615,30 +1619,34 @@ in the first three candidates. Cases where the intended word
 is absent from the candidate set are written with `intended_present = 0`; they
 are keep targets for the classifier and are excluded from the ranker.
 
-The v7 dump (2,560,934 rows, 353,084 cases, 50 features, with locale-matched
-British and American corpora and all ten error classes) added belief/context
-features (`belief`, `belief_diff`, `context_bonus`, `context_active`,
-`top_belief`, `second_belief`, `belief_gap`), accent direction
+The v7 dump (2,560,934 rows, 353,084 cases, 50 base features, with
+locale-matched British and American corpora and all ten error classes) added
+belief/context features (`belief`, `belief_diff`, `context_bonus`,
+`context_active`, `top_belief`, `second_belief`, `belief_gap`), accent direction
 (`accent_only`, `adds_accent`) and the heuristic decision flag
-(`production_apply`).
+(`production_apply`). Phase 3 adds four derived interaction features without
+changing the dump schema (`accent_context_ratio`, `insertion_candidate`,
+`insertion_context_ratio`, `known_context_ratio`), for 54 features total.
 
-The training script evaluates the shipped runtime policy, not a raw threshold:
-production applies are preserved unless the keep model suppresses them (known
-typed word above the suppression keep threshold, or high keep probability with
-low candidate-ranker confidence); rescues use the guarded decision, per-language
-keep thresholds and the candidate ranker's top candidate. The offline operating
-point is selected on validation under a 1% **combined** clean-false budget and
-no increase in wrong applies over the heuristic baseline, maximising correct
-applies first, then reducing wrong applies, then clean false. The selected
-thresholds are `en` `0.80`, `en-US` `0.55`, `es` `0.55`, `fr` `0.60` and `it`
-`0.55`, with `candidate_threshold = 0.0`. `T1_KEEP_THRESHOLD` still overrides
-every language for a sweep.
+The training script evaluates the shipped runtime policy, not a raw threshold.
+The keep classifier is trained with clean-case sample weight `3.0`; a third
+logistic classifier is trained only on production-apply cases to predict when a
+heuristic apply should be suppressed. Production applies are preserved unless
+the keep model, the low-ranker-confidence rule or the suppress classifier
+suppresses them. Rescues use the guarded decision, per-language keep thresholds,
+the accent/insertion caps and a candidate-ranker confidence gate. The offline
+operating point is selected on validation under a 1% **combined** clean-false
+budget and a wrong-applies target 5% below the heuristic baseline, maximising
+correct applies first, then reducing wrong applies, then clean false. The
+selected thresholds are `en` `0.85`, `en-US` `0.85`, `es` `0.85`, `fr` `0.95`
+and `it` `0.90`, with `candidate_threshold = 0.40` and suppress threshold
+`0.90`. `T1_KEEP_THRESHOLD` still overrides every language for a sweep.
 
-On the v7 offline test split the selected policy reaches 25,420 correct error
-applies and 6,487 wrong error applies (79.67% precision, 158 clean false on
+On the v7 offline test split the selected policy reaches 25,335 correct error
+applies and 6,038 wrong error applies (80.75% precision, 110 clean false on
 18,834 clean tokens) against the heuristic baseline's 23,413 correct and 6,417
 wrong error applies at 80 clean false. This is the offline selection view; the
-end-to-end integrated result is in §14.14.
+end-to-end integrated result is in §14.15.
 
 The coefficients and the per-language threshold table live in
 `core/src/calibration_model.rs`, generated from the trained JSON by
@@ -1848,7 +1856,59 @@ The 316-test suite passes, including all 30 interaction tests. The runtime
 computes calibration rows for the candidate list because the ranker both selects
 rescued candidates and gates production suppression; the shipped per-language
 thresholds are emitted into `core/src/calibration_model.rs` from the v7 dump by
-`scripts/train-autocorrect-calibration.py`.
+`scripts/train-autocorrect-calibration.py`. Phase 3 (§14.15) carries the
+operating point forward.
+
+### 14.15 Phase 3: clean guard, rescue confidence and suppression
+
+Phase 3 keeps the Phase 2 policy and tightens three parts:
+
+- **Clean-weighted keep classifier.** Clean training cases use sample weight
+  `3.0`, and four derived interaction features are added
+  (`accent_context_ratio`, `insertion_candidate`, `insertion_context_ratio`,
+  `known_context_ratio`), bringing the model to 54 features / 108 keep features.
+- **Dedicated suppression classifier.** A third logistic model is trained only
+  on production-apply cases, labelled 1 when the heuristic's top candidate is
+  not the intended word. A production apply is now suppressed if the original
+  keep/ranker rules fire or this classifier reaches its threshold (`0.90`).
+- **Rescue confidence gate.** Rescued candidates must clear a candidate-ranker
+  probability threshold (`0.40`) in addition to the per-language keep thresholds
+  (`en`/`en-US`/`es` `0.85`, `fr` `0.95`, `it` `0.90`). The validation selection
+  now requires the wrong-applies result to be at least 5% below the heuristic
+  baseline as well as the combined 1% clean-false budget.
+
+On the integrated test split (`T1_EVAL_SPLIT=test T1_INCLUDE_EN_US=1`):
+
+| Class | Correct Phase 2 → Phase 3 | Wrong Phase 2 → Phase 3 | Precision Phase 2 → Phase 3 |
+|---|---:|---:|---:|
+| adjacent | 15,529 → **15,583** (+54) | 4,852 → **4,333** (−519) | 76.2% → **78.2%** |
+| transpose | 23,802 → 23,802 (0) | 982 → **926** (−56) | 96.0% → **96.3%** |
+| double | 16,047 → 16,042 (−5) | 2,268 → **2,221** (−47) | 87.6% → **87.8%** |
+| missing | 10,880 → **11,166** (+286) | 3,722 → **3,201** (−521) | 74.5% → **77.7%** |
+| extra | 19,003 → 18,984 (−19) | 2,336 → 2,345 (+9) | 89.1% → 89.0% |
+| accent | 1,212 → 1,065 (−147) | 55 → **52** (−3) | 95.7% → 95.3% |
+| valid-word | 6,701 → 6,682 (−19) | 3,201 → **2,815** (−386) | 67.7% → **70.4%** |
+| elision | 975 → 975 (0) | 15 → 15 (0) | 98.5% → 98.5% |
+| two-key | 5,103 → **5,132** (+29) | 7,790 → 8,056 (+266) | 39.6% → 38.9% |
+| word-ctx | 6,148 → 6,146 (−2) | 2,197 → **1,906** (−291) | 73.7% → **76.3%** |
+
+Across all ten classes: **105,577 correct / 25,870 wrong / 131,447 applied /
+80.32% precision**. Against Phase 2 that is **+177 correct applies, −1,548
+wrong applies and +0.96 percentage points precision**; against Phase 1 it is
+**+1,890 correct applies and −4,257 wrong applies**, with precision up 2.83
+points.
+
+Clean false falls from 365 (1.00%) to **279 (0.768%, 76.8 per 10k)**, below the
+1% combined guard. Per locale: `en` 17 (0.20%), `en-US` 17 (0.20%), `fr` 64
+(1.20%), `es` 161 (1.49%) and `it` 20 (0.56%). French and Spanish are both
+down from Phase 2 (1.64% and 1.96%) but remain above 1% individually. Two-key
+wrong applies rose slightly because higher rescue thresholds admit more
+low-confidence two-key candidates even after the 0.40 ranker gate; the other
+large classes all improved precision.
+
+The 316-test suite passes, including all 30 interaction tests. The Android
+`arm64-v8a`/`armeabi-v7a`/`x86_64` libraries, `assembleDebug` and `lintDebug`
+build successfully with Semeru 17.
 
 ## 15. Performance and memory
 
@@ -1870,8 +1930,9 @@ The correction path is bounded and allocation-conscious:
   for known words when auto-apply is off.
 - The calibration model runs after the production decision for the five Latin
   languages. It reuses the candidate list for the keep row, candidate ranker
-  probabilities and the rescued candidate; a production apply still returns
-  after the keep suppression check.
+  probabilities and the rescued candidate; a production apply runs the keep,
+  low-ranker-confidence and dedicated suppress checks before returning. The
+  suppress classifier is evaluated only for production applies.
 - Known words pay one insertion scan: at most 26 × length folded dictionary
   lookups, capped to two candidates; the engine suggestion cache amortises it.
 

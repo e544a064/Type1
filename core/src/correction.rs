@@ -3287,6 +3287,19 @@ fn calibration_features(
 	let typed_belief = typed_prior;
 	let belief = row.belief;
 	let belief_diff = if row.is_keep { 0.0 } else { belief - typed_belief };
+	let context_ratio = if row.is_keep {
+		0.0
+	} else {
+		row.context_log - row.typed_context_log
+	};
+	let accent_only_value = row.accent_only as u8 as f32;
+	let insertion_candidate = (
+		row.typed_known
+		&& row.tier == 2
+		&& row.candidate_len == row.typed_len + 1
+		&& (row.cost - INSERTION_COST).abs() <= 0.01
+		&& row.typed_log_freq * AGGRESSIVE_WEIGHT < tuning().common_word_score
+	);
 	let context_active = decision.context_active as u8 as f32;
 	let top_belief = calibration_finite(decision.top_belief);
 	let second_belief = calibration_finite(decision.second_belief);
@@ -3324,7 +3337,7 @@ fn calibration_features(
 		row.tier as f32,
 		row.context_log,
 		row.typed_context_log,
-		if row.is_keep { 0.0 } else { row.context_log - row.typed_context_log },
+		context_ratio,
 		row.typed_listed as u8 as f32,
 		row.candidate_listed as u8 as f32,
 		decision.candidate_count as f32,
@@ -3345,9 +3358,13 @@ fn calibration_features(
 		top_belief,
 		second_belief,
 		belief_gap,
-		row.accent_only as u8 as f32,
+		accent_only_value,
 		row.adds_accent as u8 as f32,
 		decision.apply as u8 as f32,
+		accent_only_value * context_ratio,
+		insertion_candidate as u8 as f32,
+		insertion_candidate as u8 as f32 * context_ratio,
+		row.typed_known as u8 as f32 * context_ratio,
 		language[0] as u8 as f32,
 		language[1] as u8 as f32,
 		language[2] as u8 as f32,
@@ -3387,6 +3404,29 @@ fn calibration_keep_probability(
 }
 
 #[cfg(feature = "calibration_apply")]
+fn calibration_suppress_probability(
+	keep: &[f32; calibration_model::FEATURES],
+	top: &[f32; calibration_model::FEATURES],
+) -> f32 {
+	let mut score = calibration_model::SUPPRESS_INTERCEPT;
+	for index in 0..calibration_model::FEATURES {
+		score += (
+			calibration_model::SUPPRESS_WEIGHTS[index]
+			* (keep[index] - calibration_model::SUPPRESS_MEAN[index])
+			/ calibration_model::SUPPRESS_SCALE[index]
+		);
+	}
+	for index in 0..calibration_model::FEATURES {
+		score += (
+			calibration_model::SUPPRESS_WEIGHTS[calibration_model::FEATURES + index]
+			* (top[index] - calibration_model::SUPPRESS_MEAN[calibration_model::FEATURES + index])
+			/ calibration_model::SUPPRESS_SCALE[calibration_model::FEATURES + index]
+		);
+	}
+	1.0 / (1.0 + (-score).exp())
+}
+
+#[cfg(feature = "calibration_apply")]
 fn calibration_candidate_score(features: &[f32; calibration_model::FEATURES]) -> f32 {
 	let mut score = 0.0;
 	for index in 0..calibration_model::FEATURES {
@@ -3420,6 +3460,7 @@ struct CalibrationThresholds {
 	production_suppress: f32,
 	suppress_keep_min: f32,
 	suppress_top_prob_max: f32,
+	suppress_threshold: f32,
 }
 
 #[cfg(feature = "calibration_apply")]
@@ -3470,6 +3511,12 @@ fn calibration_thresholds() -> &'static CalibrationThresholds {
 			. ok()
 			. and_then(|value| value.parse().ok())
 			. unwrap_or(PRODUCTION_SUPPRESS_TOP_PROB_MAX)
+		),
+		suppress_threshold: (
+			std::env::var("T1_SUPPRESS_THRESHOLD")
+			. ok()
+			. and_then(|value| value.parse().ok())
+			. unwrap_or(calibration_model::SUPPRESS_THRESHOLD)
 		),
 	})
 }
@@ -3572,7 +3619,11 @@ impl Corrector {
 				keep_probability >= thresholds.suppress_keep_min
 				&& top_probability < thresholds.suppress_top_prob_max
 			);
-			if known_suppress || ranker_suppress {
+			let classifier_suppress = (
+				calibration_suppress_probability(&keep_features, &top_features)
+				>= thresholds.suppress_threshold
+			);
+			if known_suppress || ranker_suppress || classifier_suppress {
 				return Some(false);
 			}
 			// A production apply already passed the heuristic guards; keep its

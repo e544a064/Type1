@@ -33,6 +33,7 @@ Run from the repository root:
 import csv
 import json
 import math
+import os
 import sys
 from collections import defaultdict
 from pathlib import Path
@@ -80,6 +81,10 @@ NUMERIC = [
     "accent_only",
     "adds_accent",
     "production_apply",
+    "accent_context_ratio",
+    "insertion_candidate",
+    "insertion_context_ratio",
+    "known_context_ratio",
 ]
 
 LANGUAGES = ["en", "en-US", "fr", "es", "it"]
@@ -134,6 +139,19 @@ def features(row):
     second_belief = finite(row["second_belief"], -50.0)
     accent_only = finite(row["accent_only"], 0.0)
     adds_accent = finite(row["adds_accent"], 0.0)
+    context_ratio = (
+        0.0
+        if is_keep != 0.0
+        else finite(row["context_log"]) - finite(row["typed_context_log"])
+    )
+    typed_known_flag = finite(row["typed_known"])
+    insertion_candidate = 1.0 if (
+        typed_known_flag > 0.0
+        and abs(finite(row["tier"]) - 2.0) <= 0.01
+        and abs(candidate_len - typed_len - 1.0) <= 0.01
+        and abs(cost - 5.0) <= 0.01
+        and typed_log_freq * 1.5 < 10.5
+    ) else 0.0
     numeric = [
         finite(row["is_keep"]),
         finite(row["typed_known"]),
@@ -173,6 +191,10 @@ def features(row):
         accent_only,
         adds_accent,
         finite(row["apply"]),
+        accent_only * context_ratio,
+        insertion_candidate,
+        insertion_candidate * context_ratio,
+        finite(row["typed_known"]) * context_ratio,
     ]
     categorical = (
         one_hot(row["language"], LANGUAGES)
@@ -272,24 +294,29 @@ def predict_candidate_probabilities(all_x, data, cases, mean, scale, weights):
     return probabilities
 
 
-def train_binary(x, y, l2=1e-3):
+def train_binary(x, y, l2=1e-3, sample_weight=None):
     mean = x.mean(axis=0)
     scale = x.std(axis=0)
     scale[scale == 0.0] = 1.0
     z = (x - mean) / scale
     z = np.concatenate([np.ones((z.shape[0], 1)), z], axis=1)
-    count = float(len(y))
+    if sample_weight is None:
+        sample_weight = np.ones(len(y), dtype=np.float64)
+    else:
+        sample_weight = np.asarray(sample_weight, dtype=np.float64)
+    count = float(np.sum(sample_weight))
 
     def objective(weights):
         logits = z @ weights
         probabilities = expit(logits)
         epsilon = 1e-9
-        loss = -np.mean(
+        losses = -(
             y * np.log(probabilities + epsilon)
             + (1.0 - y) * np.log(1.0 - probabilities + epsilon)
         )
+        loss = float(np.sum(sample_weight * losses)) / count
         loss += l2 * np.sum(weights[1:] ** 2)
-        gradient = z.T @ (probabilities - y) / count
+        gradient = z.T @ (sample_weight * (probabilities - y)) / count
         gradient[1:] += 2.0 * l2 * weights[1:]
         return loss, gradient
 
@@ -367,7 +394,13 @@ def main():
     keep_x = case_matrix(all_x, is_keep, cases, case_order)
     keep_y = (is_clean | ~present_of).astype(np.float64)
     keep_train = np.asarray([case_meta[case][0] == "train" for case in case_order])
-    keep_mean, keep_scale, keep_weights = train_binary(keep_x[keep_train], keep_y[keep_train])
+    clean_keep_weight = float(os.environ.get("T1_CLEAN_KEEP_WEIGHT", "3.0"))
+    keep_sample_weight = np.where(
+        is_clean[keep_train], clean_keep_weight, 1.0
+    ).astype(np.float64)
+    keep_mean, keep_scale, keep_weights = train_binary(
+        keep_x[keep_train], keep_y[keep_train], sample_weight=keep_sample_weight
+    )
     keep_prob = predict_binary(keep_x, keep_mean, keep_scale, keep_weights)
 
     # Stage 2: candidate ranker on cases that actually contain the intended
@@ -406,6 +439,7 @@ def main():
     top_prob = np.zeros(case_count)
     top_label = np.zeros(case_count, dtype=np.int64)
     ranker_label = np.zeros(case_count, dtype=np.int64)
+    ranker_prob = np.zeros(case_count)
     for position, case in enumerate(case_order):
         indices = cases[case]
         keep_idx[position] = next(index for index in indices if is_keep[index] == 1)
@@ -417,6 +451,7 @@ def main():
             top_label[position] = data[top][1]
             ranked = max(candidates, key=lambda index: candidate_prob[index])
             ranker_label[position] = data[ranked][1]
+            ranker_prob[position] = candidate_prob[ranked]
     has_top = top_idx >= 0
 
     def case_feature(indices, name):
@@ -495,7 +530,21 @@ def main():
     )
     rescue_allowed = base_guard & rescue_guard
 
-    def applied_for(keep_thresholds, candidate_threshold):
+    chosen_label = np.where(production_apply, top_label, ranker_label)
+
+    # Dedicated production-apply suppression classifier. It is trained only on
+    # cases the heuristic already applies, with label 1 when that top candidate
+    # is not the intended word.
+    suppress_train = (split_of == "train") & production_apply & has_top
+    suppress_y = (1 - top_label[suppress_train]).astype(np.float64)
+    suppress_mean, suppress_scale, suppress_weights = train_binary(
+        keep_x[suppress_train], suppress_y
+    )
+    suppress_prob = predict_binary(
+        keep_x, suppress_mean, suppress_scale, suppress_weights
+    )
+
+    def applied_for(keep_thresholds, candidate_threshold, suppress_threshold):
         if isinstance(keep_thresholds, dict):
             thresholds = np.asarray(
                 [keep_thresholds[language] for language in language_of]
@@ -507,7 +556,12 @@ def main():
             ACCENT_KEEP_MAX,
             np.where(insertion_top, INSERTION_KEEP_MAX, thresholds),
         )
-        rescue = (~production_apply) & (keep_prob < limit) & rescue_allowed
+        rescue = (
+            (~production_apply)
+            & (keep_prob < limit)
+            & rescue_allowed
+            & (ranker_prob >= candidate_threshold)
+        )
         suppress = (
             production_apply
             & (
@@ -516,14 +570,11 @@ def main():
                     (keep_prob >= PRODUCTION_SUPPRESS_KEEP_MIN)
                     & (top_prob < PRODUCTION_SUPPRESS_TOP_PROB_MAX)
                 )
+                | (suppress_prob >= suppress_threshold)
             )
         )
         production = production_apply & ~suppress
-        applied = (production | rescue) & base_guard
-        applied &= top_prob >= candidate_threshold
-        return applied
-
-    chosen_label = np.where(production_apply, top_label, ranker_label)
+        return (production | rescue) & base_guard
 
     def evaluate(applied, mask):
         selected = applied & mask
@@ -564,20 +615,7 @@ def main():
         for language in languages
     }
 
-    def clean_false_by_language(keep_threshold, candidate_threshold):
-        applied = applied_for(keep_threshold, candidate_threshold)
-        return {
-            language: int(np.sum(applied & validate & is_clean & (language_of == language)))
-            for language in languages
-        }
-
-    def within_language_budget(keep_threshold, candidate_threshold):
-        counts = clean_false_by_language(keep_threshold, candidate_threshold)
-        return all(
-            counts[language] <= budget_langs[language] for language in languages
-        ), counts
-
-    candidate_threshold = 0.0
+    candidate_threshold = 0.40
     baseline_val_error_wrong = int(
         np.sum(validate & production_apply & (~is_clean) & (top_label == 0))
     )
@@ -595,6 +633,11 @@ def main():
         f"wrong={baseline_val_error_wrong}"
     )
     threshold_grid = [0.0] + [float(value) for value in np.arange(0.05, 0.96, 0.05)]
+    suppress_grid = [0.70, 0.75, 0.80, 0.85, 0.90, 0.95, 1.01]
+
+    wrong_budget = baseline_val_error_wrong - max(
+        1, int(round(baseline_val_error_wrong * 0.05))
+    )
 
     def selection_key(result):
         correct, wrong, _, clean_false, _ = result
@@ -602,62 +645,91 @@ def main():
 
     def within_guard(result):
         _, wrong, _, clean_false, _ = result
-        return clean_false <= budget and wrong <= baseline_val_error_wrong
+        return clean_false <= budget and wrong <= wrong_budget
 
-    results = []
-    for keep_threshold in threshold_grid:
-        applied = applied_for(keep_threshold, candidate_threshold)
-        v = evaluate(applied, validate)
-        results.append((keep_threshold, candidate_threshold, v))
-    feasible = [row for row in results if within_guard(row[2])]
-    if feasible:
-        keep_threshold, _, _ = max(feasible, key=lambda row: selection_key(row[2]))
-    else:
-        # No point meets both the combined clean budget and the wrong-applies
-        # baseline; take the smallest combined guard excess, then best result.
-        def excess(row):
-            _, wrong, _, clean_false, _ = row[2]
-            return max(0, clean_false - budget) + max(0, wrong - baseline_val_error_wrong)
+    def optimize(suppress_threshold):
+        results = []
+        for keep_threshold in threshold_grid:
+            applied = applied_for(
+                keep_threshold, candidate_threshold, suppress_threshold
+            )
+            v = evaluate(applied, validate)
+            results.append((keep_threshold, v))
+        feasible = [row for row in results if within_guard(row[1])]
+        if feasible:
+            keep_threshold = max(feasible, key=lambda row: selection_key(row[1]))[0]
+        else:
+            def excess(row):
+                _, wrong, _, clean_false, _ = row[1]
+                return max(0, clean_false - budget) + max(
+                    0, wrong - baseline_val_error_wrong
+                )
 
-        smallest = min(excess(row) for row in results)
-        closest = [row for row in results if excess(row) == smallest]
-        keep_threshold, _, _ = max(closest, key=lambda row: selection_key(row[2]))
-        print("no point meets the combined guard; using the smallest excess")
+            smallest = min(excess(row) for row in results)
+            closest = [row for row in results if excess(row) == smallest]
+            keep_threshold = max(
+                closest, key=lambda row: selection_key(row[1])
+            )[0]
+        keep_by_language = {language: float(keep_threshold) for language in languages}
+        current = evaluate(
+            applied_for(keep_by_language, candidate_threshold, suppress_threshold),
+            validate,
+        )
+        for _ in range(4):
+            changed = False
+            for language in languages:
+                best_threshold = keep_by_language[language]
+                best_result = current
+                best_key = selection_key(current)
+                for keep_candidate in threshold_grid:
+                    if keep_candidate == keep_by_language[language]:
+                        continue
+                    trial = dict(keep_by_language)
+                    trial[language] = keep_candidate
+                    result = evaluate(
+                        applied_for(
+                            trial, candidate_threshold, suppress_threshold
+                        ),
+                        validate,
+                    )
+                    if not within_guard(result):
+                        continue
+                    key = selection_key(result)
+                    if key > best_key:
+                        best_key = key
+                        best_threshold = keep_candidate
+                        best_result = result
+                if best_threshold != keep_by_language[language]:
+                    keep_by_language[language] = best_threshold
+                    current = best_result
+                    changed = True
+            if not changed:
+                break
+        return keep_threshold, keep_by_language, current
+
+    best_entry = None
+    for suppress_threshold in suppress_grid:
+        keep_threshold, thresholds, val_result = optimize(suppress_threshold)
+        guard_ok = within_guard(val_result)
+        _, wrong, _, clean_false, _ = val_result
+        excess = max(0, clean_false - budget) + max(
+            0, wrong - baseline_val_error_wrong
+        )
+        rank = (1 if guard_ok else 0, -excess, selection_key(val_result))
+        print(
+            f"suppress={suppress_threshold:.2f} keep={keep_threshold:.2f} "
+            f"thresholds={{{', '.join(f'{k}={v:.2f}' for k, v in sorted(thresholds.items()))}}} "
+            f"val correct={val_result[0]} wrong={wrong} clean={clean_false} "
+            f"guard={guard_ok}"
+        )
+        if best_entry is None or rank > best_entry[0]:
+            best_entry = (rank, suppress_threshold, keep_threshold, thresholds, val_result)
+    _, suppress_threshold, keep_threshold, keep_by_language, _ = best_entry
     print(
         f"chosen on val: keep_threshold={keep_threshold:.2f} "
-        f"candidate_threshold={candidate_threshold:.2f}"
+        f"candidate_threshold={candidate_threshold:.2f} "
+        f"suppress_threshold={suppress_threshold:.2f}"
     )
-
-    # Tune one language threshold at a time on validation, keeping the
-    # combined clean budget and the wrong-applies baseline intact.
-    keep_by_language = {language: float(keep_threshold) for language in languages}
-    current = evaluate(applied_for(keep_by_language, candidate_threshold), validate)
-    for _ in range(4):
-        changed = False
-        for language in languages:
-            best_threshold = keep_by_language[language]
-            best_result = current
-            best_key = selection_key(current)
-            for keep_candidate in threshold_grid:
-                if keep_candidate == keep_by_language[language]:
-                    continue
-                trial = dict(keep_by_language)
-                trial[language] = keep_candidate
-                result = evaluate(applied_for(trial, candidate_threshold), validate)
-                if not within_guard(result):
-                    continue
-                key = selection_key(result)
-                if key > best_key:
-                    best_key = key
-                    best_threshold = keep_candidate
-                    best_result = result
-            if best_threshold != keep_by_language[language]:
-                keep_by_language[language] = best_threshold
-                current = best_result
-                changed = True
-        if not changed:
-            break
-
     print(
         "per-language keep thresholds: "
         + ", ".join(
@@ -666,7 +738,7 @@ def main():
         )
     )
 
-    applied_all = applied_for(keep_by_language, candidate_threshold)
+    applied_all = applied_for(keep_by_language, candidate_threshold, suppress_threshold)
     for split in ["val", "test"]:
         mask = split_of == split
         correct, wrong, applied_count, clean_false, missed = evaluate(applied_all, mask)
@@ -695,7 +767,7 @@ def main():
     test_mask = split_of == "test"
     print("keep_threshold\tcorrect\twrong\tapplied\tmissed\tclean_false\tprecision")
     for value in [0.05, 0.10, 0.15, 0.20, 0.25, 0.30, 0.40, 0.50, 0.60]:
-        applied = applied_for(value, candidate_threshold)
+        applied = applied_for(value, candidate_threshold, suppress_threshold)
         correct, wrong, applied_count, clean_false, missed = evaluate(applied, test_mask)
         precision = 100.0 * correct / applied_count if applied_count else 0.0
         print(
@@ -740,6 +812,12 @@ def main():
             "scale": ranker_scale.tolist(),
             "weights": ranker_weights.tolist(),
             "threshold": float(candidate_threshold),
+        },
+        "suppress": {
+            "mean": suppress_mean.tolist(),
+            "scale": suppress_scale.tolist(),
+            "weights": suppress_weights.tolist(),
+            "threshold": float(suppress_threshold),
         },
     }
     output.parent.mkdir(parents=True, exist_ok=True)
