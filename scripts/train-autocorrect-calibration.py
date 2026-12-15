@@ -97,6 +97,13 @@ BOUNDARIES = ["start", "space", ",", ";", ":", "¿", "¡"]
 PRODUCTION_SUPPRESS_THRESHOLD = 0.65
 PRODUCTION_SUPPRESS_KEEP_MIN = 0.40
 PRODUCTION_SUPPRESS_TOP_PROB_MAX = 0.20
+CANDIDATE_THRESHOLD_BY_LANGUAGE = {
+    "en": 0.35,
+    "en-US": 0.35,
+    "es": 0.30,
+    "fr": 0.40,
+    "it": 0.35,
+}
 ACCENT_KEEP_MAX = 0.30
 ACCENT_RARE_SCORE = 6.7
 INSERTION_KEEP_MAX = 0.30
@@ -501,7 +508,8 @@ def main():
         & (typed_score < COMMON_WORD_SCORE)
     )
     question_support = (
-        (question == 1)
+        adds_accent_top
+        & (question == 1)
         & candidate_listed
         & ((context_log - typed_context_log) >= ACCENT_QUESTION_MARGIN)
         & (tier < 3)
@@ -556,11 +564,17 @@ def main():
             ACCENT_KEEP_MAX,
             np.where(insertion_top, INSERTION_KEEP_MAX, thresholds),
         )
+        if isinstance(candidate_threshold, dict):
+            candidate_limits = np.asarray(
+                [candidate_threshold[language] for language in language_of]
+            )
+        else:
+            candidate_limits = np.full(case_count, float(candidate_threshold))
         rescue = (
             (~production_apply)
             & (keep_prob < limit)
             & rescue_allowed
-            & (ranker_prob >= candidate_threshold)
+            & (ranker_prob >= candidate_limits)
         )
         suppress = (
             production_apply
@@ -615,7 +629,7 @@ def main():
         for language in languages
     }
 
-    candidate_threshold = 0.35
+    candidate_threshold = dict(CANDIDATE_THRESHOLD_BY_LANGUAGE)
     baseline_val_error_wrong = int(
         np.sum(validate & production_apply & (~is_clean) & (top_label == 0))
     )
@@ -727,8 +741,9 @@ def main():
     _, suppress_threshold, keep_threshold, keep_by_language, _ = best_entry
     print(
         f"chosen on val: keep_threshold={keep_threshold:.2f} "
-        f"candidate_threshold={candidate_threshold:.2f} "
-        f"suppress_threshold={suppress_threshold:.2f}"
+        f"candidate_thresholds="
+        + ",".join(f"{k}={v:.2f}" for k, v in sorted(candidate_threshold.items()))
+        + f" suppress_threshold={suppress_threshold:.2f}"
     )
     print(
         "per-language keep thresholds: "
@@ -807,11 +822,15 @@ def main():
             "weights": keep_weights.tolist(),
             "threshold": float(keep_threshold),
         },
+        "candidate_by_language": {
+            language: float(value)
+            for language, value in candidate_threshold.items()
+        },
         "ranker": {
             "mean": ranker_mean.tolist(),
             "scale": ranker_scale.tolist(),
             "weights": ranker_weights.tolist(),
-            "threshold": float(candidate_threshold),
+            "threshold": 0.35,
         },
         "suppress": {
             "mean": suppress_mean.tolist(),

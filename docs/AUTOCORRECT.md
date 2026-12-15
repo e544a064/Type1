@@ -1173,7 +1173,7 @@ The correction memory:
 | Context unlisted log-floor | −5.541 (ln 1/255) |
 | Production apply suppression threshold (known typed word) | 0.65 |
 | Production suppress classifier threshold | 0.90 |
-| Calibration candidate confidence threshold (rescues) | 0.35 |
+| Calibration candidate confidence threshold (rescues) | `en`/`en-US`/`it` 0.35, `es` 0.30, `fr` 0.40 |
 | Clean-case keep sample weight | 3.0 |
 | Accent rescue keep cap | 0.30 |
 | Accent rescue rare-word score | 6.7 |
@@ -1639,15 +1639,16 @@ operating point is selected on validation under a 1% **combined** clean-false
 budget and a wrong-applies target 7.5% below the heuristic baseline, maximising
 correct applies first, then reducing wrong applies, then clean false. The
 selected per-language thresholds are `en` `0.85`, `en-US` `0.85`, `es` `0.75`,
-`fr` `0.75` and `it` `0.80`, with `candidate_threshold = 0.35`, suppress
-threshold `0.90`, accent cap `0.30` and insertion cap `0.30`.
-`T1_KEEP_THRESHOLD` still overrides every language for a sweep.
+`fr` `0.75` and `it` `0.80`, with per-language rescue confidence gates
+`en`/`en-US`/`it` `0.35`, `es` `0.30`, `fr` `0.40`, suppress threshold `0.90`,
+accent cap `0.30` and insertion cap `0.30`. `T1_KEEP_THRESHOLD` and
+`T1_CANDIDATE_THRESHOLD` still override every language for a sweep.
 
-On the v7 offline test split the selected policy reaches 25,405 correct error
-applies and 5,975 wrong error applies (80.96% precision, 103 clean false on
+On the v7 offline test split the selected policy reaches 25,408 correct error
+applies and 5,959 wrong error applies (81.00% precision, 103 clean false on
 18,834 clean tokens) against the heuristic baseline's 23,413 correct and 6,417
 wrong error applies at 80 clean false. This is the offline selection view; the
-end-to-end integrated result is in §14.16.
+end-to-end integrated result is in §14.17.
 
 The coefficients and the per-language threshold table live in
 `core/src/calibration_model.rs`, generated from the trained JSON by
@@ -1953,7 +1954,48 @@ still the remaining clean-text outlier.
 
 The 316-test suite passes, including all 30 interaction tests. The Android
 `arm64-v8a`/`armeabi-v7a`/`x86_64` libraries, `assembleDebug` and `lintDebug`
-build successfully with Semeru 17.
+build successfully with Semeru 17. Phase 5 (§14.17) makes the final small
+operating-point refinement.
+
+### 14.17 Phase 5: per-language rescue confidence and accent safety
+
+Phase 5 keeps the Phase 4 model and adds two targeted refinements found from the
+full held-out clean analysis and validation sweep:
+
+- **Per-language rescue confidence gates** replace the single `0.35` gate:
+  `en`/`en-US`/`it` stay at `0.35`, `es` drops to `0.30`, and `fr` rises to
+  `0.40`. The per-language values are emitted in
+  `CANDIDATE_THRESHOLD_BY_LANGUAGE` and selected from the validation sweep.
+- **Accent-only question safety:** question/exclamation promotion (`que → qué`,
+  `como → cómo`) now requires the candidate to *add* an accent. Previously a
+  question context could also apply accent stripping (`él → el`, `sé → es`),
+  which was a clean-text false correction in Spanish.
+
+The full clean-corpus dump (36,348 held-out tokens) confirms that Spanish clean
+false corrections are dominated by production heuristic applies on valid words
+(105 of 142 policy corrections), not by accent/insertion rescues; those remain
+the main clean-text gap rather than a simple rescue-cap tuning issue.
+
+On the integrated test split (`T1_EVAL_SPLIT=test T1_INCLUDE_EN_US=1`):
+
+| Metric | Phase 4 | Phase 5 | Change |
+|---|---:|---:|---:|
+| Correct applies | 105,633 | **105,637** | **+4** |
+| Wrong applies | 25,613 | **25,578** | **−35** |
+| Applied | 131,246 | 131,215 | −31 |
+| Precision | 80.48% | **80.51%** | **+0.03 pp** |
+| Clean false | 263 (0.723%) | **260 (0.715%)** | **−3** |
+
+Against Phase 1 this is **+1,950 correct applies, −4,549 wrong applies and
++3.02 percentage points precision**.
+
+Per-locale clean false: `en` 16 (0.19%), `en-US` 16 (0.19%), `fr` 56 (1.05%),
+`es` 153 (1.42%) and `it` 19 (0.53%). Adjacent gained +5 correct / −5 wrong,
+missing +1 / −25, while two-key stayed at 39.7% precision with +7 correct and
++21 wrong.
+
+The 316-test suite passes, including all 30 interaction tests. The Android
+libraries, `assembleDebug` and `lintDebug` build successfully with Semeru 17.
 
 ## 15. Performance and memory
 

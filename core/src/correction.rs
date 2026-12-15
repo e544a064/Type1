@@ -2354,7 +2354,8 @@ impl Corrector {
 		// `como`/`cómo`), so it may override the keep prior.
 		if is_known && accent_only(&best.text, &lower) {
 			let supported = (
-				context.question
+				adds_accent(&best.text, &lower)
+				&& context.question
 				&& !self.near_contraction_key(&lower)
 				&& (
 					context_keys
@@ -3455,6 +3456,7 @@ struct CalibrationThresholds {
 	keep_threshold: f32,
 	keep_override: Option<f32>,
 	candidate: f32,
+	candidate_override: Option<f32>,
 	accent_keep_max: f32,
 	insertion_keep_max: f32,
 	production_suppress: f32,
@@ -3476,11 +3478,11 @@ fn calibration_thresholds() -> &'static CalibrationThresholds {
 	THRESHOLDS.get_or_init(|| CalibrationThresholds {
 		keep_threshold: keep_override().unwrap_or(calibration_model::KEEP_THRESHOLD),
 		keep_override: keep_override(),
-		candidate: (
+		candidate: calibration_model::CANDIDATE_THRESHOLD,
+		candidate_override: (
 			std::env::var("T1_CANDIDATE_THRESHOLD")
 			. ok()
 			. and_then(|value| value.parse().ok())
-			. unwrap_or(calibration_model::CANDIDATE_THRESHOLD)
 		),
 		accent_keep_max: (
 			std::env::var("T1_ACCENT_KEEP_MAX")
@@ -3523,6 +3525,19 @@ fn calibration_thresholds() -> &'static CalibrationThresholds {
 
 /// The base keep threshold for a language. An explicit `T1_KEEP_THRESHOLD`
 /// wins for every language; otherwise the trained per-language value applies.
+#[cfg(feature = "calibration_apply")]
+fn candidate_threshold_for(language: &str) -> f32 {
+	let thresholds = calibration_thresholds();
+	if let Some(value) = thresholds.candidate_override {
+		return value;
+	}
+	calibration_model::CANDIDATE_THRESHOLD_BY_LANGUAGE
+	. iter()
+	. find(|(id, _)| *id == language)
+	. map(|(_, value)| *value)
+	. unwrap_or(thresholds.candidate)
+}
+
 #[cfg(feature = "calibration_apply")]
 fn keep_threshold_for(language: &str) -> f32 {
 	let thresholds = calibration_thresholds();
@@ -3662,7 +3677,7 @@ impl Corrector {
 			. map(|(index, _)| index)
 			. unwrap_or(0)
 		);
-		if probabilities[best] < thresholds.candidate {
+		if probabilities[best] < candidate_threshold_for(language) {
 			return Some(false);
 		}
 		let chosen = candidates[best];
@@ -3685,7 +3700,8 @@ impl Corrector {
 		if is_known && accent_only(&chosen.candidate, lower) {
 			let candidate_rate = chosen.cost / chosen.span.max(1) as f32;
 			let question_support = (
-				context.question
+				adds_accent(&chosen.candidate, lower)
+				&& context.question
 				&& !self.near_contraction_key(lower)
 				&& chosen.candidate_listed
 				&& (
