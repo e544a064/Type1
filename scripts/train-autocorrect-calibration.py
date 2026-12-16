@@ -131,6 +131,7 @@ DELETION_KEEP_MAX = 0.30
 INSERTION_COST = 5.0
 COMMON_WORD_SCORE = 10.5
 CONTEXT_AUTO_PROMOTE_MARGIN = 4.5
+SHORT_WORD_CONTEXT_MARGIN = 1.0
 ACCENT_QUESTION_MARGIN = 1.5
 MAX_APPLY_RATE = 1.5
 MAX_APPLY_STEP = 2.3
@@ -375,12 +376,19 @@ def rerank_case_allowed(
             if not (question_support or rare_support):
                 return False
         else:
-            # A valid typed word is only replaced by a strongly supported
-            # continuation (the runtime promotion gate).
+            # A valid typed word is only replaced by a supported continuation
+            # (the runtime promotion gate). Short words use the context-strength
+            # floor because their quantised context probabilities cannot reach
+            # the long-word margin.
+            promotion_margin = (
+                SHORT_WORD_CONTEXT_MARGIN
+                if typed_len <= 3.0
+                else CONTEXT_AUTO_PROMOTE_MARGIN
+            )
             if not (
                 value(ranked, "candidate_listed") > 0.5
                 and value(ranked, "typed_listed") <= 0.5
-                and value(ranked, "context_ratio") >= 4.5
+                and value(ranked, "context_ratio") >= promotion_margin
             ):
                 return False
     return True
@@ -589,6 +597,7 @@ def main():
     shorter_best_prob = np.zeros(case_count)
     top_label = np.zeros(case_count, dtype=np.int64)
     ranker_label = np.zeros(case_count, dtype=np.int64)
+    ranker_idx = np.full(case_count, -1, dtype=np.int64)
     ranker_prob = np.zeros(case_count)
     rerank_case = np.zeros(case_count, dtype=bool)
     for position, case in enumerate(case_order):
@@ -605,6 +614,7 @@ def main():
                 )
             top_label[position] = data[top][1]
             ranked = max(candidates, key=lambda index: candidate_prob[index])
+            ranker_idx[position] = ranked
             ranker_label[position] = data[ranked][1]
             ranker_prob[position] = candidate_prob[ranked]
             if (
@@ -711,10 +721,20 @@ def main():
         & (max_step <= MAX_APPLY_STEP)
     )
     accent_guard_ok = question_support | rescue_support
+    rescue_candidate_listed = case_feature(ranker_idx, "candidate_listed") == 1
+    rescue_typed_listed = case_feature(ranker_idx, "typed_listed") == 1
+    rescue_context_log = case_feature(ranker_idx, "context_log")
+    rescue_typed_context_log = case_feature(ranker_idx, "typed_context_log")
+    rescue_typed_len = case_feature(ranker_idx, "typed_len")
+    rescue_margin = np.where(
+        rescue_typed_len <= 3.0,
+        SHORT_WORD_CONTEXT_MARGIN,
+        CONTEXT_AUTO_PROMOTE_MARGIN,
+    )
     known_gate_ok = (
-        candidate_listed
-        & ~typed_listed
-        & ((context_log - typed_context_log) >= CONTEXT_AUTO_PROMOTE_MARGIN)
+        rescue_candidate_listed
+        & ~rescue_typed_listed
+        & ((rescue_context_log - rescue_typed_context_log) >= rescue_margin)
     )
     rescue_guard = (
         ~known

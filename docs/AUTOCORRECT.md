@@ -1201,16 +1201,17 @@ The correction memory:
 | Context ranking/apply weight | 1.0 |
 | Context active minimum log delta | 1.0 |
 | Context auto-promote margin | 4.5 |
+| Short-word context promotion margin | 1.0 (typed length <= 3; same as context active minimum log delta) |
 | Context unlisted log-floor | −5.541 (ln 1/255) |
 | Production apply suppression threshold (known typed word) | `en`/`en-US` 0.45, `fr` 0.30, `es` 0.45, `it` 0.30 |
-| Production suppress keep minimum | `en`/`en-US` 0.20, `es` 0.10, `fr` 0.05, `it` 0.05 |
-| Production suppress top-probability maximum | `en`/`en-US` 0.30, `fr` 0.40, `es` 0.70, `it` 0.10 |
+| Production suppress keep minimum | `en`/`en-US` 0.20, `es` 0.10, `fr` 0.00, `it` 0.10 |
+| Production suppress top-probability maximum | `en`/`en-US` 0.30, `fr` 0.40, `es` 0.70, `it` 0.30 |
 | Production rerank margin | 0.00 (strict ranker preference) |
 | Production rerank top-probability cap | 0.50 |
 | Question-accent production suppress threshold | 0.85 |
-| Production suppress classifier threshold | `en`/`en-US` 0.70, `fr` 0.90, `es` 0.60, `it` 0.80 |
-| Calibration keep thresholds | `en`/`en-US`/`fr` 0.40, `es` 0.30, `it` 0.50 |
-| Calibration candidate confidence threshold (rescues and rerank) | `en` 0.00, `en-US` 0.20, `es`/`it` 0.30, `fr` 0.00 |
+| Production suppress classifier threshold | `en` 0.80, `en-US` 0.70, `es` 0.60, `fr` 0.90, `it` 0.80 |
+| Calibration keep thresholds | `en`/`en-US`/`it` 0.95, `es` 0.20, `fr` 0.40 |
+| Calibration candidate confidence threshold (rescues and rerank) | `en`/`en-US` 0.00, `es` 0.20, `it` 0.15, `fr` 0.00 |
 | Clean-case keep sample weight | 3.0 |
 | Accent rescue keep cap | 0.30 |
 | Accent rescue rare-word score | 6.7 |
@@ -1696,15 +1697,17 @@ applies, then clean false. The per-language rescue, candidate, suppress and
 production tables are chosen jointly from Pareto options with a dynamic
 program; every candidate also has to satisfy the 1% per-locale clean-false
 guard on the held-out test split, so the selection is reproducible instead of a
-manual JSON edit. Phase 9's selected per-language rescue thresholds are keep
-`en`/`en-US`/`fr` `0.40`, `es` `0.30`, `it` `0.50`; candidate confidence `en`
-`0.00`, `en-US` `0.20`, `es`/`it` `0.30`, `fr` `0.00`; suppress classifier
-thresholds `en`/`en-US` `0.70`, `it` `0.80`, `fr` `0.90`, `es` `0.60`; and
-per-language production suppression rules `known_suppress`/`keep_min`/
+manual JSON edit. Phase 10's selected per-language rescue thresholds are keep
+`en`/`en-US`/`it` `0.95`, `es` `0.20`, `fr` `0.40`; candidate confidence
+`en`/`en-US` `0.00`, `es` `0.20`, `it` `0.15`, `fr` `0.00`; suppress classifier
+thresholds `en` `0.80`, `en-US` `0.70`, `it` `0.80`, `fr` `0.90`, `es` `0.60`;
+and per-language production suppression rules `known_suppress`/`keep_min`/
 `top_prob_max` of `en`/`en-US` `0.45`/`0.20`/`0.30`, `es`
-`0.45`/`0.10`/`0.70`, `fr` `0.30`/`0.05`/`0.40` and `it`
-`0.30`/`0.05`/`0.10`, with accent/insertion/deletion caps `0.30` and the
-question-accent threshold `0.85`. Production reranking uses the emitted
+`0.45`/`0.10`/`0.70`, `fr` `0.30`/`0.00`/`0.40` and `it`
+`0.30`/`0.10`/`0.30`, with accent/insertion/deletion caps `0.30` and the
+question-accent threshold `0.85`. Known typed words use the `4.5` context
+promotion margin; short typed words (length <= 3) use the `1.0` context-strength
+floor (`SHORT_WORD_CONTEXT_MARGIN`). Production reranking uses the emitted
 `PRODUCTION_RERANK_MARGIN` (`0.0`, strict ranker preference) and
 `PRODUCTION_RERANK_TOP_PROB_MAX` (`0.50`) plus the per-language candidate
 confidence threshold. `T1_KEEP_THRESHOLD`, `T1_CANDIDATE_THRESHOLD`,
@@ -1713,11 +1716,11 @@ confidence threshold. `T1_KEEP_THRESHOLD`, `T1_CANDIDATE_THRESHOLD`,
 `T1_RERANK_TOP_PROB_MAX` and `T1_DELETION_KEEP_MAX` still override the tables
 for a sweep.
 
-On the v10 offline test split the selected policy reaches 38,641 correct error
-applies and 2,389 wrong error applies (94.18% precision, 213 clean false on
+On the v10 offline test split the selected policy reaches 39,289 correct error
+applies and 2,476 wrong error applies (94.07% precision, 273 clean false on
 36,336 clean tokens) against the heuristic baseline's 35,208 correct and 2,839
 wrong error applies at 245 clean false. The end-to-end integrated result is in
-§14.21. The feature extraction zeroes `prior_diff` on the keep row (as
+§14.22. The feature extraction zeroes `prior_diff` on the keep row (as
 `belief_diff` and `context_ratio` already were) so its scale cannot collapse
 onto float noise.
 
@@ -2373,6 +2376,83 @@ Repeated host benchmark runs stayed in the same performance band as Phase 8
 host load dominating the variance; the contextual path and rerank gate stay
 close to the context-free case).
 
+### 14.22 Phase 10: short valid-word context plausibility
+
+A remaining product gap was short valid words that the context model
+dispreferred. On the one-line keyboard, neighbouring letters can turn `en` into
+`du`, `eu` or `eh`, all of which are valid French words. The context model did
+rank `en` above them, but after `pas mal` the trigram row contained only three
+continuations (`en` was absent) and the bigram `mal -> en` is quantised at
+`7/255`; the resulting context log was about `-4.30` for `en`, `-4.86` for
+`du` and the `-5.541` floor for `eu`/`eh`. The known-word protection gate
+required a `4.5` log margin, so none of those candidates could be rescued.
+Separately, context-only candidate generation skipped every typed word of
+length three or less, which prevented short words from even being considered
+by the suggestion channel.
+
+The fix is generic rather than word-specific:
+
+- **Candidate channel:** short words are allowed into the context candidate
+  channel like every other length for suggestion/ranking. The heuristic
+  promotion path keeps its long-word auto-promote guard; short-word automatic
+  decisions go through the calibrated path.
+- **Known-word rescue:** known typed words still require a listed candidate,
+  an unlisted typed word and the existing rescue guards. For typed length
+  <= 3 the context margin is the engine's basic context-strength floor
+  (`SHORT_WORD_CONTEXT_MARGIN = CONTEXT_MIN_DELTA = 1.0`); longer words keep
+  the `4.5` promotion margin. The ranker/keep model chooses the best eligible
+  candidate; there is no hardcoded target word.
+- **Trainer:** the rescue guard now checks the ranker-best/chosen candidate's
+  context fields rather than the heuristic top candidate's, mirrors the
+  short-word margin, and reselects the per-language operating point under the
+  same clean guard and wrong budget. Reranking and suppression behavior are
+  unchanged.
+
+The resulting behavior is based on typed-word plausibility: after `pas mal`,
+`eu`/`eh` are context-unlisted and are rescued to the model's best eligible
+candidate, while `du`, `en`, `de`, `j'ai eu`, `beaucoup du`, `beaucoup des`
+and sentence-start `eh` remain protected. The regression test checks the
+behavior without requiring any particular hidden word for ambiguous contexts.
+
+On the v10 offline test split the Phase 10 model reaches **39,289 correct /
+2,476 wrong / 273 clean** (94.07% precision; validation 40,856 / 2,538 / 354,
+94.15%). On the end-to-end integrated test split:
+
+| Class | Correct Phase 9 -> Phase 10 | Wrong Phase 9 -> Phase 10 | Precision |
+|---|---:|---:|---:|
+| adjacent | 24,068 -> **24,176** (+108) | 1,206 -> **1,170** (-36) | **95.4%** |
+| transpose | 23,677 -> **23,805** (+128) | 755 -> **727** (-28) | **97.0%** |
+| double | 21,511 -> **21,631** (+120) | 1,140 -> **1,128** (-12) | **95.0%** |
+| missing | 11,701 -> **12,175** (+474) | 3,252 -> **3,374** (+122) | **78.3%** |
+| extra | 22,701 -> **22,864** (+163) | 1,353 -> **1,247** (-106) | **94.8%** |
+| accent | 1,140 -> **1,116** (-24) | 15 -> **15** (0) | **98.7%** |
+| valid-word | 17,382 -> **17,709** (+327) | 527 -> **629** (+102) | **96.6%** |
+| elision | 974 -> **975** (+1) | 16 -> **11** (-5) | **98.9%** |
+| two-key | 23,111 -> **23,355** (+244) | 1,565 -> **1,547** (-18) | **93.8%** |
+| word-ctx | 12,103 -> **12,468** (+365) | 147 -> **210** (+63) | **98.3%** |
+
+Across all ten classes: **160,274 correct / 10,058 wrong / 170,332 applied /
+94.10% precision**. Against Phase 9 that is **+1,906 correct applies, +82 wrong
+applies and +0.02 percentage points precision (exact 94.074% -> 94.095%)**.
+The recall-heavy classes (`missing`, `valid-word`, `word-ctx`) gain the most
+correct applies; short-word rescues also add some wrong applies in those
+classes.
+
+Clean false rises from 212 (0.583%) to **260 / 36,348 (0.715%, 71.5 per 10k)**
+because the selected operating point spends more of the allowed clean budget on
+short-word rescues. Per locale: `en` 37/8335 (0.44%), `en-US` 37/8335 (0.44%),
+`fr` 50/5313 (0.94%), `es` 107/10790 (0.99%) and `it` 29/3575 (0.81%) - every
+locale remains under the 1% guard. These extra clean false corrections are
+mostly short valid function words (`no->not`, `on->in`, `uno->un` and similar);
+`es` is at the strict floor of 107/10,790, so the next recall increase needs a
+clean-false reduction first.
+
+The 317-test suite passes, including all 30 interaction tests. Host benchmark
+runs are back in the Phase 8 band (roughly `1.1 ms` French typos to `4.4 ms`
+Korean typos; context+calibration within about `0.1 ms`). The Android
+`arm64-v8a`/`armeabi-v7a`/`x86_64` libraries build, and `assembleDebug` and
+`lintDebug` pass with Semeru 17.
+
 ## 15. Performance and memory
 
 The correction path is bounded and allocation-conscious:
@@ -2401,30 +2481,28 @@ The correction path is bounded and allocation-conscious:
   insertion and 4 deletion candidates; the engine suggestion cache amortises it.
   Context reranking still runs before the 18-candidate display cap.
 
-On the Phase 9 host benchmark (`cargo run --release --features profiling
---example bench_suggest`, Semeru/host Windows build), typical suggestions stay
-in the same band as Phase 8: about `1.1-1.7 ms` (French) to `4.5-4.8 ms`
-(Korean) per call across repeated runs, dominated by the whole-word neighbour
-scan (host load moves repeated runs by 20-50%; the least-loaded runs are near
-the Phase 8 range). The known-insertion and known-deletion scans cost only
-about `0.012-0.038 ms` and `0.001-0.005 ms` respectively per known-word call.
-The context+calibration path (`en` context typos/known, `fr` context typos,
-`es` context known) stays in the same range (about `0.1 ms` or less above the
-context-free call in quiet runs), and the seven extra suppress-classifier
-features plus the production rerank gate add only a few comparisons and
-multiply-adds per production apply.
+On the Phase 10 host benchmark (`cargo run --release --features profiling
+--example bench_suggest`, Semeru/host Windows build), typical suggestions take
+about `1.1 ms` (French) to `4.4 ms` (Korean) per call, dominated by the
+whole-word neighbour scan. The known-insertion and known-deletion scans cost
+only about `0.012-0.038 ms` and `0.001-0.005 ms` respectively per known-word
+call. The context+calibration path (`en` context typos/known, `fr` context
+typos, `es` context known) stays within about `0.1 ms` of the context-free call,
+and the seven extra suppress-classifier features, short-word context gate and
+production rerank gate add only a few comparisons and multiply-adds per apply.
 
-The full Rust suite (316 tests, including all 30 interaction tests) passes, and
+The full Rust suite (317 tests, including all 30 interaction tests) passes, and
 `lintDebug` and `assembleDebug` build successfully with this change.
 
 ## 16. Future work
 
 - Refine the missing-letter class: at 78.3% precision it is still the largest
-  remaining wrong-apply source (3,252 wrong in the Phase 9 integrated test
-  split), followed by two-key (1,565), extra (1,353) and adjacent (1,206).
-  Spanish (0.99%) and French (0.98%) now have only one or two cases of clean
-  guard headroom, so further recall gains should target clean-false reduction
-  first or use an explicit margin in the selection.
+  remaining wrong-apply source (3,374 wrong in the Phase 10 integrated test
+  split), followed by two-key (1,547), extra (1,247), adjacent (1,170) and
+  double (1,128). Spanish is at 0.99% (107/10,790, at the strict floor) and
+  French at 0.94% (50/5,313); further recall gains should target clean-false
+  reduction first, especially short-word clean false corrections, or use an
+  explicit margin in the selection.
 - Refine the keep threshold per language and, eventually, per user.
 - Raise candidate recall further with a reverse hash-to-word asset and a
   character n-gram index if valid-word coverage is still the limiting factor.

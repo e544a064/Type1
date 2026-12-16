@@ -159,6 +159,10 @@ const CONTEXT_FLOOR: f32 = -5.541;
 /// Minimum log-probability above the floor before context is considered strong
 /// enough to switch ranking from the tier/score fallback to the belief order.
 const CONTEXT_MIN_DELTA: f32 = 1.0;
+/// Short known words use the basic context-strength floor instead of the
+/// long-word promotion margin because their quantised n-gram probabilities
+/// cannot reach the 4.5 ratio.
+const SHORT_WORD_CONTEXT_MARGIN: f32 = CONTEXT_MIN_DELTA;
 /// Log-space penalty when a trigram row exists but backs off to the bigram.
 const TRIGRAM_BACKOFF_PENALTY: f32 = -0.7;
 /// Weight of the sentence-context log-probability in ranking and in the
@@ -2025,6 +2029,7 @@ impl Corrector {
 		&self,
 		lower: &str,
 		context: &SuggestContext,
+		include_short: bool,
 	) -> Vec<Candidate> {
 		let mut result = Vec::new();
 		let Some(context_model) = self.primary_context() else {
@@ -2054,7 +2059,7 @@ impl Corrector {
 				continue;
 			}
 			let candidate = fold(&word.text.to_lowercase());
-			if typed.chars().count() <= 3 && candidate != typed {
+			if !include_short && typed.chars().count() <= 3 && candidate != typed {
 				continue;
 			}
 			let distance = levenshtein(&typed, &candidate);
@@ -2508,7 +2513,7 @@ impl Corrector {
 				if !self.context_has_evidence(&keys, &lower) {
 					if let Some(mut candidate) = (
 						self
-						. context_candidates(&lower, context)
+						. context_candidates(&lower, context, false)
 						. into_iter()
 						. next()
 					) {
@@ -2537,7 +2542,10 @@ impl Corrector {
 		if !apply {
 			let mut added = false;
 			if is_known {
-				for candidate in self.context_candidates(&lower, context) {
+				// Short words are offered as context suggestions like any other
+				// length; the explicit auto-promotion path above keeps its
+				// long-word guard and the calibrated path decides application.
+				for candidate in self.context_candidates(&lower, context, true) {
 					if (
 						list
 						. iter()
@@ -3883,15 +3891,23 @@ impl Corrector {
 			&& !insertion_top
 			&& !deletion_top
 		) {
-			// A valid typed word is only replaced by a strongly supported
-			// continuation: the candidate is listed, the typed word is not, and
-			// the context ratio clears the promotion margin.
+			// A valid typed word is only replaced by a supported continuation:
+			// the candidate is listed, the typed word is not, and the context
+			// ratio clears the promotion margin. Short function words use the
+			// engine's basic context-strength floor rather than the real-word
+			// promotion margin because their quantised context probabilities
+			// cannot reach the long-word threshold.
+			let promotion_margin = if chosen.typed_len <= 3 {
+				SHORT_WORD_CONTEXT_MARGIN
+			} else {
+				tuning().context_auto_promote_margin
+			};
 			let supported = (
 				chosen.candidate_listed
 				&& !chosen.typed_listed
 				&& (
 					chosen.context_log - chosen.typed_context_log
-					>= tuning().context_auto_promote_margin
+					>= promotion_margin
 				)
 			);
 			if !supported {
@@ -4582,6 +4598,96 @@ mod tests {
 			},
 		);
 		assert!(!suggestion.apply, "a comma must not keep the `petit peu` prior");
+	}
+
+	#[cfg(feature = "calibration_apply")]
+	#[test]
+	fn contextual_short_valid_words_use_their_own_plausibility() {
+		let profile = crate::profile::Profile::from_ids("azerty", &["fr"]).unwrap();
+		let personal = PersonalLexicon::default();
+		let previous: Vec<String> = ["pas", "mal"].iter().map(|word| word.to_string()).collect();
+		let context = SuggestContext {
+			previous: &previous,
+			sentence_start: false,
+			question: false,
+			rerank_apply: true,
+		};
+		// `eu`/`eh` are context-unlisted after `pas mal`, so they should be
+		// rescued to the best eligible candidate; the test deliberately does
+		// not require a specific hidden word.
+		for typed in ["eu", "eh"] {
+			let suggestion = profile.suggest_with_context(typed, &personal, &context);
+			let candidates: Vec<&str> = (
+				suggestion.candidates
+				. iter()
+				. map(|candidate| candidate.text.as_str())
+				. collect()
+			);
+			assert!(
+				suggestion.apply,
+				"{typed} after pas mal should be corrected; candidates={candidates:?}"
+			);
+			assert_ne!(
+				suggestion.candidates[0].text, typed,
+				"{typed} should not be kept; candidates={candidates:?}"
+			);
+		}
+		// Context-plausible short words stay as typed.
+		for typed in ["du", "en", "de"] {
+			let suggestion = profile.suggest_with_context(typed, &personal, &context);
+			let candidates: Vec<&str> = (
+				suggestion.candidates
+				. iter()
+				. map(|candidate| candidate.text.as_str())
+				. collect()
+			);
+			assert!(
+				!suggestion.apply,
+				"{typed} after pas mal should stay; candidates={candidates:?}"
+			);
+		}
+		// Clean occurrences of short words in other contexts stay as typed.
+		let previous = vec!["j'ai".to_string()];
+		let context = SuggestContext {
+			previous: &previous,
+			sentence_start: false,
+			question: false,
+			rerank_apply: true,
+		};
+		assert!(
+			!profile
+			.suggest_with_context("eu", &personal, &context)
+			.apply,
+			"j'ai eu must stay"
+		);
+		let previous = vec!["beaucoup".to_string()];
+		let context = SuggestContext {
+			previous: &previous,
+			sentence_start: false,
+			question: false,
+			rerank_apply: true,
+		};
+		for typed in ["du", "des"] {
+			assert!(
+				!profile
+				. suggest_with_context(typed, &personal, &context)
+				. apply,
+				"beaucoup {typed} must stay"
+			);
+		}
+		// Weak sentence-start evidence is not enough to replace a valid short
+		// word.
+		let context = SuggestContext {
+			sentence_start: true,
+			rerank_apply: true,
+			..Default::default()
+		};
+		assert!(
+			!profile
+			. suggest_with_context("eh", &personal, &context)
+			. apply,
+			"eh at a sentence start must stay"
+		);
 	}
 
 	#[test]
