@@ -99,20 +99,27 @@ BOUNDARIES = ["start", "space", ",", ";", ":", "¿", "¡"]
 PRODUCTION_SUPPRESS_THRESHOLD = 0.75
 PRODUCTION_SUPPRESS_KEEP_MIN = 0.50
 PRODUCTION_SUPPRESS_TOP_PROB_MAX = 0.30
+PRODUCTION_BY_LANGUAGE = {
+    "en": {"known_suppress": 0.45, "keep_min": 0.30, "top_prob_max": 0.30},
+    "en-US": {"known_suppress": 0.45, "keep_min": 0.30, "top_prob_max": 0.30},
+    "fr": {"known_suppress": 0.30, "keep_min": 0.30, "top_prob_max": 0.20},
+    "es": {"known_suppress": 0.45, "keep_min": 0.30, "top_prob_max": 0.10},
+    "it": {"known_suppress": 0.30, "keep_min": 0.30, "top_prob_max": 0.10},
+}
 QUESTION_ACCENT_SUPPRESS_THRESHOLD = 0.85
 CANDIDATE_THRESHOLD_BY_LANGUAGE = {
-    "en": 0.30,
-    "en-US": 0.30,
+    "en": 0.20,
+    "en-US": 0.20,
     "es": 0.30,
-    "fr": 0.20,
-    "it": 0.20,
+    "fr": 0.00,
+    "it": 0.30,
 }
 SUPPRESS_THRESHOLD_BY_LANGUAGE = {
     "en": 0.95,
     "en-US": 0.95,
-    "es": 0.75,
-    "fr": 0.95,
-    "it": 0.92,
+    "es": 0.20,
+    "fr": 0.90,
+    "it": 0.95,
 }
 ACCENT_KEEP_MAX = 0.30
 ACCENT_RARE_SCORE = 6.7
@@ -649,10 +656,37 @@ def main():
         question_accent = (
             (question == 1) & known & accent_only_top & adds_accent_top
         )
+        known_limits = np.asarray(
+            [
+                PRODUCTION_BY_LANGUAGE.get(language, {}).get(
+                    "known_suppress", PRODUCTION_SUPPRESS_THRESHOLD
+                )
+                for language in language_of
+            ]
+        )
+        keep_min_limits = np.asarray(
+            [
+                PRODUCTION_BY_LANGUAGE.get(language, {}).get(
+                    "keep_min", PRODUCTION_SUPPRESS_KEEP_MIN
+                )
+                for language in language_of
+            ]
+        )
+        top_max_limits = np.asarray(
+            [
+                PRODUCTION_BY_LANGUAGE.get(language, {}).get(
+                    "top_prob_max", PRODUCTION_SUPPRESS_TOP_PROB_MAX
+                )
+                for language in language_of
+            ]
+        )
         known_suppress = known & np.where(
             question_accent,
             keep_prob >= QUESTION_ACCENT_SUPPRESS_THRESHOLD,
-            keep_prob >= PRODUCTION_SUPPRESS_THRESHOLD,
+            keep_prob >= known_limits,
+        )
+        ranker_suppress = (
+            (keep_prob >= keep_min_limits) & (top_prob < top_max_limits)
         )
         short_unknown_low_rank = (
             (~known) & (typed_len <= 4) & (top_prob < 0.35)
@@ -661,10 +695,7 @@ def main():
             production_apply
             & (
                 known_suppress
-                | (
-                    (keep_prob >= PRODUCTION_SUPPRESS_KEEP_MIN)
-                    & (top_prob < PRODUCTION_SUPPRESS_TOP_PROB_MAX)
-                )
+                | ranker_suppress
                 | ((suppress_prob >= suppress_limits) & ~short_unknown_low_rank)
             )
         )
@@ -949,6 +980,7 @@ def main():
             language: float(value)
             for language, value in SUPPRESS_THRESHOLD_BY_LANGUAGE.items()
         },
+        "production_by_language": PRODUCTION_BY_LANGUAGE,
         "ranker": {
             "mean": ranker_mean.tolist(),
             "scale": ranker_scale.tolist(),

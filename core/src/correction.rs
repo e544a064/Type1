@@ -3564,8 +3564,11 @@ struct CalibrationThresholds {
 	insertion_keep_max: f32,
 	deletion_keep_max: f32,
 	production_suppress: f32,
+	production_suppress_override: Option<f32>,
 	suppress_keep_min: f32,
+	suppress_keep_min_override: Option<f32>,
 	suppress_top_prob_max: f32,
+	suppress_top_prob_max_override: Option<f32>,
 	suppress_threshold: f32,
 	suppress_override: Option<f32>,
 }
@@ -3607,23 +3610,23 @@ fn calibration_thresholds() -> &'static CalibrationThresholds {
 			. and_then(|value| value.parse().ok())
 			. unwrap_or(DELETION_KEEP_MAX)
 		),
-		production_suppress: (
+		production_suppress: PRODUCTION_SUPPRESS_THRESHOLD,
+		production_suppress_override: (
 			std::env::var("T1_PRODUCTION_SUPPRESS_THRESHOLD")
 			. ok()
 			. and_then(|value| value.parse().ok())
-			. unwrap_or(PRODUCTION_SUPPRESS_THRESHOLD)
 		),
-		suppress_keep_min: (
+		suppress_keep_min: PRODUCTION_SUPPRESS_KEEP_MIN,
+		suppress_keep_min_override: (
 			std::env::var("T1_SUPPRESS_KEEP_MIN")
 			. ok()
 			. and_then(|value| value.parse().ok())
-			. unwrap_or(PRODUCTION_SUPPRESS_KEEP_MIN)
 		),
-		suppress_top_prob_max: (
+		suppress_top_prob_max: PRODUCTION_SUPPRESS_TOP_PROB_MAX,
+		suppress_top_prob_max_override: (
 			std::env::var("T1_SUPPRESS_TOP_PROB_MAX")
 			. ok()
 			. and_then(|value| value.parse().ok())
-			. unwrap_or(PRODUCTION_SUPPRESS_TOP_PROB_MAX)
 		),
 		suppress_threshold: calibration_model::SUPPRESS_THRESHOLD,
 		suppress_override: (
@@ -3636,6 +3639,45 @@ fn calibration_thresholds() -> &'static CalibrationThresholds {
 
 /// The base keep threshold for a language. An explicit `T1_KEEP_THRESHOLD`
 /// wins for every language; otherwise the trained per-language value applies.
+#[cfg(feature = "calibration_apply")]
+fn production_suppress_for(language: &str) -> f32 {
+	let thresholds = calibration_thresholds();
+	if let Some(value) = thresholds.production_suppress_override {
+		return value;
+	}
+	calibration_model::PRODUCTION_KNOWN_SUPPRESS_BY_LANGUAGE
+	. iter()
+	. find(|(id, _)| *id == language)
+	. map(|(_, value)| *value)
+	. unwrap_or(thresholds.production_suppress)
+}
+
+#[cfg(feature = "calibration_apply")]
+fn suppress_keep_min_for(language: &str) -> f32 {
+	let thresholds = calibration_thresholds();
+	if let Some(value) = thresholds.suppress_keep_min_override {
+		return value;
+	}
+	calibration_model::PRODUCTION_KEEP_MIN_BY_LANGUAGE
+	. iter()
+	. find(|(id, _)| *id == language)
+	. map(|(_, value)| *value)
+	. unwrap_or(thresholds.suppress_keep_min)
+}
+
+#[cfg(feature = "calibration_apply")]
+fn suppress_top_prob_max_for(language: &str) -> f32 {
+	let thresholds = calibration_thresholds();
+	if let Some(value) = thresholds.suppress_top_prob_max_override {
+		return value;
+	}
+	calibration_model::PRODUCTION_TOP_PROB_MAX_BY_LANGUAGE
+	. iter()
+	. find(|(id, _)| *id == language)
+	. map(|(_, value)| *value)
+	. unwrap_or(thresholds.suppress_top_prob_max)
+}
+
 #[cfg(feature = "calibration_apply")]
 fn suppress_threshold_for(language: &str) -> f32 {
 	let thresholds = calibration_thresholds();
@@ -3778,18 +3820,21 @@ impl Corrector {
 					row.typed_known && row.accent_only && row.adds_accent
 				})
 			);
+			let production_suppress = production_suppress_for(language);
+			let suppress_keep_min = suppress_keep_min_for(language);
+			let suppress_top_prob_max = suppress_top_prob_max_for(language);
 			let known_suppress = (
 				top.is_some_and(|row| row.typed_known)
 				&& keep_probability >= if question_accent {
 					QUESTION_ACCENT_SUPPRESS_THRESHOLD
 				} else {
-					thresholds.production_suppress
+					production_suppress
 				}
 			);
 
 			let ranker_suppress = (
-				keep_probability >= thresholds.suppress_keep_min
-				&& top_probability < thresholds.suppress_top_prob_max
+				keep_probability >= suppress_keep_min
+				&& top_probability < suppress_top_prob_max
 			);
 			// Preserve short unknown production corrections when the ranker
 			// gives the top candidate weak support; these are established

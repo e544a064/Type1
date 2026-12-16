@@ -408,16 +408,24 @@ impl CleanStats {
 	}
 }
 
-/// Physical key ring for the active layout. The letter table is stored in
-/// column order; each column has a top, home and bottom row when present.
+/// One-key neighbour ring for the active layout, using the same one-line key
+/// geometry as the production substitution cost: horizontal coordinate is the
+/// key's position in the ordered layout sequence and vertical coordinate is
+/// `0.55 * row`. Keys within the one-key cost limit (`1.5`) are neighbours.
 struct Keys {
-	grid: Vec<[Option<char>; 3]>,
+	keys: Vec<(char, f32, f32)>,
+	legacy: bool,
+	legacy_grid: Vec<[Option<char>; 3]>,
 }
+
+const ONE_KEY_COST: f32 = 1.5;
 
 impl Keys {
 	fn new(layout: &Layout) -> Self {
-		let mut grid: Vec<[Option<char>; 3]> = Vec::new();
-		for letter in layout.letters {
+		let legacy = std::env::var_os("T1_LEGACY_KEY_GRID").is_some();
+		let mut keys = Vec::new();
+		let mut legacy_grid: Vec<[Option<char>; 3]> = Vec::new();
+		for (index, letter) in layout.letters.iter().enumerate() {
 			if !letter.letter {
 				continue;
 			}
@@ -427,58 +435,91 @@ impl Keys {
 			if !character.is_ascii_alphabetic() {
 				continue;
 			}
-			let row = letter.row as usize;
-			if row >= 3 {
-				continue;
-			}
-			if row == 0 || grid.is_empty() {
-				grid.push([None; 3]);
-			}
-			let column = grid.len() - 1;
-			grid[column][row] = Some(character.to_ascii_lowercase());
-		}
-		Keys { grid }
-	}
-
-	fn locate(&self, character: char) -> Option<(usize, usize)> {
-		let lower = character.to_ascii_lowercase();
-		for (column, keys) in self.grid.iter().enumerate() {
-			for (row, key) in keys.iter().enumerate() {
-				if *key == Some(lower) {
-					return Some((column, row));
+			let lower = character.to_ascii_lowercase();
+			if legacy {
+				let row = letter.row as usize;
+				if row < 3 {
+					if row == 0 || legacy_grid.is_empty() {
+						legacy_grid.push([None; 3]);
+					}
+					let column = legacy_grid.len() - 1;
+					legacy_grid[column][row] = Some(lower);
 				}
 			}
+			keys.push((
+				lower,
+				index as f32,
+				letter.row as f32 * 0.55,
+			));
 		}
-		None
+		Keys {
+			keys,
+			legacy,
+			legacy_grid,
+		}
+	}
+
+	fn locate(&self, character: char) -> Option<(f32, f32)> {
+		let lower = character.to_ascii_lowercase();
+		self.keys
+		. iter()
+		. find(|(key, _, _)| *key == lower)
+		. map(|(_, x, y)| (*x, *y))
+	}
+
+	fn legacy_neighbours(&self, character: char) -> Vec<char> {
+		let lower = character.to_ascii_lowercase();
+		for (column, keys) in self.legacy_grid.iter().enumerate() {
+			for (row, key) in keys.iter().enumerate() {
+				if *key != Some(lower) {
+					continue;
+				}
+				let mut result = Vec::new();
+				for delta_column in -1i32..=1 {
+					for delta_row in -1i32..=1 {
+						if delta_column == 0 && delta_row == 0 {
+							continue;
+						}
+						let next_column = column as i32 + delta_column;
+						let next_row = row as i32 + delta_row;
+						if next_column < 0 || next_row < 0 {
+							continue;
+						}
+						let Some(keys) = self.legacy_grid.get(next_column as usize) else {
+							continue;
+						};
+						let Some(Some(key)) = keys.get(next_row as usize) else {
+							continue;
+						};
+						result.push(*key);
+					}
+				}
+				return result;
+			}
+		}
+		Vec::new()
 	}
 
 	fn neighbours(&self, character: char) -> Vec<char> {
-		let Some((column, row)) = self.locate(character) else {
+		if self.legacy {
+			return self.legacy_neighbours(character);
+		}
+		let Some((x, y)) = self.locate(character) else {
 			return Vec::new();
 		};
-		let mut result = Vec::new();
-		for delta_column in -1i32..=1 {
-			for delta_row in -1i32..=1 {
-				if delta_column == 0 && delta_row == 0 {
-					continue;
-				}
-				let next_column = column as i32 + delta_column;
-				let next_row = row as i32 + delta_row;
-				if next_column < 0 || next_row < 0 {
-					continue;
-				}
-				let Some(keys) = self.grid.get(next_column as usize) else {
-					continue;
-				};
-				let Some(Some(key)) = keys.get(next_row as usize) else {
-					continue;
-				};
-				if *key != character.to_ascii_lowercase() {
-					result.push(*key);
-				}
+		let lower = character.to_ascii_lowercase();
+		self.keys
+		. iter()
+		. filter_map(|&(key, key_x, key_y)| {
+			if key == lower {
+				return None;
 			}
-		}
-		result
+			let cost = (
+				((key_x - x) * (key_x - x) + (key_y - y) * (key_y - y)).sqrt()
+			).min(2.6);
+			(cost <= ONE_KEY_COST).then_some(key)
+		})
+		. collect()
 	}
 }
 

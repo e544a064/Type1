@@ -1202,13 +1202,13 @@ The correction memory:
 | Context active minimum log delta | 1.0 |
 | Context auto-promote margin | 4.5 |
 | Context unlisted log-floor | −5.541 (ln 1/255) |
-| Production apply suppression threshold (known typed word) | 0.75 |
-| Production suppress keep minimum | 0.50 |
-| Production suppress top-probability maximum | 0.30 |
+| Production apply suppression threshold (known typed word) | `en`/`en-US` 0.45, `fr` 0.30, `es` 0.45, `it` 0.30 |
+| Production suppress keep minimum | `en`/`en-US`/`fr`/`es`/`it` 0.30 |
+| Production suppress top-probability maximum | `en`/`en-US` 0.30, `fr` 0.20, `es`/`it` 0.10 |
 | Question-accent production suppress threshold | 0.85 |
-| Production suppress classifier threshold | `en`/`en-US`/`fr` 0.95, `es` 0.75, `it` 0.92 |
-| Calibration keep thresholds | `en`/`en-US` 0.85, `es` 0.60, `fr` 0.65, `it` 0.80 |
-| Calibration candidate confidence threshold (rescues) | `en`/`en-US`/`es` 0.30, `fr`/`it` 0.20 |
+| Production suppress classifier threshold | `en`/`en-US`/`it` 0.95, `fr` 0.90, `es` 0.20 |
+| Calibration keep thresholds | `en`/`en-US`/`fr` 0.40, `es` 0.10, `it` 0.50 |
+| Calibration candidate confidence threshold (rescues) | `en`/`en-US` 0.20, `es`/`it` 0.30, `fr` 0.00 |
 | Clean-case keep sample weight | 3.0 |
 | Accent rescue keep cap | 0.30 |
 | Accent rescue rare-word score | 6.7 |
@@ -1669,6 +1669,9 @@ keeps the same dump schema and adds `deletion_candidate` and
 The production suppress classifier now uses 117 features: the 112 keep+top
 features plus five ranker-probability extras (top probability, second
 probability, ranker-best probability, top-second gap and ranker-best-top gap).
+Phase 7 retrains on the v9 dump (4,192,502 rows, 442,791 cases) after the
+evaluation key-ring correction in §14.19; the feature schema remains 56 features
+/ 112 keep features / 117 suppress features.
 
 The training script evaluates the shipped runtime policy, not a raw threshold.
 The keep classifier is trained with clean-case sample weight `3.0`; a third
@@ -1683,23 +1686,26 @@ the guarded decision, per-language keep thresholds, accent/insertion/deletion
 caps and a candidate-ranker confidence gate. The offline operating point is
 selected on validation under a 1% **combined** clean-false budget and a
 wrong-applies target 7.5% below the heuristic baseline, maximising correct
-applies first, then reducing wrong applies, then clean false. Phase 6's
-selected per-language thresholds are `en` `0.85`, `en-US` `0.85`, `es` `0.60`,
-`fr` `0.65` and `it` `0.80`, with rescue confidence gates `en`/`en-US`/`es`
-`0.30`, `fr`/`it` `0.20`, per-language suppress thresholds `en`/`en-US`/`fr`
-`0.95`, `es` `0.75`, `it` `0.92`, accent/insertion/deletion caps `0.30` and the
-production known-word suppression threshold `0.75` (keep min `0.50`, top-prob
-max `0.30`). `T1_KEEP_THRESHOLD`, `T1_CANDIDATE_THRESHOLD` and
-`T1_SUPPRESS_THRESHOLD` still override every language for a sweep, and
-`T1_DELETION_KEEP_MAX` overrides the deletion cap.
+applies first, then reducing wrong applies, then clean false. Phase 7's
+selected per-language rescue thresholds are keep `en`/`en-US`/`fr` `0.40`,
+`es` `0.10`, `it` `0.50`; candidate confidence `en`/`en-US` `0.20`, `es`/`it`
+`0.30`, `fr` `0.00`; suppress classifier thresholds `en`/`en-US`/`it` `0.95`,
+`fr` `0.90`, `es` `0.20`; and per-language production suppression rules
+`known_suppress`/`keep_min`/`top_prob_max` of `en`/`en-US`
+`0.45`/`0.30`/`0.30`, `fr` `0.30`/`0.30`/`0.20`, `es` `0.45`/`0.30`/`0.10` and
+`it` `0.30`/`0.30`/`0.10`, with accent/insertion/deletion caps `0.30` and the
+question-accent threshold `0.85`. `T1_KEEP_THRESHOLD`, `T1_CANDIDATE_THRESHOLD`,
+`T1_SUPPRESS_THRESHOLD`, `T1_PRODUCTION_SUPPRESS_THRESHOLD`,
+`T1_SUPPRESS_KEEP_MIN`, `T1_SUPPRESS_TOP_PROB_MAX` and
+`T1_DELETION_KEEP_MAX` still override the tables for a sweep.
 
-On the v8 offline test split the selected policy reaches 26,558 correct error
-applies and 5,523 wrong error applies (82.78% precision, 211 clean false on
-36,336 clean tokens) against the heuristic baseline's 23,221 correct and 6,242
-wrong error applies at 245 clean false. This is the offline selection view; the
-end-to-end integrated result is in §14.18. The feature extraction zeroes
-`prior_diff` on the keep row (as `belief_diff` and `context_ratio` already were)
-so its scale cannot collapse onto float noise.
+On the v9 offline test split the selected policy reaches 38,203 correct error
+applies and 2,485 wrong error applies (93.90% precision, 210 clean false on
+36,336 clean tokens) against the heuristic baseline's 35,208 correct and 2,839
+wrong error applies at 245 clean false. The end-to-end integrated result is in
+§14.19. The feature extraction zeroes `prior_diff` on the keep row (as
+`belief_diff` and `context_ratio` already were) so its scale cannot collapse
+onto float noise.
 
 The coefficients and the per-language threshold tables live in
 `core/src/calibration_model.rs`, generated from the trained JSON by
@@ -2129,6 +2135,78 @@ The 316-test suite passes, including all 30 interaction tests. The Android
 `arm64-v8a`/`armeabi-v7a`/`x86_64` libraries, `assembleDebug` and `lintDebug`
 build successfully with Semeru 17.
 
+### 14.19 Phase 7: one-line key-ring evaluation and retuned production guard
+
+The Phase 0-6 error injector built a physical three-row column grid and used
+its column/row neighbours as keyboard slips. On the one-line layout those
+neighbours span ordered-sequence offsets up to several keys: many generated
+`two-key`/`valid-word` targets cost `2.6` to explain, beyond the production
+two-key limit `2.3`, so they were unreachable by construction. Phase 7 replaces
+the injector's key ring with the same one-line geometry the production cost
+model uses (`x` = key position in the ordered layout sequence, `y = 0.55 * row`,
+neighbours within the one-key cost limit `1.5`). The old ring is retained behind
+`T1_LEGACY_KEY_GRID` for audit and historical comparison. Metrics in §14.5-14.18
+use the legacy ring; the §14.19 numbers are a deliberate re-baseline.
+
+A 300-case-per-class same-model comparison isolates the injector change (all
+other classes are unchanged by the key ring):
+
+| Class | Legacy ring correct / wrong (precision) | One-line ring correct / wrong (precision) |
+|---|---:|---:|
+| adjacent | 721 / 385 (65.2%) | **1,345 / 80 (94.4%)** |
+| valid-word | 370 / 227 (62.0%) | **1,114 / 38 (96.7%)** |
+| two-key | 261 / 417 (38.5%) | **1,287 / 104 (92.5%)** |
+| word-ctx | 514 / 267 (65.8%) | **1,246 / 23 (98.2%)** |
+
+This also closes the short-word context-recall gap for `valid-word`,
+`word-ctx` and `two-key` without adding a word-specific channel: their
+integrated `present` counts rise to 21,279 / 22,173, 13,597 / 13,963 and
+25,613 / 26,718 respectively, and the remaining limiting class is `missing`
+where ranking rather than recall dominates.
+
+The model is retrained on the corrected v9 dump (4,192,502 rows, 442,791 cases;
+schema unchanged at 56 features / 112 keep features / 117 suppress features).
+The training and runtime policy gain per-language production-suppression
+tables (`known_suppress`, `keep_min`, `top_prob_max`) emitted in
+`PRODUCTION_KNOWN_SUPPRESS_BY_LANGUAGE`,
+`PRODUCTION_KEEP_MIN_BY_LANGUAGE` and
+`PRODUCTION_TOP_PROB_MAX_BY_LANGUAGE`; the selected rescue, candidate and
+suppress thresholds are listed in §14.10. `prior_diff` remains zeroed on the
+keep row so no feature scale can collapse onto float noise.
+
+On the end-to-end integrated test split
+(`T1_EVAL_SPLIT=test T1_INCLUDE_EN_US=1`):
+
+| Class | Correct Phase 6 -> Phase 7 | Wrong Phase 6 -> Phase 7 | Precision |
+|---|---:|---:|---:|
+| adjacent | 15,411 -> **23,830** (+8,419) | 4,635 -> **1,147** (-3,488) | **95.4%** |
+| transpose | 23,672 -> 23,377 (-295) | 915 -> 774 (-141) | 96.8% |
+| double | 20,544 -> 21,371 (+827) | 1,224 -> 1,117 (-107) | 95.0% |
+| missing | 10,762 -> 11,162 (+400) | 3,221 -> 3,601 (+380) | 75.6% |
+| extra | 22,211 -> 22,492 (+281) | 1,259 -> 1,158 (-101) | 95.1% |
+| accent | 1,104 -> 1,109 (+5) | 47 -> 50 (+3) | 95.7% |
+| valid-word | 6,315 -> **17,043** (+10,728) | 2,649 -> **525** (-2,124) | **97.0%** |
+| elision | 975 -> 973 (-2) | 14 -> 15 (+1) | 98.5% |
+| two-key | 5,124 -> **22,695** (+17,571) | 7,260 -> **1,709** (-5,551) | **93.0%** |
+| word-ctx | 5,907 -> **12,023** (+6,116) | 1,851 -> **167** (-1,684) | **98.6%** |
+
+The valid-word and word-ctx case counts are smaller under the one-line ring
+(22,173 and 13,963 versus 24,480 and 15,976) because fewer corpus words have a
+valid one-key neighbour. Across all ten classes: **156,075 correct / 10,263
+wrong / 166,338 applied / 93.83% precision**. Against the Phase 6 legacy-ring
+result that is **+44,050 correct applies, -12,812 wrong applies and +10.91
+percentage points precision**; the same-model 300-case table above isolates the
+evaluation-change contribution.
+
+Clean false falls from 212 (0.583%) to **209 (0.575%, 57.5 per 10k)**. Per locale
+it is `en` 18/8335 (0.22%), `en-US` 18/8335 (0.22%), `fr` 53/5313 (0.997%),
+`es` 103/10790 (0.955%) and `it` 17/3575 (0.48%) - every locale under the 1%
+guard.
+
+The 316-test suite passes, including all 30 interaction tests. The Android
+`arm64-v8a`/`armeabi-v7a`/`x86_64` libraries, `assembleDebug` and `lintDebug`
+build successfully with Semeru 17.
+
 ## 15. Performance and memory
 
 The correction path is bounded and allocation-conscious:
@@ -2157,28 +2235,24 @@ The correction path is bounded and allocation-conscious:
   insertion and 4 deletion candidates; the engine suggestion cache amortises it.
   Context reranking still runs before the 18-candidate display cap.
 
-On the Phase 6 host benchmark (`cargo run --release --features profiling
+On the Phase 7 host benchmark (`cargo run --release --features profiling
 --example bench_suggest`, Semeru/host Windows build), typical suggestions take
-about `1.2 ms` (French) to `5.1 ms` (Spanish) per call, dominated by the
-whole-word neighbour scan. The new known-insertion and known-deletion scans cost
-only about `0.013-0.038 ms` and `0.001-0.005 ms` respectively per known-word
+about `1.1 ms` (French) to `4.3 ms` (Korean) per call, dominated by the
+whole-word neighbour scan. The known-insertion and known-deletion scans cost
+only about `0.012-0.038 ms` and `0.001-0.005 ms` respectively per known-word
 call. The context+calibration path (`en` context typos/known, `fr` context
-typos, `es` context known) stays within about `0.4 ms` of the context-free call,
-and the five extra suppress-classifier features add only a handful of multiply-
-adds per production apply.
+typos, `es` context known) stays within `0.1 ms` of the context-free call, and
+the five extra suppress-classifier features add only a handful of multiply-adds
+per production apply.
 
 The full Rust suite (316 tests, including all 30 interaction tests) passes, and
 `lintDebug` and `assembleDebug` build successfully with this change.
 
 ## 16. Future work
 
-- Refine the two-key and valid-word classes: they remain the lowest-precision
-  error classes and the largest source of wrong applies.
-- Align the error injector's key ring with the one-line geometry: its physical
-  column grid includes substitutions at cost `2.6`, beyond the production
-  two-key limit `2.3`, which leaves many generated two-key/valid-word targets
-  unreachable by design. Evaluate the one-line positional ring separately
-  before expanding production distance limits.
+- Refine the missing-letter class: at 75.6% precision it is now the largest
+  remaining wrong-apply source (3,601 wrong in the Phase 7 integrated test
+  split), followed by two-key (1,709), extra (1,158) and adjacent (1,147).
 - Refine the keep threshold per language and, eventually, per user.
 - Raise candidate recall further with a reverse hash-to-word asset and a
   character n-gram index if valid-word coverage is still the limiting factor.

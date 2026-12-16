@@ -68,8 +68,18 @@ def main():
     ]
     for language, value in sorted(model.get("keep_by_language", {}).items()):
         output.append(f'\t("{language}", {value:.8f}),')
+    output.append("];")
+    production = model.get("production_by_language", {})
+    for field, constant in [
+        ("known_suppress", "PRODUCTION_KNOWN_SUPPRESS_BY_LANGUAGE"),
+        ("keep_min", "PRODUCTION_KEEP_MIN_BY_LANGUAGE"),
+        ("top_prob_max", "PRODUCTION_TOP_PROB_MAX_BY_LANGUAGE"),
+    ]:
+        output.append(f"pub const {constant}: &[(&str, f32)] = &[")
+        for language, values in sorted(production.items()):
+            output.append(f'\t("{language}", {float(values[field]):.8f}),')
+        output.append("];")
     output += [
-        "];",
         f"pub const KEEP_INTERCEPT: f32 = {keep_intercept:.8f};",
         array("KEEP_MEAN", keep["mean"], keep_count),
         array("KEEP_SCALE", keep["scale"], keep_count),
