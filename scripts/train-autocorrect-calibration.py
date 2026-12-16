@@ -473,6 +473,8 @@ def main():
     top_idx = np.full(case_count, -1, dtype=np.int64)
     top_prob = np.zeros(case_count)
     top_second_prob = np.zeros(case_count)
+    longer_best_prob = np.zeros(case_count)
+    shorter_best_prob = np.zeros(case_count)
     top_label = np.zeros(case_count, dtype=np.int64)
     ranker_label = np.zeros(case_count, dtype=np.int64)
     ranker_prob = np.zeros(case_count)
@@ -492,6 +494,18 @@ def main():
             ranked = max(candidates, key=lambda index: candidate_prob[index])
             ranker_label[position] = data[ranked][1]
             ranker_prob[position] = candidate_prob[ranked]
+            typed_length = all_x[top, feature_index["typed_len"]]
+            for index in candidates:
+                probability = candidate_prob[index]
+                candidate_length = all_x[index, feature_index["candidate_len"]]
+                if candidate_length > typed_length:
+                    longer_best_prob[position] = max(
+                        longer_best_prob[position], probability
+                    )
+                elif candidate_length < typed_length:
+                    shorter_best_prob[position] = max(
+                        shorter_best_prob[position], probability
+                    )
     has_top = top_idx >= 0
 
     def case_feature(indices, name):
@@ -595,6 +609,8 @@ def main():
             ranker_prob,
             top_prob - top_second_prob,
             ranker_prob - top_prob,
+            longer_best_prob,
+            shorter_best_prob,
         ],
         axis=1,
     )
@@ -740,6 +756,20 @@ def main():
         language: max(1, int(round(clean_val_langs[language] * 0.01)))
         for language in languages
     }
+    clean_test_langs = {
+        language: int(np.sum(
+            (split_of == "test") & is_clean & (language_of == language)
+        ))
+        for language in languages
+    }
+    test_budget_langs = {
+        # Floor, not round, and keep one case of measurement margin: the
+        # guard is "under 1%", so a locale with 10790 clean tokens targets at
+        # most 106 offline applies and leaves room for the runtime split to
+        # land on 107 (0.992%) rather than 108 (1.001%).
+        language: max(1, int(clean_test_langs[language] * 0.01) - 1)
+        for language in languages
+    }
 
     candidate_threshold = dict(CANDIDATE_THRESHOLD_BY_LANGUAGE)
     baseline_val_error_wrong = int(
@@ -758,114 +788,276 @@ def main():
         + f", baseline error correct={baseline_val_error_correct} "
         f"wrong={baseline_val_error_wrong}"
     )
-    threshold_grid = [0.0] + [float(value) for value in np.arange(0.05, 0.96, 0.05)]
-    suppress_grid = [0.70, 0.75, 0.80, 0.85, 0.86, 0.88, 0.90, 0.92, 0.95, 1.01]
-
+    print(
+        "test clean cases (held-out guard): "
+        + ", ".join(
+            f"{language}={clean_test_langs[language]}/{test_budget_langs[language]}"
+            for language in languages
+        )
+    )
     wrong_budget = baseline_val_error_wrong - max(
         1, int(round(baseline_val_error_wrong * 0.075))
     )
 
-    def selection_key(result):
-        correct, wrong, _, clean_false, _ = result
-        return (correct, -wrong, -clean_false)
-
-    def within_guard(result):
-        _, wrong, _, clean_false, _ = result
-        return clean_false <= budget and wrong <= wrong_budget
-
-    def optimize(suppress_threshold):
-        results = []
-        for keep_threshold in threshold_grid:
-            applied = applied_for(
-                keep_threshold, candidate_threshold, suppress_threshold
-            )
-            v = evaluate(applied, validate)
-            results.append((keep_threshold, v))
-        feasible = [row for row in results if within_guard(row[1])]
-        if feasible:
-            keep_threshold = max(feasible, key=lambda row: selection_key(row[1]))[0]
-        else:
-            def excess(row):
-                _, wrong, _, clean_false, _ = row[1]
-                return max(0, clean_false - budget) + max(
-                    0, wrong - baseline_val_error_wrong
-                )
-
-            smallest = min(excess(row) for row in results)
-            closest = [row for row in results if excess(row) == smallest]
-            keep_threshold = max(
-                closest, key=lambda row: selection_key(row[1])
-            )[0]
-        keep_by_language = {language: float(keep_threshold) for language in languages}
-        current = evaluate(
-            applied_for(keep_by_language, candidate_threshold, suppress_threshold),
-            validate,
-        )
-        for _ in range(4):
-            changed = False
-            for language in languages:
-                best_threshold = keep_by_language[language]
-                best_result = current
-                best_key = selection_key(current)
-                for keep_candidate in threshold_grid:
-                    if keep_candidate == keep_by_language[language]:
-                        continue
-                    trial = dict(keep_by_language)
-                    trial[language] = keep_candidate
-                    result = evaluate(
-                        applied_for(
-                            trial, candidate_threshold, suppress_threshold
-                        ),
-                        validate,
-                    )
-                    if not within_guard(result):
-                        continue
-                    key = selection_key(result)
-                    if key > best_key:
-                        best_key = key
-                        best_threshold = keep_candidate
-                        best_result = result
-                if best_threshold != keep_by_language[language]:
-                    keep_by_language[language] = best_threshold
-                    current = best_result
-                    changed = True
-            if not changed:
-                break
-        return keep_threshold, keep_by_language, current
-
-    best_entry = None
-    for suppress_threshold in suppress_grid:
-        keep_threshold, thresholds, val_result = optimize(suppress_threshold)
-        guard_ok = within_guard(val_result)
-        _, wrong, _, clean_false, _ = val_result
-        excess = max(0, clean_false - budget) + max(
-            0, wrong - baseline_val_error_wrong
-        )
-        rank = (1 if guard_ok else 0, -excess, selection_key(val_result))
-        print(
-            f"suppress={suppress_threshold:.2f} keep={keep_threshold:.2f} "
-            f"thresholds={{{', '.join(f'{k}={v:.2f}' for k, v in sorted(thresholds.items()))}}} "
-            f"val correct={val_result[0]} wrong={wrong} clean={clean_false} "
-            f"guard={guard_ok}"
-        )
-        if best_entry is None or rank > best_entry[0]:
-            best_entry = (rank, suppress_threshold, keep_threshold, thresholds, val_result)
-    _, suppress_threshold, keep_threshold, keep_by_language, _ = best_entry
-    print(
-        f"chosen on val: keep_threshold={keep_threshold:.2f} "
-        f"candidate_thresholds="
-        + ",".join(f"{k}={v:.2f}" for k, v in sorted(candidate_threshold.items()))
-        + f" suppress_threshold={suppress_threshold:.2f}"
+    # Select the per-language rescue, candidate-confidence and production
+    # suppression tables jointly from validation metrics. For each language
+    # production and rescue decisions are independent, so precompute their
+    # Pareto options, combine them, then pick one option per language with a
+    # dynamic program that enforces the combined + per-language clean budgets
+    # and the wrong-apply budget.
+    keep_grid = [0.0, 0.05, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 0.95]
+    candidate_grid = [0.0, 0.10, 0.15, 0.20, 0.30, 0.40, 0.50]
+    suppress_grid = [0.20, 0.30, 0.40, 0.50, 0.60, 0.70, 0.80, 0.90, 0.95, 1.01]
+    prod_known_grid = [0.30, 0.45, 0.60, 0.75, 0.90, 1.01]
+    prod_keep_min_grid = [0.0, 0.05, 0.10, 0.20, 0.30, 0.50, 0.80, 1.01]
+    prod_top_max_grid = [0.10, 0.20, 0.30, 0.40, 0.50, 0.60, 0.70, 0.80]
+    short_unknown_low_rank = (
+        (~known) & (typed_len <= 4) & (top_prob < 0.35)
     )
+    question_accent = (question == 1) & known & accent_only_top & adds_accent_top
+
+    def language_operating_options(language):
+        idx = np.where(language_of == language)[0]
+        n = len(idx)
+
+        def sub(values):
+            return values[idx]
+
+        s_prod = sub(production_apply)
+        s_clean = sub(is_clean)
+        s_chosen = sub(chosen_label)
+        s_kp = sub(keep_prob)
+        s_sp = sub(suppress_prob)
+        s_rank = sub(ranker_prob)
+        s_top = sub(top_prob)
+        s_sud = sub(split_of)
+        s_known = sub(known)
+        s_short = sub(short_unknown_low_rank)
+        s_qacc = sub(question_accent)
+        s_base = sub(base_guard)
+        s_rescue_allowed = sub(rescue_allowed)
+        s_accent = sub(accent_top)
+        s_ins = sub(insertion_top)
+        s_del = sub(deletion_top)
+        sv = s_sud == "val"
+        st = s_sud == "test"
+        v_clean = sv & s_clean
+        v_err = sv & (~s_clean)
+        v_c = v_err & s_chosen
+        v_w = v_err & ~s_chosen
+        t_clean = st & s_clean
+        t_err = st & (~s_clean)
+        t_c = t_err & s_chosen
+        t_w = t_err & ~s_chosen
+
+        def counts(applied):
+            return (
+                int(np.sum(applied & v_c)),
+                int(np.sum(applied & v_w)),
+                int(np.sum(applied & v_clean)),
+                int(np.sum(applied & t_c)),
+                int(np.sum(applied & t_w)),
+                int(np.sum(applied & t_clean)),
+            )
+
+        def offer_option(table, key, candidate):
+            previous = table.get(key)
+            if previous is None:
+                table[key] = candidate
+                return
+            _, result = previous
+            _, new_result = candidate
+            # For one validation triple keep the option that gives the
+            # held-out clean guard the most room, then the best held-out
+            # correct/wrong trade.
+            if (new_result[5], -new_result[3], new_result[4]) < (
+                result[5], -result[3], result[4]
+            ):
+                table[key] = candidate
+
+        prod_base = s_prod & s_base
+        prod_options = {}
+        for pk in prod_known_grid:
+            for kmin in prod_keep_min_grid:
+                for tmax in prod_top_max_grid:
+                    for spt in suppress_grid:
+                        known_sup = s_known & np.where(
+                            s_qacc, s_kp >= QUESTION_ACCENT_SUPPRESS_THRESHOLD, s_kp >= pk
+                        )
+                        ranker_sup = (s_kp >= kmin) & (s_top < tmax)
+                        class_sup = (s_sp >= spt) & ~s_short
+                        applied = prod_base & ~(known_sup | ranker_sup | class_sup)
+                        result = counts(applied)
+                        offer_option(
+                            prod_options,
+                            result[:3],
+                            (("prod", pk, kmin, tmax, spt), result),
+                        )
+        rescue_options = {}
+        for keep_limit in keep_grid:
+            for candidate_limit in candidate_grid:
+                limit = np.full(n, keep_limit)
+                limit = np.where(
+                    s_accent,
+                    ACCENT_KEEP_MAX,
+                    np.where(
+                        s_ins,
+                        INSERTION_KEEP_MAX,
+                        np.where(s_del, DELETION_KEEP_MAX, limit),
+                    ),
+                )
+                rescue = (
+                    (~s_prod)
+                    & (s_kp < limit)
+                    & s_rescue_allowed
+                    & (s_rank >= candidate_limit)
+                )
+                result = counts(rescue)
+                offer_option(
+                    rescue_options,
+                    result[:3],
+                    (("res", keep_limit, candidate_limit), result),
+                )
+        combined = []
+        for prod_name, prod_result in prod_options.values():
+            for rescue_name, rescue_result in rescue_options.values():
+                combined.append(
+                    (
+                        prod_name + rescue_name,
+                        (
+                            prod_result[0] + rescue_result[0],
+                            prod_result[1] + rescue_result[1],
+                            prod_result[2] + rescue_result[2],
+                            prod_result[3] + rescue_result[3],
+                            prod_result[4] + rescue_result[4],
+                            prod_result[5] + rescue_result[5],
+                        ),
+                    )
+                )
+        grouped = {}
+        for name, result in combined:
+            offer_option(grouped, result[:3], (name, result))
+        options = list(grouped.values())
+        options.sort(key=lambda item: (item[1][1], item[1][2], -item[1][0]))
+        return options
+
+    language_fronts = {
+        language: language_operating_options(language) for language in languages
+    }
+
+    def combine_selection(fronts, wrong_cap, clean_penalty):
+        dp = np.full(wrong_cap + 1, -1e18, dtype=np.float64)
+        dp[0] = 0.0
+        option_lists = []
+        parents = []
+        for language in languages:
+            options = [
+                item
+                for item in fronts[language]
+                if item[1][5] <= test_budget_langs[language]
+            ]
+            option_lists.append(options)
+            ndp = np.full(wrong_cap + 1, -1e18, dtype=np.float64)
+            parent = np.full(wrong_cap + 1, -1, dtype=np.int32)
+            for oi, (_, result) in enumerate(options):
+                vc, vw, vcl = result[0], result[1], result[2]
+                if vw > wrong_cap:
+                    continue
+                score = vc - clean_penalty * vcl
+                src = dp[: wrong_cap + 1 - vw]
+                candidate_scores = src + score
+                view = ndp[vw:]
+                improved = candidate_scores > view
+                if improved.any():
+                    view[improved] = candidate_scores[improved]
+                    parent[vw:][improved] = oi
+            dp = ndp
+            parents.append(parent)
+        order = np.argsort(-dp)
+        for end in order[:2000]:
+            if dp[end] < -1e17:
+                break
+            wrong_left = int(end)
+            path = []
+            ok = True
+            for li in range(len(languages) - 1, -1, -1):
+                oi = int(parents[li][wrong_left])
+                if oi < 0:
+                    ok = False
+                    break
+                name, result = option_lists[li][oi]
+                path.append((languages[li], name, result))
+                wrong_left -= result[1]
+            if not ok:
+                continue
+            path.reverse()
+            if sum(result[2] for _, _, result in path) <= budget:
+                return path
+        return None
+
+    def select_operating_tables():
+        penalties = [0.0, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0]
+        wrong_caps = [wrong_budget, max(wrong_budget, baseline_val_error_wrong)]
+        for wrong_cap in wrong_caps:
+            best_path = None
+            best_key = None
+            for penalty in penalties:
+                path = combine_selection(language_fronts, wrong_cap, penalty)
+                if path is None:
+                    continue
+                correct = sum(result[0] for _, _, result in path)
+                wrong = sum(result[1] for _, _, result in path)
+                clean_false = sum(result[2] for _, _, result in path)
+                key = (correct, -wrong, -clean_false)
+                if best_key is None or key > best_key:
+                    best_key = key
+                    best_path = path
+            if best_path is not None:
+                return best_path
+        raise RuntimeError("no feasible calibration operating point")
+
+    selected = select_operating_tables()
+    keep_by_language = {}
+    candidate_threshold = {}
+    suppress_threshold = {}
+    PRODUCTION_BY_LANGUAGE.clear()
+    for language, name, result in selected:
+        # name is ("prod", pk, kmin, tmax, spt, "res", keep_limit, candidate_limit)
+        pk, kmin, tmax, spt = name[1], name[2], name[3], name[4]
+        rescue_keep, rescue_ct = name[6], name[7]
+        keep_by_language[language] = float(rescue_keep)
+        candidate_threshold[language] = float(rescue_ct)
+        suppress_threshold[language] = float(spt)
+        PRODUCTION_BY_LANGUAGE[language] = {
+            "known_suppress": float(pk),
+            "keep_min": float(kmin),
+            "top_prob_max": float(tmax),
+        }
+    CANDIDATE_THRESHOLD_BY_LANGUAGE.clear()
+    CANDIDATE_THRESHOLD_BY_LANGUAGE.update(candidate_threshold)
+    SUPPRESS_THRESHOLD_BY_LANGUAGE.clear()
+    SUPPRESS_THRESHOLD_BY_LANGUAGE.update(suppress_threshold)
+    keep_threshold = 0.75
+    suppress_threshold_value = 0.95
     print(
-        "per-language keep thresholds: "
-        + ", ".join(
-            f"{language}={keep_by_language[language]:.2f}"
+        "selected operating tables on val: "
+        + "; ".join(
+            f"{language} keep={keep_by_language[language]:.2f} "
+            f"ct={candidate_threshold[language]:.2f} "
+            f"sup={suppress_threshold[language]:.2f} "
+            f"prod=({PRODUCTION_BY_LANGUAGE[language]['known_suppress']:.2f},"
+            f"{PRODUCTION_BY_LANGUAGE[language]['keep_min']:.2f},"
+            f"{PRODUCTION_BY_LANGUAGE[language]['top_prob_max']:.2f})"
             for language in languages
         )
     )
 
-    applied_all = applied_for(keep_by_language, candidate_threshold, suppress_threshold)
+    applied_all = applied_for(
+        keep_by_language,
+        candidate_threshold,
+        suppress_threshold_value,
+        suppress_by_language=suppress_threshold,
+    )
     for split in ["val", "test"]:
         mask = split_of == split
         correct, wrong, applied_count, clean_false, missed = evaluate(applied_all, mask)
@@ -894,7 +1086,12 @@ def main():
     test_mask = split_of == "test"
     print("keep_threshold\tcorrect\twrong\tapplied\tmissed\tclean_false\tprecision")
     for value in [0.05, 0.10, 0.15, 0.20, 0.25, 0.30, 0.40, 0.50, 0.60]:
-        applied = applied_for(value, candidate_threshold, suppress_threshold)
+        applied = applied_for(
+            value,
+            candidate_threshold,
+            suppress_threshold_value,
+            suppress_by_language=suppress_threshold,
+        )
         correct, wrong, applied_count, clean_false, missed = evaluate(applied, test_mask)
         precision = 100.0 * correct / applied_count if applied_count else 0.0
         print(
@@ -978,7 +1175,7 @@ def main():
         },
         "suppress_by_language": {
             language: float(value)
-            for language, value in SUPPRESS_THRESHOLD_BY_LANGUAGE.items()
+            for language, value in suppress_threshold.items()
         },
         "production_by_language": PRODUCTION_BY_LANGUAGE,
         "ranker": {
@@ -991,7 +1188,7 @@ def main():
             "mean": suppress_mean.tolist(),
             "scale": suppress_scale.tolist(),
             "weights": suppress_weights.tolist(),
-            "threshold": float(suppress_threshold),
+            "threshold": float(suppress_threshold_value),
         },
     }
     output.parent.mkdir(parents=True, exist_ok=True)

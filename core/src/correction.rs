@@ -2278,19 +2278,36 @@ impl Corrector {
 			// Keep the strip useful when the typed word happens to be valid:
 			// only offer alternatives with a plausible score. The known-word
 			// insertion/deletion channels pay a fixed length-change cost, so
-			// retain them below the floor only when the typed word itself is
-			// rare (an ordinary word such as `bonjour` gets no noisy strip).
+			// retain them below the floor when the typed word itself is rare
+			// (an ordinary word such as `bonjour` gets no noisy strip) or when
+			// the context model lists the candidate as a continuation. The
+			// latter gives the calibrated known-word promotion path a chance
+			// to see a missing-letter target that the score floor would drop.
 			let rare_typed = typed_score.is_some_and(|score| score < DELETION_RARE_SCORE);
+			let context_keys = if context.rerank_apply {
+				self.context_keys(context)
+			} else {
+				None
+			};
 			list.retain(|candidate| {
-				candidate.score >= MIN_SCORE
-				|| (
-					rare_typed
-					&& !self.hangul
+				let known_edit = (
+					!self.hangul
 					&& candidate.tier == 2
 					&& (candidate.cost - INSERTION_COST).abs() <= 0.01
 					&& (
 						fold(&candidate.text).chars().count()
 						. abs_diff(typed_units.len()) == 1
+					)
+				);
+				candidate.score >= MIN_SCORE || (
+					known_edit && (
+						rare_typed || (
+							context_keys
+							. as_ref()
+							. is_some_and(|keys| {
+								self.context_has_evidence(keys, &candidate.text)
+							})
+						)
 					)
 				)
 			});
@@ -3510,7 +3527,7 @@ fn calibration_keep_probability(
 fn calibration_suppress_probability(
 	keep: &[f32; calibration_model::FEATURES],
 	top: &[f32; calibration_model::FEATURES],
-	extras: &[f32; 5],
+	extras: &[f32; 7],
 ) -> f32 {
 	let mut score = calibration_model::SUPPRESS_INTERCEPT;
 	for index in 0..calibration_model::SUPPRESS_FEATURES {
@@ -3803,12 +3820,24 @@ impl Corrector {
 			. copied()
 			. fold(0.0f32, f32::max)
 		);
+		let mut longer_best_probability = 0.0f32;
+		let mut shorter_best_probability = 0.0f32;
+		for (index, row) in candidates.iter().enumerate() {
+			let probability = probabilities[index];
+			if row.candidate_len > row.typed_len {
+				longer_best_probability = longer_best_probability.max(probability);
+			} else if row.candidate_len < row.typed_len {
+				shorter_best_probability = shorter_best_probability.max(probability);
+			}
+		}
 		let suppress_extras = [
 			top_probability,
 			second_probability,
 			ranker_best_probability,
 			top_probability - second_probability,
 			ranker_best_probability - top_probability,
+			longer_best_probability,
+			shorter_best_probability,
 		];
 		if decision.apply {
 			// A question/exclamation accent added by the heuristic is a
