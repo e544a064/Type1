@@ -3576,6 +3576,17 @@ fn calibration_softmax(scores: &[f32]) -> Vec<f32> {
 	exponentials.into_iter().map(|value| value / total).collect()
 }
 
+#[cfg(feature = "calibration_apply")]
+fn calibration_candidate_order(probabilities: &[f32]) -> Vec<usize> {
+	let mut order: Vec<usize> = (0..probabilities.len()).collect();
+	order.sort_by(|&left, &right| {
+		probabilities[right]
+		. total_cmp(&probabilities[left])
+		. then(left.cmp(&right))
+	});
+	order
+}
+
 /// Thresholds for the dev-only integrated model. The compiled constants are
 /// the default; the environment overrides let a sweep vary them without a
 /// rebuild. This stays behind the non-default `calibration_apply` feature.
@@ -3600,6 +3611,7 @@ struct CalibrationThresholds {
 	rerank_margin_override: Option<f32>,
 	rerank_top_prob_max: f32,
 	rerank_top_prob_max_override: Option<f32>,
+	rerank_min_prob_override: Option<f32>,
 }
 
 #[cfg(feature = "calibration_apply")]
@@ -3675,6 +3687,11 @@ fn calibration_thresholds() -> &'static CalibrationThresholds {
 			. ok()
 			. and_then(|value| value.parse().ok())
 		),
+		rerank_min_prob_override: (
+			std::env::var("T1_RERANK_MIN_PROB")
+			. ok()
+			. and_then(|value| value.parse().ok())
+		),
 	})
 }
 
@@ -3746,6 +3763,19 @@ fn rerank_top_prob_max() -> f32 {
 	thresholds
 	. rerank_top_prob_max_override
 	. unwrap_or(thresholds.rerank_top_prob_max)
+}
+
+#[cfg(feature = "calibration_apply")]
+fn production_rerank_min_prob_for(language: &str) -> f32 {
+	let thresholds = calibration_thresholds();
+	if let Some(value) = thresholds.rerank_min_prob_override {
+		return value;
+	}
+	calibration_model::PRODUCTION_RERANK_MIN_PROB_BY_LANGUAGE
+	. iter()
+	. find(|(id, _)| *id == language)
+	. map(|(_, value)| *value)
+	. unwrap_or(0.0)
 }
 
 
@@ -4094,47 +4124,52 @@ impl Corrector {
 				return Some(false);
 			}
 			// A production apply already passed the heuristic guards. Rerank
-			// uncertain applies when the candidate ranker strongly prefers a
-			// different eligible candidate; otherwise keep the established top.
-			let best = (
-				probabilities
-				. iter()
-				. enumerate()
-				. max_by(|left, right| left.1.total_cmp(right.1))
-				. map(|(index, _)| index)
-				. unwrap_or(0)
-			);
+			// uncertain applies to the highest-probability eligible candidate
+			// the ranker prefers above the current top; otherwise keep the top.
 			let margin = rerank_margin();
-			if best != 0
-				&& top_probability < rerank_top_prob_max()
-				&& probabilities[best] >= candidate_threshold_for(language)
-				&& probabilities[best] > top_probability
-				&& probabilities[best] - top_probability >= margin
-			{
-				let chosen = candidates[best];
-				if self.chosen_candidate_allowed(
-					lower,
-					context,
-					list,
-					chosen,
-					keep,
-					keep_probability,
-					accent_top,
-					insertion_top,
-					deletion_candidate,
-					deletion_top,
-					thresholds,
-					true,
-				) {
-					if let Some(index) = (
-						list
-						. iter()
-						. position(|candidate| {
-							candidate.text.eq_ignore_ascii_case(&chosen.candidate)
-						})
+			let min_probability = production_rerank_min_prob_for(language);
+			if top_probability < rerank_top_prob_max() && candidates.len() > 1 {
+				let order = calibration_candidate_order(&probabilities);
+				for &index in order.iter() {
+					if index == 0 {
+						continue;
+					}
+					let probability = probabilities[index];
+					if probability <= top_probability {
+						break;
+					}
+					if probability - top_probability < margin {
+						break;
+					}
+					if probability < min_probability {
+						break;
+					}
+					let chosen = candidates[index];
+					if self.chosen_candidate_allowed(
+						lower,
+						context,
+						list,
+						chosen,
+						keep,
+						keep_probability,
+						accent_top,
+						insertion_top,
+						deletion_candidate,
+						deletion_top,
+						thresholds,
+						true,
 					) {
-						let candidate = list.remove(index);
-						list.insert(0, candidate);
+						if let Some(position) = (
+							list
+							. iter()
+							. position(|candidate| {
+								candidate.text.eq_ignore_ascii_case(&chosen.candidate)
+							})
+						) {
+							let candidate = list.remove(position);
+							list.insert(0, candidate);
+							break;
+						}
 					}
 				}
 			}
@@ -4152,15 +4187,10 @@ impl Corrector {
 		if keep_probability >= keep_limit {
 			return Some(false);
 		}
-		let best = (
-			probabilities
-			. iter()
-			. enumerate()
-			. max_by(|left, right| left.1.total_cmp(right.1))
-			. map(|(index, _)| index)
-			. unwrap_or(0)
-		);
-		if probabilities[best] < candidate_threshold_for(language) {
+		let candidate_limit = candidate_threshold_for(language);
+		let order = calibration_candidate_order(&probabilities);
+		let best = order.first().copied().unwrap_or(0);
+		if probabilities[best] < candidate_limit {
 			return Some(false);
 		}
 		let chosen = candidates[best];

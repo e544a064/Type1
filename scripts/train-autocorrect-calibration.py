@@ -131,6 +131,13 @@ DELETION_KEEP_MAX = 0.30
 INSERTION_COST = 5.0
 COMMON_WORD_SCORE = 10.5
 CONTEXT_AUTO_PROMOTE_MARGIN = 4.5
+PRODUCTION_RERANK_MIN_PROB_BY_LANGUAGE = {
+    "en": 0.20,
+    "en-US": 0.20,
+    "es": 0.30,
+    "fr": 0.00,
+    "it": 0.30,
+}
 SHORT_WORD_CONTEXT_MARGIN = 1.0
 ACCENT_QUESTION_MARGIN = 1.5
 MAX_APPLY_RATE = 1.5
@@ -280,22 +287,23 @@ def read_rows(path):
     return data, cases, case_meta
 
 
-def rerank_case_allowed(
+def candidate_allowed(
     all_x,
     feature_index,
     top,
-    ranked,
+    chosen,
     candidates,
     keep_probability,
     row_apostrophe,
+    allow_top,
 ):
-    """Mirror the runtime production-rerank candidate guards.
+    """Mirror runtime ``chosen_candidate_allowed`` for one candidate row.
 
-    The typed word text is not in the dump, so the contraction-proximity guard
-    is represented conservatively by refusing rerank when any candidate is an
-    elided/apostrophe form.
+    The typed word text is not stored in the dump, so contraction surfaces and
+    near-contraction-key checks are approximated from the apostrophe flags and
+    candidate score; all other guards mirror the runtime helper.
     """
-    if ranked == top:
+    if chosen == top and not allow_top:
         return False
 
     def value(index, name):
@@ -306,23 +314,12 @@ def rerank_case_allowed(
     typed_score = typed_log_freq * 1.5
     typed_len = value(top, "typed_len")
     question = value(top, "question") > 0.5
-    # Approximate the runtime contraction guards without candidate text beyond
-    # the apostrophe flag: a non-apostrophe choice is unsafe while any
-    # contraction form is on offer, and two close contraction forms are
-    # ambiguous (CONTRACTION_APPLY_MARGIN = 3.0).
-    apostrophes = [index for index in candidates if row_apostrophe[index]]
-    if apostrophes:
-        if not row_apostrophe[ranked]:
-            return False
-        chosen_score = value(ranked, "score")
-        for index in apostrophes:
-            if index != ranked and chosen_score - value(index, "score") < 3.0:
-                return False
+
     if (
-        value(ranked, "tier") >= 3.0
-        or value(ranked, "personal") > 0.5
-        or value(ranked, "generated") > 0.5
-        or value(ranked, "context_only") > 0.5
+        value(chosen, "tier") >= 3.0
+        or value(chosen, "personal") > 0.5
+        or value(chosen, "generated") > 0.5
+        or value(chosen, "context_only") > 0.5
     ):
         return False
 
@@ -344,21 +341,39 @@ def rerank_case_allowed(
         and abs(top_cost - 5.0) <= 0.01
     )
     top_deletion_rare = top_deletion and typed_score < 5.0
-    if top_accent or top_insertion or top_deletion:
+    if (top_accent or top_insertion or top_deletion) and chosen != top:
         return False
     if top_deletion and not top_deletion_rare:
         return False
 
-    if typed_known:
-        accent_only = value(ranked, "accent_only") > 0.5
-        if accent_only:
-            if value(ranked, "adds_accent") <= 0.5:
+    apostrophes = [index for index in candidates if row_apostrophe[index]]
+    if apostrophes:
+        chosen_is_apostrophe = row_apostrophe[chosen]
+        if not chosen_is_apostrophe:
+            if not top_insertion:
                 return False
-            rate = value(ranked, "rate")
-            max_step = value(ranked, "max_step")
-            context_ratio = value(ranked, "context_ratio")
-            candidate_listed = value(ranked, "candidate_listed") > 0.5
-            typed_listed = value(ranked, "typed_listed") > 0.5
+            chosen_score = value(chosen, "score")
+            if any(
+                value(index, "score") > chosen_score - 3.0
+                for index in apostrophes
+            ):
+                return False
+        else:
+            chosen_score = value(chosen, "score")
+            for index in apostrophes:
+                if index != chosen and chosen_score - value(index, "score") < 3.0:
+                    return False
+
+    if typed_known:
+        accent_only = value(chosen, "accent_only") > 0.5
+        if accent_only:
+            if value(chosen, "adds_accent") <= 0.5:
+                return False
+            rate = value(chosen, "rate")
+            max_step = value(chosen, "max_step")
+            context_ratio = value(chosen, "context_ratio")
+            candidate_listed = value(chosen, "candidate_listed") > 0.5
+            typed_listed = value(chosen, "typed_listed") > 0.5
             question_support = (
                 question
                 and candidate_listed
@@ -375,20 +390,16 @@ def rerank_case_allowed(
             )
             if not (question_support or rare_support):
                 return False
-        else:
-            # A valid typed word is only replaced by a supported continuation
-            # (the runtime promotion gate). Short words use the context-strength
-            # floor because their quantised context probabilities cannot reach
-            # the long-word margin.
+        elif not top_insertion and not top_deletion_rare:
             promotion_margin = (
                 SHORT_WORD_CONTEXT_MARGIN
                 if typed_len <= 3.0
                 else CONTEXT_AUTO_PROMOTE_MARGIN
             )
             if not (
-                value(ranked, "candidate_listed") > 0.5
-                and value(ranked, "typed_listed") <= 0.5
-                and value(ranked, "context_ratio") >= promotion_margin
+                value(chosen, "candidate_listed") > 0.5
+                and value(chosen, "typed_listed") <= 0.5
+                and value(chosen, "context_ratio") >= promotion_margin
             ):
                 return False
     return True
@@ -599,7 +610,6 @@ def main():
     ranker_label = np.zeros(case_count, dtype=np.int64)
     ranker_idx = np.full(case_count, -1, dtype=np.int64)
     ranker_prob = np.zeros(case_count)
-    rerank_case = np.zeros(case_count, dtype=bool)
     for position, case in enumerate(case_order):
         indices = cases[case]
         keep_idx[position] = next(index for index in indices if is_keep[index] == 1)
@@ -617,24 +627,6 @@ def main():
             ranker_idx[position] = ranked
             ranker_label[position] = data[ranked][1]
             ranker_prob[position] = candidate_prob[ranked]
-            if (
-                candidate_prob[ranked] > candidate_prob[top] + 1e-12
-                and candidate_prob[ranked] - candidate_prob[top]
-                >= PRODUCTION_RERANK_MARGIN
-                and candidate_prob[top] < PRODUCTION_RERANK_TOP_PROB_MAX
-                and candidate_prob[ranked]
-                >= CANDIDATE_THRESHOLD_BY_LANGUAGE[language_of[position]]
-                and rerank_case_allowed(
-                    all_x,
-                    feature_index,
-                    top,
-                    ranked,
-                    candidates,
-                    keep_prob[position],
-                    row_apostrophe,
-                )
-            ):
-                rerank_case[position] = True
             typed_length = all_x[top, feature_index["typed_len"]]
             for index in candidates:
                 probability = candidate_prob[index]
@@ -702,55 +694,98 @@ def main():
         & (np.abs(cost - INSERTION_COST) <= 0.01)
     )
     deletion_top = deletion_candidate & (typed_score < DELETION_RARE_SCORE)
-    question_support = (
-        adds_accent_top
-        & (question == 1)
-        & candidate_listed
-        & ((context_log - typed_context_log) >= ACCENT_QUESTION_MARGIN)
-        & (tier < 3)
-        & (rate <= MAX_APPLY_RATE)
-        & (max_step <= MAX_APPLY_STEP)
-    )
-    rescue_support = (
-        adds_accent_top
-        & (typed_score < ACCENT_RARE_SCORE)
-        & (keep_prob < ACCENT_KEEP_MAX)
-        & ~typed_listed
-        & (tier < 3)
-        & (rate <= MAX_APPLY_RATE)
-        & (max_step <= MAX_APPLY_STEP)
-    )
-    accent_guard_ok = question_support | rescue_support
-    rescue_candidate_listed = case_feature(ranker_idx, "candidate_listed") == 1
-    rescue_typed_listed = case_feature(ranker_idx, "typed_listed") == 1
-    rescue_context_log = case_feature(ranker_idx, "context_log")
-    rescue_typed_context_log = case_feature(ranker_idx, "typed_context_log")
-    rescue_typed_len = case_feature(ranker_idx, "typed_len")
-    rescue_margin = np.where(
-        rescue_typed_len <= 3.0,
-        SHORT_WORD_CONTEXT_MARGIN,
-        CONTEXT_AUTO_PROMOTE_MARGIN,
-    )
-    known_gate_ok = (
-        rescue_candidate_listed
-        & ~rescue_typed_listed
-        & ((rescue_context_log - rescue_typed_context_log) >= rescue_margin)
-    )
-    rescue_guard = (
-        ~known
-        | (accent_only_top & accent_guard_ok)
-        | (
-            ~accent_only_top
-            & (insertion_top | deletion_top | (known_gate_ok & ~deletion_candidate))
-        )
-    )
-    rescue_allowed = base_guard & rescue_guard
+    rerank_case = np.zeros(case_count, dtype=bool)
+    rerank_label = np.zeros(case_count, dtype=np.int64)
+    rerank_prob = np.zeros(case_count)
+    rescue_eligible = np.zeros(case_count, dtype=bool)
+    rescue_label = np.zeros(case_count, dtype=np.int64)
+    rescue_prob = np.zeros(case_count)
+    chosen_prior = np.zeros(case_count)
+    for position, case in enumerate(case_order):
+        indices = cases[case]
+        candidates = [index for index in indices if is_keep[index] == 0]
+        if not candidates:
+            continue
+        top = candidates[0]
+        ranked = int(ranker_idx[position])
+        language = language_of[position]
+        if not production_apply[position]:
+            if ranked >= 0 and candidate_allowed(
+                all_x,
+                feature_index,
+                top,
+                ranked,
+                candidates,
+                keep_prob[position],
+                row_apostrophe,
+                True,
+            ):
+                rescue_eligible[position] = True
+                rescue_label[position] = data[ranked][1]
+                rescue_prob[position] = candidate_prob[ranked]
+                chosen_prior[position] = all_x[
+                    ranked, feature_index["candidate_prior"]
+                ]
+            continue
 
-    # A production apply may be reranked to the candidate the ranker prefers;
-    # otherwise it keeps the heuristic top candidate. Rescues always use the
-    # ranker-best candidate.
-    production_label = np.where(rerank_case, ranker_label, top_label)
-    chosen_label = np.where(production_apply, production_label, ranker_label)
+        chosen_prior[position] = all_x[top, feature_index["candidate_prior"]]
+        if (
+            top_prob[position] < PRODUCTION_RERANK_TOP_PROB_MAX
+            and len(candidates) > 1
+        ):
+            non_top = [index for index in candidates if index != top]
+            if non_top:
+                best_non_top = max(
+                    non_top,
+                    key=lambda index: (candidate_prob[index], -index),
+                )
+                min_probability = PRODUCTION_RERANK_MIN_PROB_BY_LANGUAGE[language]
+                if (
+                    candidate_prob[best_non_top] > candidate_prob[top] + 1e-12
+                    and (
+                        candidate_prob[best_non_top] - candidate_prob[top]
+                        >= PRODUCTION_RERANK_MARGIN
+                    )
+                    and candidate_prob[best_non_top] >= min_probability
+                ):
+                    order = sorted(
+                        candidates,
+                        key=lambda index: (-candidate_prob[index], index),
+                    )
+                    for index in order:
+                        if index == top:
+                            continue
+                        probability = candidate_prob[index]
+                        if probability <= candidate_prob[top] + 1e-12:
+                            break
+                        if probability - candidate_prob[top] < PRODUCTION_RERANK_MARGIN:
+                            break
+                        if probability < min_probability:
+                            break
+                        if candidate_allowed(
+                            all_x,
+                            feature_index,
+                            top,
+                            index,
+                            candidates,
+                            keep_prob[position],
+                            row_apostrophe,
+                            False,
+                        ):
+                            rerank_case[position] = True
+                            rerank_label[position] = data[index][1]
+                            rerank_prob[position] = probability
+                            chosen_prior[position] = all_x[
+                                index, feature_index["candidate_prior"]
+                            ]
+                            break
+    rescue_allowed = base_guard & rescue_eligible
+
+    # A production apply may be reranked to the best eligible candidate;
+    # otherwise it keeps the heuristic top candidate. Rescues also use their
+    # best eligible candidate.
+    production_label = np.where(rerank_case, rerank_label, top_label)
+    chosen_label = np.where(production_apply, production_label, rescue_label)
 
     # Dedicated production-apply suppression classifier. It is trained only on
     # cases the heuristic already applies, with label 1 when the candidate that
@@ -815,7 +850,7 @@ def main():
             (~production_apply)
             & (keep_prob < limit)
             & rescue_allowed
-            & (ranker_prob >= candidate_limits)
+            & (rescue_prob >= candidate_limits)
         )
         if suppress_by_language is None:
             suppress_by_language = SUPPRESS_THRESHOLD_BY_LANGUAGE
@@ -952,7 +987,7 @@ def main():
         )
     )
     wrong_budget = baseline_val_error_wrong - max(
-        1, int(round(baseline_val_error_wrong * 0.075))
+        1, int(round(baseline_val_error_wrong * 0.12))
     )
 
     # Select the per-language rescue, candidate-confidence and production
@@ -984,7 +1019,8 @@ def main():
         s_chosen = sub(chosen_label)
         s_kp = sub(keep_prob)
         s_sp = sub(suppress_prob)
-        s_rank = sub(ranker_prob)
+        s_rescue_prob = sub(rescue_prob)
+        s_prior = sub(chosen_prior)
         s_top = sub(top_prob)
         s_sud = sub(split_of)
         s_known = sub(known)
@@ -1014,6 +1050,8 @@ def main():
                 int(np.sum(applied & t_c)),
                 int(np.sum(applied & t_w)),
                 int(np.sum(applied & t_clean)),
+                float(np.sum(s_prior[applied & v_c])),
+                float(np.sum(s_prior[applied & t_c])),
             )
 
         def offer_option(table, key, candidate):
@@ -1026,8 +1064,18 @@ def main():
             # For one validation triple keep the option that gives the
             # held-out clean guard the most room, then the best held-out
             # correct/wrong trade.
-            if (new_result[5], -new_result[3], new_result[4]) < (
-                result[5], -result[3], result[4]
+            if (
+                new_result[5],
+                -new_result[3],
+                new_result[4],
+                -new_result[6],
+                -new_result[7],
+            ) < (
+                result[5],
+                -result[3],
+                result[4],
+                -result[6],
+                -result[7],
             ):
                 table[key] = candidate
 
@@ -1066,7 +1114,7 @@ def main():
                     (~s_prod)
                     & (s_kp < limit)
                     & s_rescue_allowed
-                    & (s_rank >= candidate_limit)
+                    & (s_rescue_prob >= candidate_limit)
                 )
                 result = counts(rescue)
                 offer_option(
@@ -1087,6 +1135,8 @@ def main():
                             prod_result[3] + rescue_result[3],
                             prod_result[4] + rescue_result[4],
                             prod_result[5] + rescue_result[5],
+                            prod_result[6] + rescue_result[6],
+                            prod_result[7] + rescue_result[7],
                         ),
                     )
                 )
@@ -1119,7 +1169,7 @@ def main():
                 vc, vw, vcl = result[0], result[1], result[2]
                 if vw > wrong_cap:
                     continue
-                score = vc - clean_penalty * vcl
+                score = vc - clean_penalty * vcl + 1e-9 * result[6]
                 src = dp[: wrong_cap + 1 - vw]
                 candidate_scores = src + score
                 view = ndp[vw:]
@@ -1164,7 +1214,8 @@ def main():
                 correct = sum(result[0] for _, _, result in path)
                 wrong = sum(result[1] for _, _, result in path)
                 clean_false = sum(result[2] for _, _, result in path)
-                key = (correct, -wrong, -clean_false)
+                frequency = sum(result[6] for _, _, result in path)
+                key = (correct, -wrong, -clean_false, frequency)
                 if best_key is None or key > best_key:
                     best_key = key
                     best_path = path
@@ -1289,6 +1340,13 @@ def main():
             ranker_prob=ranker_prob.astype(float),
             top_label=top_label.astype(bool),
             ranker_label=ranker_label.astype(bool),
+            rerank_label=rerank_label.astype(bool),
+            rerank_prob=rerank_prob.astype(float),
+            rescue_eligible=rescue_eligible.astype(bool),
+            rescue_label=rescue_label.astype(bool),
+            rescue_prob=rescue_prob.astype(float),
+            chosen_label=chosen_label.astype(bool),
+            chosen_prior=chosen_prior.astype(float),
             question=(question == 1),
             typed_known=(typed_known == 1),
             typed_score=typed_score.astype(float),
@@ -1338,6 +1396,10 @@ def main():
         "rerank": {
             "margin": float(PRODUCTION_RERANK_MARGIN),
             "top_prob_max": float(PRODUCTION_RERANK_TOP_PROB_MAX),
+            "min_prob_by_language": {
+                language: float(PRODUCTION_RERANK_MIN_PROB_BY_LANGUAGE[language])
+                for language in LANGUAGES
+            },
         },
         "ranker": {
             "mean": ranker_mean.tolist(),

@@ -9,23 +9,30 @@ pub const SUPPRESS_THRESHOLD: f32 = 0.95000000;
 pub const SUPPRESS_FEATURES: usize = 119;
 pub const PRODUCTION_RERANK_MARGIN: f32 = 0.00000000;
 pub const PRODUCTION_RERANK_TOP_PROB_MAX: f32 = 0.50000000;
+pub const PRODUCTION_RERANK_MIN_PROB_BY_LANGUAGE: &[(&str, f32)] = &[
+	("en", 0.20000000),
+	("en-US", 0.20000000),
+	("es", 0.30000000),
+	("fr", 0.00000000),
+	("it", 0.30000000),
+];
 pub const SUPPRESS_THRESHOLD_BY_LANGUAGE: &[(&str, f32)] = &[
-	("en", 0.80000000),
+	("en", 0.70000000),
 	("en-US", 0.70000000),
 	("es", 0.60000000),
-	("fr", 0.90000000),
-	("it", 0.80000000),
+	("fr", 0.70000000),
+	("it", 0.70000000),
 ];
 pub const CANDIDATE_THRESHOLD_BY_LANGUAGE: &[(&str, f32)] = &[
 	("en", 0.00000000),
 	("en-US", 0.00000000),
-	("es", 0.20000000),
+	("es", 0.00000000),
 	("fr", 0.00000000),
-	("it", 0.15000000),
+	("it", 0.30000000),
 ];
 pub const KEEP_THRESHOLD_BY_LANGUAGE: &[(&str, f32)] = &[
-	("en", 0.95000000),
-	("en-US", 0.95000000),
+	("en", 0.80000000),
+	("en-US", 0.80000000),
 	("es", 0.20000000),
 	("fr", 0.40000000),
 	("it", 0.95000000),
@@ -42,14 +49,14 @@ pub const PRODUCTION_KEEP_MIN_BY_LANGUAGE: &[(&str, f32)] = &[
 	("en-US", 0.20000000),
 	("es", 0.10000000),
 	("fr", 0.00000000),
-	("it", 0.10000000),
+	("it", 0.05000000),
 ];
 pub const PRODUCTION_TOP_PROB_MAX_BY_LANGUAGE: &[(&str, f32)] = &[
 	("en", 0.30000000),
 	("en-US", 0.30000000),
 	("es", 0.70000000),
-	("fr", 0.40000000),
-	("it", 0.30000000),
+	("fr", 0.10000000),
+	("it", 0.20000000),
 ];
 pub const KEEP_INTERCEPT: f32 = -0.26622863;
 pub const KEEP_MEAN: [f32; 112] = [

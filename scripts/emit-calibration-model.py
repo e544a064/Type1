@@ -55,6 +55,12 @@ def main():
         f"pub const SUPPRESS_FEATURES: usize = {suppress_count};",
         f"pub const PRODUCTION_RERANK_MARGIN: f32 = {float(rerank.get('margin', 0.05)):.8f};",
         f"pub const PRODUCTION_RERANK_TOP_PROB_MAX: f32 = {float(rerank.get('top_prob_max', 0.50)):.8f};",
+        "pub const PRODUCTION_RERANK_MIN_PROB_BY_LANGUAGE: &[(&str, f32)] = &[",
+        *[
+            f'\t("{language}", {float(value):.8f}),'
+            for language, value in sorted(rerank.get("min_prob_by_language", {}).items())
+        ],
+        "];",
         "pub const SUPPRESS_THRESHOLD_BY_LANGUAGE: &[(&str, f32)] = &[",
         *[
             f'\t("{language}", {value:.8f}),'

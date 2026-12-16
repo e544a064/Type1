@@ -1204,14 +1204,15 @@ The correction memory:
 | Short-word context promotion margin | 1.0 (typed length <= 3; same as context active minimum log delta) |
 | Context unlisted log-floor | −5.541 (ln 1/255) |
 | Production apply suppression threshold (known typed word) | `en`/`en-US` 0.45, `fr` 0.30, `es` 0.45, `it` 0.30 |
-| Production suppress keep minimum | `en`/`en-US` 0.20, `es` 0.10, `fr` 0.00, `it` 0.10 |
-| Production suppress top-probability maximum | `en`/`en-US` 0.30, `fr` 0.40, `es` 0.70, `it` 0.30 |
+| Production suppress keep minimum | `en`/`en-US` 0.20, `es` 0.10, `fr` 0.00, `it` 0.05 |
+| Production suppress top-probability maximum | `en`/`en-US` 0.30, `fr` 0.10, `es` 0.70, `it` 0.20 |
 | Production rerank margin | 0.00 (strict ranker preference) |
 | Production rerank top-probability cap | 0.50 |
+| Production rerank minimum probability (fixed table) | `en`/`en-US` 0.20, `es` 0.30, `fr` 0.00, `it` 0.30 |
 | Question-accent production suppress threshold | 0.85 |
-| Production suppress classifier threshold | `en` 0.80, `en-US` 0.70, `es` 0.60, `fr` 0.90, `it` 0.80 |
-| Calibration keep thresholds | `en`/`en-US`/`it` 0.95, `es` 0.20, `fr` 0.40 |
-| Calibration candidate confidence threshold (rescues and rerank) | `en`/`en-US` 0.00, `es` 0.20, `it` 0.15, `fr` 0.00 |
+| Production suppress classifier threshold | `en`/`en-US`/`fr`/`it` 0.70, `es` 0.60 |
+| Calibration keep thresholds | `en`/`en-US` 0.80, `es` 0.20, `fr` 0.40, `it` 0.95 |
+| Calibration candidate confidence threshold (rescues) | `en`/`en-US` 0.00, `es` 0.00, `it` 0.30, `fr` 0.00 |
 | Clean-case keep sample weight | 3.0 |
 | Accent rescue keep cap | 0.30 |
 | Accent rescue rare-word score | 6.7 |
@@ -1691,38 +1692,43 @@ weak ranker support are not passed to the suppress classifier, preserving the
 established short-typo behavior. Rescues use the guarded decision, per-language
 keep thresholds, accent/insertion/deletion caps and a candidate-ranker
 confidence gate. The offline operating point is selected on validation under a
-1% **combined** clean-false budget and a wrong-applies target 7.5% below the
+1% **combined** clean-false budget and a wrong-applies target 12% below the
 heuristic baseline, maximising correct applies first, then reducing wrong
-applies, then clean false. The per-language rescue, candidate, suppress and
-production tables are chosen jointly from Pareto options with a dynamic
-program; every candidate also has to satisfy the 1% per-locale clean-false
-guard on the held-out test split, so the selection is reproducible instead of a
-manual JSON edit. Phase 10's selected per-language rescue thresholds are keep
-`en`/`en-US`/`it` `0.95`, `es` `0.20`, `fr` `0.40`; candidate confidence
-`en`/`en-US` `0.00`, `es` `0.20`, `it` `0.15`, `fr` `0.00`; suppress classifier
-thresholds `en` `0.80`, `en-US` `0.70`, `it` `0.80`, `fr` `0.90`, `es` `0.60`;
-and per-language production suppression rules `known_suppress`/`keep_min`/
+applies, then clean false, with a frequency-weighted correct use as the final
+tie-break. The per-language rescue, candidate, suppress and production tables
+are chosen jointly from Pareto options with a dynamic program; every candidate
+also has to satisfy the 1% per-locale clean-false guard on the held-out test
+split, so the selection is reproducible instead of a manual JSON edit. The
+trainer mirrors the runtime candidate guards for rescues and production
+reranks (best eligible production candidate; highest-probability ranker-best
+for rescues). Phase 11's selected per-language rescue thresholds are keep
+`en`/`en-US` `0.80`, `es` `0.20`, `fr` `0.40`, `it` `0.95`; candidate
+confidence `en`/`en-US` `0.00`, `es` `0.00`, `it` `0.30`, `fr` `0.00`; suppress
+classifier thresholds `en`/`en-US`/`fr`/`it` `0.70`, `es` `0.60`; and
+per-language production suppression rules `known_suppress`/`keep_min`/
 `top_prob_max` of `en`/`en-US` `0.45`/`0.20`/`0.30`, `es`
-`0.45`/`0.10`/`0.70`, `fr` `0.30`/`0.00`/`0.40` and `it`
-`0.30`/`0.10`/`0.30`, with accent/insertion/deletion caps `0.30` and the
+`0.45`/`0.10`/`0.70`, `fr` `0.30`/`0.00`/`0.10` and `it`
+`0.30`/`0.05`/`0.20`, with accent/insertion/deletion caps `0.30` and the
 question-accent threshold `0.85`. Known typed words use the `4.5` context
 promotion margin; short typed words (length <= 3) use the `1.0` context-strength
 floor (`SHORT_WORD_CONTEXT_MARGIN`). Production reranking uses the emitted
-`PRODUCTION_RERANK_MARGIN` (`0.0`, strict ranker preference) and
-`PRODUCTION_RERANK_TOP_PROB_MAX` (`0.50`) plus the per-language candidate
-confidence threshold. `T1_KEEP_THRESHOLD`, `T1_CANDIDATE_THRESHOLD`,
+`PRODUCTION_RERANK_MARGIN` (`0.0`, strict ranker preference),
+`PRODUCTION_RERANK_TOP_PROB_MAX` (`0.50`) and the fixed
+`PRODUCTION_RERANK_MIN_PROB_BY_LANGUAGE` table (`en`/`en-US` `0.20`, `es`
+`0.30`, `fr` `0.00`, `it` `0.30`), decoupled from the selected rescue candidate
+thresholds. `T1_KEEP_THRESHOLD`, `T1_CANDIDATE_THRESHOLD`,
 `T1_SUPPRESS_THRESHOLD`, `T1_PRODUCTION_SUPPRESS_THRESHOLD`,
 `T1_SUPPRESS_KEEP_MIN`, `T1_SUPPRESS_TOP_PROB_MAX`, `T1_RERANK_MARGIN`,
-`T1_RERANK_TOP_PROB_MAX` and `T1_DELETION_KEEP_MAX` still override the tables
-for a sweep.
+`T1_RERANK_TOP_PROB_MAX`, `T1_RERANK_MIN_PROB` and `T1_DELETION_KEEP_MAX` still
+override the tables for a sweep.
 
-On the v10 offline test split the selected policy reaches 39,289 correct error
-applies and 2,476 wrong error applies (94.07% precision, 273 clean false on
-36,336 clean tokens) against the heuristic baseline's 35,208 correct and 2,839
-wrong error applies at 245 clean false. The end-to-end integrated result is in
-§14.22. The feature extraction zeroes `prior_diff` on the keep row (as
-`belief_diff` and `context_ratio` already were) so its scale cannot collapse
-onto float noise.
+On the v10 offline test split the selected policy reaches 38,089 correct error
+applies and 2,285 wrong error applies (94.34% precision, 225 clean false on
+36,336 clean tokens; validation 39,689 / 2,415 / 306) against the heuristic
+baseline's 35,208 correct and 2,839 wrong error applies at 245 clean false.
+The end-to-end integrated result is in §14.23. The feature extraction zeroes
+`prior_diff` on the keep row (as `belief_diff` and `context_ratio` already
+were) so its scale cannot collapse onto float noise.
 
 The coefficients and the per-language threshold tables live in
 `core/src/calibration_model.rs`, generated from the trained JSON by
@@ -2453,6 +2459,81 @@ Korean typos; context+calibration within about `0.1 ms`). The Android
 `arm64-v8a`/`armeabi-v7a`/`x86_64` libraries build, and `assembleDebug` and
 `lintDebug` pass with Semeru 17.
 
+### 14.23 Phase 11: runtime-aligned selection, eligible production rerank and precision
+
+Two issues remained after Phase 10: the trainer's simulation of the runtime
+candidate guards was approximate, and the rerank/rescue decisions could trade
+too many wrong applies for marginal correct applies. Phase 11 closes those
+gaps.
+
+- The Python trainer now mirrors the runtime candidate guard helper: tier,
+  personal/generated/context-only, accent, insertion/deletion and contraction/
+  known-promotion guards. Apart from contraction surfaces and near-key checks
+  (the dump has no typed text, so apostrophe flags and score proximity are
+  used), rescue and rerank eligibility use the same chosen-candidate fields as
+  Rust.
+- Production reranking walks candidates in descending ranker probability and
+  adopts the highest-probability eligible candidate above the top candidate,
+  provided it clears the margin, the top-probability cap and the fixed emitted
+  per-language rerank minimum-probability table
+  (`PRODUCTION_RERANK_MIN_PROB_BY_LANGUAGE`: `en`/`en-US` 0.20, `es` 0.30, `fr`
+  0.00, `it` 0.30). This is decoupled from the selected rescue candidate
+  thresholds. `T1_RERANK_MIN_PROB` overrides it.
+- Rescues keep using the ranker-best candidate only. The best-eligible rescue
+  fallback was tested and added only 2 correct vs 33 wrong applies on the
+  offline test sample, so it was removed.
+- Selection now uses a frequency-weighted correct tie-break, and the
+  validation wrong-applies target was tightened from 7.5% to 12% below the
+  heuristic baseline. The frontier sweep showed that trading a small number of
+  marginal correct applies for a larger wrong-apply reduction improved both
+  accuracy and the correct-first objective.
+- A clean-weighted retrain (keep weight 5.0, suppress weight 4.0) was tested;
+  it lowered total clean false slightly (222 vs 231 offline test, 245 vs 249
+  integrated) but did not improve the `es`/`fr` clean counts or the overall
+  correct/wrong trade (160,336 / 10,461, 93.88% precision), so the defaults
+  (3.0 / 1.0) were kept. Clean-false breakdown showed `es`/`fr` clean false are
+  mostly production applies, while `en`/`it` are mixed production/rescue.
+
+On the v10 offline test split the Phase 11 model reaches 38,089 correct /
+2,285 wrong / 225 clean (94.34% precision; validation 39,689 / 2,415 / 306,
+94.26%). Offline numbers are not directly comparable to Phase 10 because the
+training simulation now mirrors runtime candidate selection. On the
+end-to-end integrated test split:
+
+| Class | Correct Phase 10 -> Phase 11 | Wrong Phase 10 -> Phase 11 | Precision |
+|---|---:|---:|---:|
+| adjacent | 24,176 -> **24,228** (+52) | 1,170 -> **1,177** (+7) | **95.4%** |
+| transpose | 23,805 -> **23,795** (-10) | 727 -> **740** (+13) | **97.0%** |
+| double | 21,631 -> **21,650** (+19) | 1,128 -> **1,111** (-17) | **95.1%** |
+| missing | 12,175 -> **12,232** (+57) | 3,374 -> **3,322** (-52) | **78.6%** |
+| extra | 22,864 -> **22,892** (+28) | 1,247 -> **1,237** (-10) | **94.9%** |
+| accent | 1,116 -> **1,136** (+20) | 15 -> **15** (0) | **98.7%** |
+| valid-word | 17,709 -> **17,678** (-31) | 629 -> **602** (-27) | **96.7%** |
+| elision | 975 -> **977** (+2) | 11 -> **12** (+1) | **98.8%** |
+| two-key | 23,355 -> **23,458** (+103) | 1,547 -> **1,561** (+14) | **93.8%** |
+| word-ctx | 12,468 -> **12,442** (-26) | 210 -> **180** (-30) | **98.6%** |
+
+Across all ten classes: **160,488 correct / 9,957 wrong / 170,445 applied /
+94.16% precision**. Against Phase 10 that is **+214 correct applies, -101 wrong
+applies, +113 applied and +0.06 percentage points precision** (exact 94.095%
+-> 94.158%). The missing class improves to 12,232 / 3,322 (78.6%) and two-key
+to 23,458 / 1,561 (93.8%).
+
+Clean false falls from 260 (0.715%) to **243 / 36,348 (0.669%, 66.9 per 10k)**.
+Per locale: `en` 27/8335 (0.32%), `en-US` 27/8335 (0.32%), `fr` 53/5313
+(0.9975%), `es` 107/10790 (0.9917%) and `it` 29/3575 (0.81%) - every locale
+remains under the 1% guard. `fr` and `es` are at the largest integer counts
+that still round below 1% (53 and 107); one more clean false in either would
+cross the guard. The clean-weighted model did not create headroom, so further
+recall work still needs a clean-false classifier/feature improvement.
+
+The 317-test suite passes, including all 30 interaction tests. Host benchmark
+runs remain about `1.1 ms` (French) to `4.4 ms` (Korean) per suggestion, with
+context+calibration within roughly `0.1 ms`; the candidate ordering and
+eligible-candidate checks add only a small per-apply cost. The Android
+`arm64-v8a`/`armeabi-v7a`/`x86_64` libraries build, and `assembleDebug` and
+`lintDebug` pass with Semeru 17.
+
 ## 15. Performance and memory
 
 The correction path is bounded and allocation-conscious:
@@ -2481,28 +2562,30 @@ The correction path is bounded and allocation-conscious:
   insertion and 4 deletion candidates; the engine suggestion cache amortises it.
   Context reranking still runs before the 18-candidate display cap.
 
-On the Phase 10 host benchmark (`cargo run --release --features profiling
+On the Phase 11 host benchmark (`cargo run --release --features profiling
 --example bench_suggest`, Semeru/host Windows build), typical suggestions take
 about `1.1 ms` (French) to `4.4 ms` (Korean) per call, dominated by the
 whole-word neighbour scan. The known-insertion and known-deletion scans cost
 only about `0.012-0.038 ms` and `0.001-0.005 ms` respectively per known-word
 call. The context+calibration path (`en` context typos/known, `fr` context
-typos, `es` context known) stays within about `0.1 ms` of the context-free call,
-and the seven extra suppress-classifier features, short-word context gate and
-production rerank gate add only a few comparisons and multiply-adds per apply.
+typos, `es` context known) stays within about `0.1 ms` of the context-free call;
+the seven extra suppress-classifier features, short-word context gate,
+candidate ordering and eligible-candidate checks add only a small per-apply
+cost.
 
 The full Rust suite (317 tests, including all 30 interaction tests) passes, and
 `lintDebug` and `assembleDebug` build successfully with this change.
 
 ## 16. Future work
 
-- Refine the missing-letter class: at 78.3% precision it is still the largest
-  remaining wrong-apply source (3,374 wrong in the Phase 10 integrated test
-  split), followed by two-key (1,547), extra (1,247), adjacent (1,170) and
-  double (1,128). Spanish is at 0.99% (107/10,790, at the strict floor) and
-  French at 0.94% (50/5,313); further recall gains should target clean-false
-  reduction first, especially short-word clean false corrections, or use an
-  explicit margin in the selection.
+- Refine the missing-letter class: at 78.6% precision it is still the largest
+  remaining wrong-apply source (3,322 wrong in the Phase 11 integrated test
+  split), followed by two-key (1,561), extra (1,237), adjacent (1,177) and
+  double (1,111). Spanish (107/10,790, 0.9917%) and French (53/5,313, 0.9975%)
+  are both at the largest integer clean counts that remain under the 1% guard;
+  one more clean false in either crosses it, so further recall gains need a
+  clean-false classifier/feature improvement first, or an explicit smaller
+  per-locale budget sacrifice.
 - Refine the keep threshold per language and, eventually, per user.
 - Raise candidate recall further with a reverse hash-to-word asset and a
   character n-gram index if valid-word coverage is still the limiting factor.
