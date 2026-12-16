@@ -99,6 +99,8 @@ BOUNDARIES = ["start", "space", ",", ";", ":", "¿", "¡"]
 PRODUCTION_SUPPRESS_THRESHOLD = 0.75
 PRODUCTION_SUPPRESS_KEEP_MIN = 0.50
 PRODUCTION_SUPPRESS_TOP_PROB_MAX = 0.30
+PRODUCTION_RERANK_MARGIN = 0.0
+PRODUCTION_RERANK_TOP_PROB_MAX = 0.50
 PRODUCTION_BY_LANGUAGE = {
     "en": {"known_suppress": 0.45, "keep_min": 0.30, "top_prob_max": 0.30},
     "en-US": {"known_suppress": 0.45, "keep_min": 0.30, "top_prob_max": 0.30},
@@ -255,6 +257,7 @@ def read_rows(path):
                     row["split"],
                     row["class"],
                     row["language"],
+                    "'" in row["candidate"],
                 )
             )
             cases[case].append(index)
@@ -274,6 +277,113 @@ def read_rows(path):
         del cases[case]
         del case_meta[case]
     return data, cases, case_meta
+
+
+def rerank_case_allowed(
+    all_x,
+    feature_index,
+    top,
+    ranked,
+    candidates,
+    keep_probability,
+    row_apostrophe,
+):
+    """Mirror the runtime production-rerank candidate guards.
+
+    The typed word text is not in the dump, so the contraction-proximity guard
+    is represented conservatively by refusing rerank when any candidate is an
+    elided/apostrophe form.
+    """
+    if ranked == top:
+        return False
+
+    def value(index, name):
+        return float(all_x[index, feature_index[name]])
+
+    typed_known = value(top, "typed_known") > 0.5
+    typed_log_freq = value(top, "typed_log_freq")
+    typed_score = typed_log_freq * 1.5
+    typed_len = value(top, "typed_len")
+    question = value(top, "question") > 0.5
+    # Approximate the runtime contraction guards without candidate text beyond
+    # the apostrophe flag: a non-apostrophe choice is unsafe while any
+    # contraction form is on offer, and two close contraction forms are
+    # ambiguous (CONTRACTION_APPLY_MARGIN = 3.0).
+    apostrophes = [index for index in candidates if row_apostrophe[index]]
+    if apostrophes:
+        if not row_apostrophe[ranked]:
+            return False
+        chosen_score = value(ranked, "score")
+        for index in apostrophes:
+            if index != ranked and chosen_score - value(index, "score") < 3.0:
+                return False
+    if (
+        value(ranked, "tier") >= 3.0
+        or value(ranked, "personal") > 0.5
+        or value(ranked, "generated") > 0.5
+        or value(ranked, "context_only") > 0.5
+    ):
+        return False
+
+    top_tier = value(top, "tier")
+    top_cost = value(top, "cost")
+    top_len = value(top, "candidate_len")
+    top_accent = typed_known and value(top, "adds_accent") > 0.5
+    top_insertion = (
+        typed_known
+        and abs(top_tier - 2.0) <= 0.01
+        and abs(top_len - typed_len - 1.0) <= 0.01
+        and abs(top_cost - 5.0) <= 0.01
+        and typed_score < 10.5
+    )
+    top_deletion = (
+        typed_known
+        and abs(top_tier - 2.0) <= 0.01
+        and abs(top_len + 1.0 - typed_len) <= 0.01
+        and abs(top_cost - 5.0) <= 0.01
+    )
+    top_deletion_rare = top_deletion and typed_score < 5.0
+    if top_accent or top_insertion or top_deletion:
+        return False
+    if top_deletion and not top_deletion_rare:
+        return False
+
+    if typed_known:
+        accent_only = value(ranked, "accent_only") > 0.5
+        if accent_only:
+            if value(ranked, "adds_accent") <= 0.5:
+                return False
+            rate = value(ranked, "rate")
+            max_step = value(ranked, "max_step")
+            context_ratio = value(ranked, "context_ratio")
+            candidate_listed = value(ranked, "candidate_listed") > 0.5
+            typed_listed = value(ranked, "typed_listed") > 0.5
+            question_support = (
+                question
+                and candidate_listed
+                and context_ratio >= 1.5
+                and rate <= 1.5
+                and max_step <= 2.3
+            )
+            rare_support = (
+                typed_score < 6.7
+                and keep_probability < 0.30
+                and not typed_listed
+                and rate <= 1.5
+                and max_step <= 2.3
+            )
+            if not (question_support or rare_support):
+                return False
+        else:
+            # A valid typed word is only replaced by a strongly supported
+            # continuation (the runtime promotion gate).
+            if not (
+                value(ranked, "candidate_listed") > 0.5
+                and value(ranked, "typed_listed") <= 0.5
+                and value(ranked, "context_ratio") >= 4.5
+            ):
+                return False
+    return True
 
 
 def train_conditional(all_x, data, cases, train_cases, l2=1e-3):
@@ -411,12 +521,14 @@ def main():
     feature_count = len(data[0][0]) if data else 0
     all_x = np.empty((len(data), feature_count), dtype=np.float64)
     is_keep = np.empty(len(data), dtype=np.uint8)
+    row_apostrophe = np.empty(len(data), dtype=bool)
     # Copy features into one array one row at a time and immediately drop the
     # per-row Python list so the full dump does not need to stay in RAM twice.
     for index, row in enumerate(data):
         all_x[index] = row[0]
         is_keep[index] = row[2]
-        data[index] = (None, row[1], row[2], row[3], row[4], row[5])
+        row_apostrophe[index] = bool(row[6])
+        data[index] = (None, row[1], row[2], row[3], row[4], row[5], row[6])
     case_order = list(cases.keys())
     split_of = np.asarray([case_meta[case][0] for case in case_order])
     class_of = np.asarray([case_meta[case][1] for case in case_order])
@@ -478,6 +590,7 @@ def main():
     top_label = np.zeros(case_count, dtype=np.int64)
     ranker_label = np.zeros(case_count, dtype=np.int64)
     ranker_prob = np.zeros(case_count)
+    rerank_case = np.zeros(case_count, dtype=bool)
     for position, case in enumerate(case_order):
         indices = cases[case]
         keep_idx[position] = next(index for index in indices if is_keep[index] == 1)
@@ -494,6 +607,24 @@ def main():
             ranked = max(candidates, key=lambda index: candidate_prob[index])
             ranker_label[position] = data[ranked][1]
             ranker_prob[position] = candidate_prob[ranked]
+            if (
+                candidate_prob[ranked] > candidate_prob[top] + 1e-12
+                and candidate_prob[ranked] - candidate_prob[top]
+                >= PRODUCTION_RERANK_MARGIN
+                and candidate_prob[top] < PRODUCTION_RERANK_TOP_PROB_MAX
+                and candidate_prob[ranked]
+                >= CANDIDATE_THRESHOLD_BY_LANGUAGE[language_of[position]]
+                and rerank_case_allowed(
+                    all_x,
+                    feature_index,
+                    top,
+                    ranked,
+                    candidates,
+                    keep_prob[position],
+                    row_apostrophe,
+                )
+            ):
+                rerank_case[position] = True
             typed_length = all_x[top, feature_index["typed_len"]]
             for index in candidates:
                 probability = candidate_prob[index]
@@ -595,13 +726,18 @@ def main():
     )
     rescue_allowed = base_guard & rescue_guard
 
-    chosen_label = np.where(production_apply, top_label, ranker_label)
+    # A production apply may be reranked to the candidate the ranker prefers;
+    # otherwise it keeps the heuristic top candidate. Rescues always use the
+    # ranker-best candidate.
+    production_label = np.where(rerank_case, ranker_label, top_label)
+    chosen_label = np.where(production_apply, production_label, ranker_label)
 
     # Dedicated production-apply suppression classifier. It is trained only on
-    # cases the heuristic already applies, with label 1 when that top candidate
-    # is not the intended word.
+    # cases the heuristic already applies, with label 1 when the candidate that
+    # would actually be applied (after any production rerank) is not the
+    # intended word.
     suppress_train = (split_of == "train") & production_apply & has_top
-    suppress_y = (1 - top_label[suppress_train]).astype(np.float64)
+    suppress_y = (1 - chosen_label[suppress_train]).astype(np.float64)
     suppress_extras = np.stack(
         [
             top_prob,
@@ -1125,6 +1261,7 @@ def main():
             split=split_of,
             cls=class_of,
             prod=production_apply.astype(bool),
+            rerank=rerank_case.astype(bool),
             kp=keep_prob.astype(float),
             sp=suppress_prob.astype(float),
             top_prob=top_prob.astype(float),
@@ -1178,6 +1315,10 @@ def main():
             for language, value in suppress_threshold.items()
         },
         "production_by_language": PRODUCTION_BY_LANGUAGE,
+        "rerank": {
+            "margin": float(PRODUCTION_RERANK_MARGIN),
+            "top_prob_max": float(PRODUCTION_RERANK_TOP_PROB_MAX),
+        },
         "ranker": {
             "mean": ranker_mean.tolist(),
             "scale": ranker_scale.tolist(),

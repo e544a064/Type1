@@ -31,6 +31,7 @@ def main():
     keep_count = len(keep["mean"])
     ranker_count = len(ranker["mean"])
     suppress = model["suppress"]
+    rerank = model.get("rerank", {})
     suppress_weights = suppress["weights"]
     suppress_intercept = suppress_weights[0]
     suppress_coefficients = suppress_weights[1:]
@@ -52,6 +53,8 @@ def main():
         f"pub const CANDIDATE_THRESHOLD: f32 = {ranker['threshold']:.8f};",
         f"pub const SUPPRESS_THRESHOLD: f32 = {suppress['threshold']:.8f};",
         f"pub const SUPPRESS_FEATURES: usize = {suppress_count};",
+        f"pub const PRODUCTION_RERANK_MARGIN: f32 = {float(rerank.get('margin', 0.05)):.8f};",
+        f"pub const PRODUCTION_RERANK_TOP_PROB_MAX: f32 = {float(rerank.get('top_prob_max', 0.50)):.8f};",
         "pub const SUPPRESS_THRESHOLD_BY_LANGUAGE: &[(&str, f32)] = &[",
         *[
             f'\t("{language}", {value:.8f}),'

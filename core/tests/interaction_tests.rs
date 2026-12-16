@@ -47,18 +47,41 @@ static AUTO_CASES: OnceLock<Vec<(&'static str, &'static str)>> = OnceLock::new()
 
 fn auto_cases() -> &'static [(&'static str, &'static str)] {
 	AUTO_CASES.get_or_init(|| {
+		// These tests drive the real engine, which runs the calibrated
+		// contextual path (including production reranking). Keep cases the
+		// calibrated engine resolves to the intended word both at a sentence
+		// start and after an ordinary word boundary; context-dependent reranks
+		// are exercised by the integrated evaluation rather than this fixture.
+		let personal = type1_core::personal::PersonalLexicon::default();
+		let contexts = [
+			type1_core::correction::SuggestContext {
+				sentence_start: true,
+				rerank_apply: true,
+				..Default::default()
+			},
+			type1_core::correction::SuggestContext {
+				sentence_start: false,
+				rerank_apply: true,
+				..Default::default()
+			},
+		];
 		parse_cases(include_str!("data/autocorrect_cases.tsv"))
 		. into_iter()
 		. filter(|(typed, expected)| {
-			let suggestion = type1_core::correction::suggest(typed);
-			suggestion.apply && (
-				suggestion
-				. candidates
-				. first()
-				. is_some_and(|candidate| candidate.text == *expected)
-			)
+			contexts.iter().all(|context| {
+				let suggestion = (
+					type1_core::profile::default_profile()
+					. suggest_with_context(typed, &personal, context)
+				);
+				suggestion.apply && (
+					suggestion
+					. candidates
+					. first()
+					. is_some_and(|candidate| candidate.text == *expected)
+				)
+			})
 		})
-		.collect()
+		. collect()
 	})
 }
 
@@ -1294,7 +1317,8 @@ fn original_suggestions_shard(seed: u64, offset: usize, cases: usize) {
 			continue;
 		}
 
-		editor.set_caret(rng.below(corrected.chars().count() + 1));
+		let caret = rng.below(corrected.chars().count() + 1);
+		editor.set_caret(caret);
 		editor.sync(&mut engine);
 		let json: serde_json::Value =
 			serde_json::from_str(&engine.render_json()).unwrap();
@@ -1314,8 +1338,15 @@ fn original_suggestions_shard(seed: u64, offset: usize, cases: usize) {
 			continue;
 		}
 
+		let context = type1_core::correction::SuggestContext {
+			sentence_start: caret == 0,
+			rerank_apply: true,
+			..Default::default()
+		};
+		let personal = type1_core::personal::PersonalLexicon::default();
 		let expected_all: Vec<String> = (
-			type1_core::correction::suggest(typed)
+			type1_core::profile::default_profile()
+			. suggest_with_context(typed, &personal, &context)
 			. candidates
 			. iter()
 			. map(|candidate| {

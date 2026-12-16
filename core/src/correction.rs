@@ -3588,6 +3588,10 @@ struct CalibrationThresholds {
 	suppress_top_prob_max_override: Option<f32>,
 	suppress_threshold: f32,
 	suppress_override: Option<f32>,
+	rerank_margin: f32,
+	rerank_margin_override: Option<f32>,
+	rerank_top_prob_max: f32,
+	rerank_top_prob_max_override: Option<f32>,
 }
 
 #[cfg(feature = "calibration_apply")]
@@ -3651,6 +3655,18 @@ fn calibration_thresholds() -> &'static CalibrationThresholds {
 			. ok()
 			. and_then(|value| value.parse().ok())
 		),
+		rerank_margin: calibration_model::PRODUCTION_RERANK_MARGIN,
+		rerank_margin_override: (
+			std::env::var("T1_RERANK_MARGIN")
+			. ok()
+			. and_then(|value| value.parse().ok())
+		),
+		rerank_top_prob_max: calibration_model::PRODUCTION_RERANK_TOP_PROB_MAX,
+		rerank_top_prob_max_override: (
+			std::env::var("T1_RERANK_TOP_PROB_MAX")
+			. ok()
+			. and_then(|value| value.parse().ok())
+		),
 	})
 }
 
@@ -3709,6 +3725,23 @@ fn suppress_threshold_for(language: &str) -> f32 {
 }
 
 #[cfg(feature = "calibration_apply")]
+fn rerank_margin() -> f32 {
+	let thresholds = calibration_thresholds();
+	thresholds
+	. rerank_margin_override
+	. unwrap_or(thresholds.rerank_margin)
+}
+
+#[cfg(feature = "calibration_apply")]
+fn rerank_top_prob_max() -> f32 {
+	let thresholds = calibration_thresholds();
+	thresholds
+	. rerank_top_prob_max_override
+	. unwrap_or(thresholds.rerank_top_prob_max)
+}
+
+
+#[cfg(feature = "calibration_apply")]
 fn candidate_threshold_for(language: &str) -> f32 {
 	let thresholds = calibration_thresholds();
 	if let Some(value) = thresholds.candidate_override {
@@ -3736,12 +3769,145 @@ fn keep_threshold_for(language: &str) -> f32 {
 
 #[cfg(feature = "calibration_apply")]
 impl Corrector {
+	/// Validate the candidate the calibration model wants to apply (either a
+	/// rescued candidate or a ranker-preferred production candidate). The
+	/// accent, contraction, known-word promotion and length-change guards are
+	/// shared so both paths enforce the same safety rules.
+	fn chosen_candidate_allowed(
+		&self,
+		lower: &str,
+		context: &SuggestContext,
+		list: &[Candidate],
+		chosen: &CalibrationRow,
+		keep: &CalibrationRow,
+		keep_probability: f32,
+		accent_top: bool,
+		insertion_top: bool,
+		deletion_candidate: bool,
+		deletion_top: bool,
+		thresholds: &CalibrationThresholds,
+		best_not_top: bool,
+	) -> bool {
+		if chosen.tier >= 3 || chosen.personal || chosen.generated || chosen.context_only {
+			// Last-resort, personal, generated and context-only candidates are
+			// suggestions, never automatic replacements.
+			return false;
+		}
+		if (accent_top || insertion_top || deletion_candidate) && best_not_top {
+			// The accent/insertion/deletion rescue thresholds only apply to the
+			// production top candidate.
+			return false;
+		}
+		if deletion_candidate && !deletion_top {
+			// Deleting a letter from a common valid word is never automatic.
+			return false;
+		}
+		let is_known = self.is_known(lower);
+		// Accent-only variants of a word that is already valid cannot normally
+		// be separated by a word prior: the more frequent unaccented form wins.
+		// Inside a question or exclamation the `?`/`?` row is a strong signal for
+		// interrogative forms (`que`/`qu?`, `como`/`c?mo`); otherwise only a rare
+		// typed word may take the accent rescue.
+		if is_known && accent_only(&chosen.candidate, lower) {
+			let candidate_rate = chosen.cost / chosen.span.max(1) as f32;
+			let question_support = (
+				adds_accent(&chosen.candidate, lower)
+				&& context.question
+				&& !self.near_contraction_key(lower)
+				&& chosen.candidate_listed
+				&& (
+					chosen.context_log - chosen.typed_context_log
+					>= tuning().accent_question_margin
+				)
+				&& chosen.tier < 3
+				&& candidate_rate <= tuning().max_apply_rate
+				&& chosen.max_step <= tuning().max_apply_step
+			);
+			let typed_score = keep.typed_log_freq * AGGRESSIVE_WEIGHT;
+			let rescue_support = (
+				adds_accent(&chosen.candidate, lower)
+				&& typed_score < ACCENT_RARE_SCORE
+				&& keep_probability < thresholds.accent_keep_max
+				&& !chosen.typed_listed
+				&& !self.near_contraction_key(lower)
+				&& chosen.tier < 3
+				&& candidate_rate <= tuning().max_apply_rate
+				&& chosen.max_step <= tuning().max_apply_step
+			);
+			if !(question_support || rescue_support) {
+				return false;
+			}
+		}
+		// Never apply the bare form of a contraction that is also on offer:
+		// `were` must not replace `ewve` when `we're` is the contraction.
+		let chosen_bare = chosen.candidate.to_lowercase();
+		let contraction_form = list.iter().any(|candidate| {
+			candidate.text.contains('\'')
+			&& candidate.text.replace('\'', "").eq_ignore_ascii_case(&chosen_bare)
+		});
+		if contraction_form {
+			return false;
+		}
+		let contraction_surfaces = self.contraction_surfaces();
+		let chosen_is_contraction = contraction_surfaces.contains(&chosen_bare);
+		if is_known && !chosen_is_contraction && self.near_contraction_key(lower) {
+			// A valid word one key away from a contraction stays as typed when the
+			// chosen candidate is not that contraction.
+			return false;
+		}
+		let contractions: Vec<&Candidate> = list
+		. iter()
+		. filter(|candidate| {
+			candidate.tier < 3
+			&& contraction_surfaces.contains(&candidate.text.to_lowercase())
+		})
+		. collect();
+		let close = contractions.iter().any(|candidate| {
+			candidate.text != chosen.candidate
+			&& chosen.score - candidate.score < CONTRACTION_APPLY_MARGIN
+		});
+		if !chosen_is_contraction {
+			if !contractions.is_empty() && !insertion_top {
+				// Any contraction on offer makes a bare-word replacement unsafe.
+				return false;
+			}
+			if insertion_top && close {
+				return false;
+			}
+		} else if close {
+			return false;
+		}
+		if (
+			is_known
+			&& !accent_only(&chosen.candidate, lower)
+			&& !insertion_top
+			&& !deletion_top
+		) {
+			// A valid typed word is only replaced by a strongly supported
+			// continuation: the candidate is listed, the typed word is not, and
+			// the context ratio clears the promotion margin.
+			let supported = (
+				chosen.candidate_listed
+				&& !chosen.typed_listed
+				&& (
+					chosen.context_log - chosen.typed_context_log
+					>= tuning().context_auto_promote_margin
+				)
+			);
+			if !supported {
+				return false;
+			}
+		}
+		true
+	}
+
 	/// Apply the two-stage calibration model to the finished candidate list.
 	/// Returns `None` when the model cannot decide, otherwise `Some(apply)`.
 	/// For the supported Latin languages the calibrated keep model is the
 	/// primary decision: it may suppress a production apply and it may rescue a
 	/// correction the heuristic withheld. The candidate ranker picks the rescued
-	/// candidate; production applies keep their established top candidate.
+	/// candidate and may rerank an uncertain production apply when it strongly
+	/// prefers another eligible candidate.
 	fn calibration_apply(
 		&self,
 		lower: &str,
@@ -3839,6 +4005,34 @@ impl Corrector {
 			longer_best_probability,
 			shorter_best_probability,
 		];
+		let accent_top = (
+			top.is_some_and(|row| {
+				row.typed_known && adds_accent(&row.candidate, lower)
+			})
+		);
+		let insertion_top = (
+			top.is_some_and(|row| {
+				row.typed_known
+				&& row.tier == 2
+				&& row.candidate_len == row.typed_len + 1
+				&& (row.cost - INSERTION_COST).abs() <= 0.01
+				&& row.typed_log_freq * AGGRESSIVE_WEIGHT < tuning().common_word_score
+			})
+		);
+		let deletion_candidate = (
+			top.is_some_and(|row| {
+				row.typed_known
+				&& row.tier == 2
+				&& row.candidate_len + 1 == row.typed_len
+				&& (row.cost - INSERTION_COST).abs() <= 0.01
+			})
+		);
+		let deletion_top = (
+			deletion_candidate
+			&& top.is_some_and(|row| {
+				row.typed_log_freq * AGGRESSIVE_WEIGHT < DELETION_RARE_SCORE
+			})
+		);
 		if decision.apply {
 			// A question/exclamation accent added by the heuristic is a
 			// deliberate grammatical correction; require stronger keep evidence
@@ -3883,38 +4077,53 @@ impl Corrector {
 			if known_suppress || ranker_suppress || classifier_suppress {
 				return Some(false);
 			}
-			// A production apply already passed the heuristic guards; keep its
-			// top candidate unless the calibrated model suppressed it.
+			// A production apply already passed the heuristic guards. Rerank
+			// uncertain applies when the candidate ranker strongly prefers a
+			// different eligible candidate; otherwise keep the established top.
+			let best = (
+				probabilities
+				. iter()
+				. enumerate()
+				. max_by(|left, right| left.1.total_cmp(right.1))
+				. map(|(index, _)| index)
+				. unwrap_or(0)
+			);
+			let margin = rerank_margin();
+			if best != 0
+				&& top_probability < rerank_top_prob_max()
+				&& probabilities[best] >= candidate_threshold_for(language)
+				&& probabilities[best] > top_probability
+				&& probabilities[best] - top_probability >= margin
+			{
+				let chosen = candidates[best];
+				if self.chosen_candidate_allowed(
+					lower,
+					context,
+					list,
+					chosen,
+					keep,
+					keep_probability,
+					accent_top,
+					insertion_top,
+					deletion_candidate,
+					deletion_top,
+					thresholds,
+					true,
+				) {
+					if let Some(index) = (
+						list
+						. iter()
+						. position(|candidate| {
+							candidate.text.eq_ignore_ascii_case(&chosen.candidate)
+						})
+					) {
+						let candidate = list.remove(index);
+						list.insert(0, candidate);
+					}
+				}
+			}
 			return Some(true);
 		}
-		let accent_top = (
-			top.is_some_and(|row| {
-				row.typed_known && adds_accent(&row.candidate, lower)
-			})
-		);
-		let insertion_top = (
-			top.is_some_and(|row| {
-				row.typed_known
-				&& row.tier == 2
-				&& row.candidate_len == row.typed_len + 1
-				&& (row.cost - INSERTION_COST).abs() <= 0.01
-				&& row.typed_log_freq * AGGRESSIVE_WEIGHT < tuning().common_word_score
-			})
-		);
-		let deletion_candidate = (
-			top.is_some_and(|row| {
-				row.typed_known
-				&& row.tier == 2
-				&& row.candidate_len + 1 == row.typed_len
-				&& (row.cost - INSERTION_COST).abs() <= 0.01
-			})
-		);
-		let deletion_top = (
-			deletion_candidate
-			&& top.is_some_and(|row| {
-				row.typed_log_freq * AGGRESSIVE_WEIGHT < DELETION_RARE_SCORE
-			})
-		);
 		let keep_limit = if accent_top {
 			thresholds.accent_keep_max
 		} else if insertion_top {
@@ -3939,117 +4148,21 @@ impl Corrector {
 			return Some(false);
 		}
 		let chosen = candidates[best];
-		if chosen.tier >= 3 || chosen.personal || chosen.generated || chosen.context_only {
-			// Last-resort, personal, generated and context-only candidates are
-			// suggestions, never automatic replacements.
-			return Some(false);
-		}
-		if (accent_top || insertion_top || deletion_candidate) && best != 0 {
-			// The accent/insertion/deletion rescue thresholds only apply to the
-			// production top candidate.
-			return Some(false);
-		}
-		if deletion_candidate && !deletion_top {
-			// Deleting a letter from a common valid word is never automatic.
-			return Some(false);
-		}
-		let is_known = self.is_known(lower);
-		// Accent-only variants of a word that is already valid cannot normally
-		// be separated by a word prior: the more frequent unaccented form wins.
-		// Inside a question or exclamation the `?`/`?` row is a strong signal for
-		// interrogative forms (`que`/`qu?`, `como`/`c?mo`); otherwise only a rare
-		// typed word may take the accent rescue.
-		if is_known && accent_only(&chosen.candidate, lower) {
-			let candidate_rate = chosen.cost / chosen.span.max(1) as f32;
-			let question_support = (
-				adds_accent(&chosen.candidate, lower)
-				&& context.question
-				&& !self.near_contraction_key(lower)
-				&& chosen.candidate_listed
-				&& (
-					chosen.context_log - chosen.typed_context_log
-					>= tuning().accent_question_margin
-				)
-				&& chosen.tier < 3
-				&& candidate_rate <= tuning().max_apply_rate
-				&& chosen.max_step <= tuning().max_apply_step
-			);
-			let typed_score = keep.typed_log_freq * AGGRESSIVE_WEIGHT;
-			let rescue_support = (
-				adds_accent(&chosen.candidate, lower)
-				&& typed_score < ACCENT_RARE_SCORE
-				&& keep_probability < thresholds.accent_keep_max
-				&& !chosen.typed_listed
-				&& !self.near_contraction_key(lower)
-				&& chosen.tier < 3
-				&& candidate_rate <= tuning().max_apply_rate
-				&& chosen.max_step <= tuning().max_apply_step
-			);
-			if !(question_support || rescue_support) {
-				return Some(false);
-			}
-		}
-		// Never apply the bare form of a contraction that is also on offer:
-		// `were` must not replace `ewve` when `we're` is the contraction.
-		let chosen_bare = chosen.candidate.to_lowercase();
-		let contraction_form = list.iter().any(|candidate| {
-			candidate.text.contains('\'')
-			&& candidate.text.replace('\'', "").eq_ignore_ascii_case(&chosen_bare)
-		});
-		if contraction_form {
-			return Some(false);
-		}
-		let contraction_surfaces = self.contraction_surfaces();
-		let chosen_is_contraction = contraction_surfaces.contains(&chosen_bare);
-		if is_known && !chosen_is_contraction && self.near_contraction_key(lower) {
-			// A valid word one key away from a contraction stays as typed when the
-			// chosen candidate is not that contraction.
-			return Some(false);
-		}
-		let contractions: Vec<&Candidate> = (
-			list
-			. iter()
-			. filter(|candidate| {
-				candidate.tier < 3
-				&& contraction_surfaces.contains(&candidate.text.to_lowercase())
-			})
-			. collect()
-		);
-		let close = contractions.iter().any(|candidate| {
-			candidate.text != chosen.candidate
-			&& chosen.score - candidate.score < CONTRACTION_APPLY_MARGIN
-		});
-		if !chosen_is_contraction {
-			if !contractions.is_empty() && !insertion_top {
-				// Any contraction on offer makes a bare-word replacement unsafe.
-				return Some(false);
-			}
-			if insertion_top && close {
-				return Some(false);
-			}
-		} else if close {
-			return Some(false);
-		}
-		if (
-			is_known
-			&& !accent_only(&chosen.candidate, lower)
-			&& !insertion_top
-			&& !deletion_top
+		if !self.chosen_candidate_allowed(
+			lower,
+			context,
+			list,
+			chosen,
+			keep,
+			keep_probability,
+			accent_top,
+			insertion_top,
+			deletion_candidate,
+			deletion_top,
+			thresholds,
+			best != 0,
 		) {
-			// A valid typed word is only replaced by a strongly supported
-			// continuation: the candidate is listed, the typed word is not, and
-			// the context ratio clears the promotion margin.
-			let supported = (
-				chosen.candidate_listed
-				&& !chosen.typed_listed
-				&& (
-					chosen.context_log - chosen.typed_context_log
-					>= tuning().context_auto_promote_margin
-				)
-			);
-			if !supported {
-				return Some(false);
-			}
+			return Some(false);
 		}
 		if best != 0 {
 			let Some(index) = (
