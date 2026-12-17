@@ -35,8 +35,9 @@ Baseline of what mainstream Android keyboards offer, and where Type1 stands.
 - [x] Shift and backspace occupy the suggestion strip's ends (shift is hidden on the symbols page); the bottom row is page, comma, space, period, enter
 - [x] Profiles page: create, edit, delete and select profiles from a layout
       dropdown and language toggles
-- [x] Long-press comma opens the emoji picker (recents, categories, scrollable
-      grid); with 2+ profiles the popup also cycles to the next profile
+- [x] Long-press comma opens the emoji keyboard (integrated mode with
+      ABC/*123 exits, category tabs, 5 portrait / 3 landscape rows and recents);
+      with 2+ profiles the popup also cycles to the next profile
 - [x] Spacebar shows the active language codes (`FR`, `FR-EN`, ...)
 - [ ] Remember last page per app
 - [ ] IME picker key (globe)
@@ -144,8 +145,9 @@ Baseline of what mainstream Android keyboards offer, and where Type1 stands.
 - [ ] Swipe-up utilities panel
 
 ## 6. Emoji & rich content
-- [~] Emoji panel with recents and a category strip, opened by a long press on
-      the comma; skin tones are pending
+- [~] Emoji keyboard mode with recents, a scrollable category strip and 5
+      portrait / 3 landscape emoji rows, entered by a long press on the comma;
+      skin tones are pending
 - [ ] Kaomoji
 - [ ] GIF / sticker insertion
 - [ ] Extended symbol pages

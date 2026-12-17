@@ -108,8 +108,9 @@
 	<string name="emoji_flags">Banderas</string>
 	<string name="emoji_text">Texto</string>
 	<string name="emoji_empty_recent">No hay emojis recientes.</string>
-	<string name="emoji_panel">Selector de emoji</string>
-	<string name="emoji_dismiss">Cerrar el selector de emoji</string>
+	<string name="emoji_exit_label">ABC</string>
+	<string name="emoji_page_label">*123</string>
+	<string name="emoji_exit">Salir del modo emoji</string>
 	<plurals name="more_suggestions">
 		<item quantity="one">%1$d sugerencia más</item>
 		<item quantity="other">%1$d sugerencias más</item>

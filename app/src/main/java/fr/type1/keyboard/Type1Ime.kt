@@ -42,6 +42,7 @@ class Type1Ime : InputMethodService(), KeyboardView.Listener {
 	private var keyboardView: KeyboardView? = null
 	private var currentPackage: String? = null
 	private var expanded = false
+	private var emojiMode = false
 	private var selectAnchor = -1
 	private var selectWidth = 0
 	private var lastActionAt = 0L
@@ -174,6 +175,7 @@ class Type1Ime : InputMethodService(), KeyboardView.Listener {
 		refreshPersonalDictionary()
 		updateProfileAvailability()
 		view.refresh()
+		if (emojiMode) view.restoreEmojiMode()
 		return view
 	}
 
@@ -203,6 +205,7 @@ class Type1Ime : InputMethodService(), KeyboardView.Listener {
 		super.onConfigurationChanged(newConfig)
 		applyTheme()
 		keyboardView?.refresh()
+		keyboardView?.onKeyboardConfigurationChanged()
 		// Rotation can move the navigation bar; relearn its inset.
 		applyNavigationInset()
 		recheckNavigationInset()
@@ -309,6 +312,10 @@ class Type1Ime : InputMethodService(), KeyboardView.Listener {
 		keyboardView?.post { syncContextFromEditor() }
 	}
 
+	override fun onEmojiModeChanged(active: Boolean) {
+		emojiMode = active
+	}
+
 	override fun onOpenSettings() {
 		requestHideSelf(0)
 		val intent = (
@@ -340,10 +347,11 @@ class Type1Ime : InputMethodService(), KeyboardView.Listener {
 	}
 
 	override fun onWindowHidden() {
-		keyboardView?.dismissEmojiPicker()
+		keyboardView?.resetEmojiMode()
 		keyboardView?.dismissSuggestionPopup()
 		keyboardView?.dismissDictionaryPopup()
 		keyboardView?.dismissDragPreview()
+		emojiMode = false
 		super.onWindowHidden()
 	}
 
@@ -353,7 +361,6 @@ class Type1Ime : InputMethodService(), KeyboardView.Listener {
 		clearSelectionTracking()
 		selectAnchor = -1
 		selectWidth = 0
-		keyboardView?.dismissEmojiPicker()
 		keyboardView?.dismissSuggestionPopup()
 		keyboardView?.dismissDragPreview()
 		keyboardView?.refresh()

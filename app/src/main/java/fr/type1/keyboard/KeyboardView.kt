@@ -5,6 +5,7 @@ import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -33,6 +34,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeProvider
 import android.view.animation.AccelerateDecelerateInterpolator
 import android.view.animation.DecelerateInterpolator
+import android.widget.FrameLayout
 import android.widget.PopupWindow
 import fr.type1.keyboard.core.KeyboardController
 import fr.type1.keyboard.model.KeyAction
@@ -59,12 +61,14 @@ class KeyboardView(
 	context: Context,
 	private val controller: KeyboardController,
 	attrs: AttributeSet? = null,
-) : View(context, attrs) {
+) : FrameLayout(context, attrs) {
 
 	interface Listener {
 		fun onActions(actions: List<KeyAction>)
 		fun onCycleProfile()
 		fun onEmoji(emoji: String)
+		/** The integrated emoji keyboard mode was entered or left. */
+		fun onEmojiModeChanged(active: Boolean)
 		fun onOpenSettings()
 		/** Grapheme-cluster room left and right of the caret for a spacebar drag. */
 		fun onSpaceDragStart(): Pair<Int, Int>
@@ -102,6 +106,10 @@ class KeyboardView(
 	private val bandGap = dp(3f)
 	private val padding = dp(3f)
 	private val corner = dp(8f)
+	private val emojiRows: Int
+		get() = if (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) 3 else 5
+	private val emojiBandHeight: Float
+		get() = emojiPanel.gridHeight(emojiRows)
 	private val toggleTrackWidth = dp(34f)
 	private val toggleTrackHeight = dp(20f)
 	private val toggleThumbInset = dp(2f)
@@ -138,11 +146,11 @@ class KeyboardView(
 
 	private val suggestionTop get() = padding
 	private val letterTop get() = padding + suggestionHeight + bandGap
-	private val letterBandHeight: Float get() = if (expanded) (
-		expandedBandHeight
-	) else (
-		letterHeight
-	)
+	private val letterBandHeight: Float get() = when {
+		emojiActive -> emojiBandHeight
+		expanded -> expandedBandHeight
+		else -> letterHeight
+	}
 	private val expandedBandHeight: Float get() = (
 		expandedLetterHeight * 3f + bandGap * 2f
 	)
@@ -160,6 +168,15 @@ class KeyboardView(
 		+ suggestionHeight
 		+ bandGap
 		+ expandedBandHeight
+		+ bandGap
+		+ utilityHeight
+		+ padding
+	)
+	private val emojiContentHeight: Float get() = (
+		padding
+		+ suggestionHeight
+		+ bandGap
+		+ emojiBandHeight
 		+ bandGap
 		+ utilityHeight
 		+ padding
@@ -210,7 +227,11 @@ class KeyboardView(
 	private var downBackspace = false
 	private var longPressFired = false
 	private var profileCount = 0
-	private var emojiPicker: EmojiPickerPopup? = null
+	private val emojiPanel: EmojiKeyboardPanel
+	private var emojiActive = false
+	private var emojiSavedExpanded = false
+	private var emojiModeAnimating = false
+	private var emojiTransitionAnimator: ValueAnimator? = null
 	private var suggestionPopup: SuggestionPopup? = null
 	private var spaceCursorEnabled = true
 	private var spaceDragging = false
@@ -366,20 +387,34 @@ class KeyboardView(
 
 	init {
 		setBackgroundColor(palette.keyboardBackground)
+		setWillNotDraw(false)
+		emojiPanel = EmojiKeyboardPanel(
+			context = context,
+			initialPalette = palette,
+			recentEmojis = { Prefs.recentEmojis(context) },
+			onPick = { emoji ->
+				listener?.onEmoji(emoji)
+				playClick()
+				performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+			},
+		)
+		addView(emojiPanel.stripView)
+		addView(emojiPanel.gridView)
+		emojiPanel.setVisible(false)
 	}
 
 	/** Apply a new palette to the keyboard and its open popups. */
 	fun applyPalette(next: ThemePalette) {
 		if (next == palette) return
-		if (dragActive || dragTransitioning) abortDragPreview()
+		if (dragActive || dragTransitioning || emojiModeAnimating) abortDragPreview()
 		palette = next
 		backgroundPaint.color = next.keyboardBackground
 		colors = colorsFor(next)
 		setBackgroundColor(next.keyboardBackground)
 		dismissAltPopup()
 		dismissSuggestionPopup()
-		dismissEmojiPicker()
 		dismissDictionaryPopup()
+		emojiPanel.applyPalette(next)
 		invalidate()
 	}
 
@@ -455,25 +490,66 @@ class KeyboardView(
 	}
 
 	private fun openEmojiPicker() {
-		emojiPicker?.dismiss()
-		val picker = EmojiPickerPopup(
-			context,
-			palette,
-			recentEmojis = { Prefs.recentEmojis(context) },
-			onPick = { emoji ->
-				listener?.onEmoji(emoji)
-				playClick()
-				performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-			},
-			onDismissed = { if (emojiPicker === it) emojiPicker = null },
-		)
-		if (picker.show(this)) emojiPicker = picker
+		enterEmojiMode()
 	}
 
-	/** Hide the emoji panel. */
-	fun dismissEmojiPicker() {
-		emojiPicker?.dismiss()
-		emojiPicker = null
+	/** Enter the integrated emoji keyboard with a fake-resize hand-over. */
+	private fun enterEmojiMode() {
+		if (emojiActive) return
+		if (emojiModeAnimating || dragTransitioning || dragActive) return
+		beginEmojiTransition(enter = true, targetPage = null)
+	}
+
+	/** Leave emoji mode and land on the Letters or Symbols page. */
+	private fun exitEmojiMode(page: String) {
+		if (!emojiActive) return
+		if (emojiModeAnimating || dragTransitioning || dragActive) return
+		beginEmojiTransition(enter = false, targetPage = page)
+	}
+
+	/**
+	 * Restore emoji mode after the IME view is rebuilt (for example while
+	 * rotating); the real layout snaps straight to the new geometry.
+	 */
+	fun restoreEmojiMode() {
+		if (emojiActive) return
+		cancelDragPreview()
+		emojiSavedExpanded = expanded
+		emojiActive = true
+		emojiPanel.resetToRecent()
+		emojiPanel.setVisible(true)
+		letterAlpha = 1f
+		model?.let { layoutBands(it) }
+		requestLayout()
+		invalidate()
+	}
+
+	/** Reset emoji mode when the keyboard hides or input finishes. */
+	fun resetEmojiMode() {
+		val wasActive = emojiActive
+		cancelDragPreview()
+		emojiModeAnimating = false
+		emojiActive = false
+		emojiPanel.setVisible(false)
+		setPreviewTransparent(false)
+		letterAlpha = 1f
+		model?.let { layoutBands(it) }
+		requestLayout()
+		invalidate()
+		if (wasActive) {
+			listener?.onEmojiModeChanged(false)
+			sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
+		}
+	}
+
+	/** Rotate or resize while emoji mode is active: rebuild at the new row count. */
+	fun onKeyboardConfigurationChanged() {
+		if (dragActive || dragTransitioning || emojiModeAnimating) abortDragPreview()
+		if (!emojiActive) return
+		emojiPanel.setVisible(true)
+		model?.let { layoutBands(it) }
+		requestLayout()
+		invalidate()
 	}
 
 	/** Show the suggestions that did not fit in the strip. */
@@ -540,6 +616,15 @@ class KeyboardView(
 	 * overlay animation; programmatic changes (startup, TalkBack) snap.
 	 */
 	fun setExpanded(expanded: Boolean) {
+		if (emojiActive) {
+			// Keep the chosen compact/expanded layout for when emoji mode exits.
+			emojiSavedExpanded = expanded
+			this.expanded = expanded
+			model?.let { layoutBands(it) }
+			invalidate()
+			return
+		}
+		if (emojiModeAnimating) abortDragPreview()
 		cancelDragPreview()
 		val changed = this.expanded != expanded
 		this.expanded = expanded
@@ -629,6 +714,136 @@ class KeyboardView(
 			PREVIEW_TRANSPARENT_DELAY_MS,
 		)
 		animateLetterAlpha(0f, DRAG_LETTER_FADE_MS)
+	}
+
+	/** Animate the preview to the emoji band (or back) before resizing for real. */
+	private fun beginEmojiTransition(enter: Boolean, targetPage: String?) {
+		if (width <= 0 || height <= 0) {
+			commitEmojiTransition(enter, targetPage)
+			return
+		}
+		dismissAltPopup()
+		dismissSuggestionPopup()
+		dismissDictionaryPopup()
+		val startBand = letterBandHeight
+		val targetBand = if (enter) {
+			emojiBandHeight
+		} else if (emojiSavedExpanded) {
+			expandedBandHeight
+		} else {
+			letterHeight
+		}
+		val overlay = createDragOverlay()
+		if (overlay == null || abs(startBand - targetBand) < 0.5f) {
+			commitEmojiTransition(enter, targetPage)
+			return
+		}
+
+		emojiModeAnimating = true
+		dragStartBandHeight = startBand
+		dragBandHeight = startBand
+		dragOverlay = overlay
+		overlay.view.ghostBandHeight = startBand
+		emojiPanel.setVisible(false)
+
+		val location = IntArray(2)
+		getLocationOnScreen(location)
+		val inset = effectiveBottomInset()
+		if (!showDragOverlay(overlay, location, inset)) {
+			dismissDragOverlay()
+			emojiModeAnimating = false
+			if (!enter) emojiPanel.setVisible(true)
+			commitEmojiTransition(enter, targetPage)
+			return
+		}
+		handler.postDelayed(
+			{ if (dragOverlay === overlay) setPreviewTransparent(true) },
+			PREVIEW_TRANSPARENT_DELAY_MS,
+		)
+		animateLetterAlpha(0f, DRAG_LETTER_FADE_MS)
+
+		emojiTransitionAnimator?.let {
+			it.removeAllListeners()
+			it.cancel()
+		}
+		val animation = ValueAnimator.ofFloat(startBand, targetBand).apply {
+			duration = EMOJI_TRANSITION_MS
+			interpolator = AccelerateDecelerateInterpolator()
+			addUpdateListener { value ->
+				dragBandHeight = value.animatedValue as Float
+				overlay.view.ghostBandHeight = dragBandHeight
+			}
+			addListener(object : AnimatorListenerAdapter() {
+				override fun onAnimationEnd(animation: Animator) {
+					if (emojiTransitionAnimator !== animation) return
+					emojiTransitionAnimator = null
+					dragBandHeight = targetBand
+					overlay.view.ghostBandHeight = targetBand
+					commitEmojiTransition(enter, targetPage)
+				}
+			})
+		}
+		emojiTransitionAnimator = animation
+		animation.start()
+	}
+
+	/** Commit the real emoji mode change and resize the IME window underneath. */
+	private fun commitEmojiTransition(enter: Boolean, targetPage: String?) {
+		emojiModeAnimating = false
+		emojiTransitionAnimator = null
+		val overlay = dragOverlay
+		if (enter) {
+			emojiSavedExpanded = expanded
+			emojiActive = true
+			emojiPanel.resetToRecent()
+		} else {
+			emojiActive = false
+			expanded = emojiSavedExpanded
+			if (targetPage != null && model?.page != targetPage) {
+				controller.press("page")
+				model = controller.render()
+			}
+		}
+		model?.let { layoutBands(it) }
+		listener?.onEmojiModeChanged(emojiActive)
+		sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
+
+		val resized = (totalHeight.toInt() + 1) != height
+		emojiPanel.setVisible(false)
+		letterAnimator?.let {
+			it.removeAllListeners()
+			it.cancel()
+		}
+		letterAnimator = null
+		if (resized) {
+			letterAlpha = 0f
+			dismissDragOverlay(immediate = true)
+			dragBandHeight = 0f
+			dragStartBandHeight = 0f
+			hideChromeUntilResize = true
+			pendingRevealAfterLayout = true
+			dragTransitioning = true
+			requestLayout()
+			invalidate()
+			handler.postDelayed({
+				if (pendingRevealAfterLayout) {
+					pendingRevealAfterLayout = false
+					revealAfterResize()
+				}
+			}, REVEAL_FALLBACK_MS)
+		} else if (overlay != null) {
+			// The real keyboard becomes the new mode under the preview, then cuts.
+			emojiPanel.setVisible(emojiActive)
+			dragTransitioning = true
+			requestLayout()
+			hideDragOverlay()
+		} else {
+			setPreviewTransparent(false)
+			letterAlpha = 1f
+			emojiPanel.setVisible(emojiActive)
+			requestLayout()
+			invalidate()
+		}
 	}
 
 	private fun updateOverlayDrag(y: Float) {
@@ -783,6 +998,7 @@ class KeyboardView(
 		dragTransitioning = false
 		dragBandHeight = 0f
 		dragStartBandHeight = 0f
+		emojiPanel.setVisible(emojiActive)
 		invalidate()
 	}
 
@@ -802,6 +1018,7 @@ class KeyboardView(
 		dragBandHeight = 0f
 		dragStartBandHeight = 0f
 		letterAlpha = 1f
+		emojiPanel.setVisible(emojiActive)
 		invalidate()
 	}
 
@@ -891,6 +1108,12 @@ class KeyboardView(
 	}
 
 	private fun cancelDragPreview() {
+		emojiTransitionAnimator?.let {
+			it.removeAllListeners()
+			it.cancel()
+		}
+		emojiTransitionAnimator = null
+		emojiModeAnimating = false
 		dragSettleAnimator?.let {
 			it.removeAllListeners()
 			it.cancel()
@@ -913,7 +1136,7 @@ class KeyboardView(
 
 	/** Restore the committed real mode after an interrupted preview. */
 	private fun abortDragPreview() {
-		if (!dragActive && !dragTransitioning) return
+		if (!dragActive && !dragTransitioning && !emojiModeAnimating && dragOverlay == null) return
 		cancelDragPreview()
 		ownerRestoreRealMode()
 	}
@@ -925,6 +1148,7 @@ class KeyboardView(
 			it.cancel()
 		}
 		letterAnimator = null
+		emojiPanel.setVisible(emojiActive)
 		model?.let { layoutBands(it) }
 		requestLayout()
 		invalidate()
@@ -946,7 +1170,7 @@ class KeyboardView(
 		)
 		val params = WindowManager.LayoutParams(
 			width,
-			(expandedContentHeight + dp(OVERSCROLL_UP_DP)).toInt(),
+			(maxOf(expandedContentHeight, emojiContentHeight) + dp(OVERSCROLL_UP_DP)).toInt(),
 			WindowManager.LayoutParams.TYPE_INPUT_METHOD_DIALOG,
 			WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
 			or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
@@ -1011,7 +1235,7 @@ class KeyboardView(
 
 	/** Hide and cancel a transient drag preview, e.g. when the IME is hidden. */
 	fun dismissDragPreview() {
-		if (!dragActive && !dragTransitioning && dragOverlay == null) return
+		if (!dragActive && !dragTransitioning && !emojiModeAnimating && dragOverlay == null) return
 		cancelDragPreview()
 		ownerRestoreRealMode()
 	}
@@ -1032,7 +1256,47 @@ class KeyboardView(
 	}
 
 	override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-		setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec), totalHeight.toInt() + 1)
+		val measuredWidth = MeasureSpec.getSize(widthMeasureSpec)
+		setMeasuredDimension(measuredWidth, totalHeight.toInt() + 1)
+		if (!emojiActive) return
+		val stripLeftPx = (padding + suggestionHeight + dp(2f)).toInt()
+		val stripRightPx = (measuredWidth - padding - suggestionHeight - dp(4f)).toInt()
+		val stripWidthPx = (stripRightPx - stripLeftPx).coerceAtLeast(1)
+		val stripHeightPx = suggestionHeight.toInt().coerceAtLeast(1)
+		emojiPanel.updateStripSize(stripWidthPx, stripHeightPx)
+		emojiPanel.setColumns(
+			((measuredWidth - padding * 2f) / dp(38f)).toInt().coerceIn(7, 9),
+		)
+		val gridWidthPx = (measuredWidth - padding * 2f).toInt().coerceAtLeast(1)
+		val gridHeightPx = emojiBandHeight.toInt().coerceAtLeast(1)
+		emojiPanel.stripView.measure(
+			MeasureSpec.makeMeasureSpec(stripWidthPx, MeasureSpec.EXACTLY),
+			MeasureSpec.makeMeasureSpec(stripHeightPx, MeasureSpec.EXACTLY),
+		)
+		emojiPanel.gridView.measure(
+			MeasureSpec.makeMeasureSpec(gridWidthPx, MeasureSpec.EXACTLY),
+			MeasureSpec.makeMeasureSpec(gridHeightPx, MeasureSpec.EXACTLY),
+		)
+	}
+
+	override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+		if (!emojiActive) return
+		val stripLeftPx = (padding + suggestionHeight + dp(2f)).toInt()
+		val stripTopPx = suggestionTop.toInt()
+		emojiPanel.stripView.layout(
+			stripLeftPx,
+			stripTopPx,
+			stripLeftPx + emojiPanel.stripView.measuredWidth,
+			stripTopPx + emojiPanel.stripView.measuredHeight,
+		)
+		val gridLeftPx = padding.toInt()
+		val gridTopPx = letterTop.toInt()
+		emojiPanel.gridView.layout(
+			gridLeftPx,
+			gridTopPx,
+			gridLeftPx + emojiPanel.gridView.measuredWidth,
+			gridTopPx + emojiPanel.gridView.measuredHeight,
+		)
 	}
 
 	override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -1043,7 +1307,7 @@ class KeyboardView(
 			// A new width means the navigation bar may have moved; let the
 			// inset be learned again.
 			bottomInset = 0f
-			if (dragActive || dragTransitioning) abortDragPreview()
+			if (dragActive || dragTransitioning || emojiModeAnimating) abortDragPreview()
 		}
 		model?.let { layoutBands(it) }
 		if (pendingRevealAfterLayout) {
@@ -1066,24 +1330,30 @@ class KeyboardView(
 		)
 
 		suggestionRects.clear()
-		val literal = row.stripIsLiteral
-		val gripWidth = dp(GRIP_WIDTH_DP)
-		val gripLeft = if (literal) padding else stripLeft.right + dp(2f)
-		gripRect.set(
-			gripLeft,
-			suggestionTop,
-			gripLeft + gripWidth,
-			suggestionTop + suggestionHeight,
-		)
-		suggestionsLeft = gripRect.right + dp(4f)
-		suggestionsRight = stripRight.left - dp(4f)
-		val items = row.stripItems
-		if (items.isNotEmpty() && suggestionsRight > suggestionsLeft) {
-			val each = (suggestionsRight - suggestionsLeft) / items.size
-			var x = suggestionsLeft
-			for (i in items.indices) {
-				suggestionRects += RectF(x, suggestionTop, x + each, suggestionTop + suggestionHeight)
-				x += each
+		if (emojiActive) {
+			gripRect.setEmpty()
+			suggestionsLeft = stripLeft.right + dp(2f)
+			suggestionsRight = stripRight.left - dp(4f)
+		} else {
+			val literal = row.stripIsLiteral
+			val gripWidth = dp(GRIP_WIDTH_DP)
+			val gripLeft = if (literal) padding else stripLeft.right + dp(2f)
+			gripRect.set(
+				gripLeft,
+				suggestionTop,
+				gripLeft + gripWidth,
+				suggestionTop + suggestionHeight,
+			)
+			suggestionsLeft = gripRect.right + dp(4f)
+			suggestionsRight = stripRight.left - dp(4f)
+			val items = row.stripItems
+			if (items.isNotEmpty() && suggestionsRight > suggestionsLeft) {
+				val each = (suggestionsRight - suggestionsLeft) / items.size
+				var x = suggestionsLeft
+				for (i in items.indices) {
+					suggestionRects += RectF(x, suggestionTop, x + each, suggestionTop + suggestionHeight)
+					x += each
+				}
 			}
 		}
 
@@ -1182,7 +1452,7 @@ class KeyboardView(
 		autocorrectToggleRect.setEmpty()
 		autocorrectTrackRect.setEmpty()
 		autocorrectCaptionBaseline = 0f
-		if (!expanded || row.page != "letters" || row.letters.isEmpty()) return
+		if (emojiActive || !expanded || row.page != "letters" || row.letters.isEmpty()) return
 		var bottomLeft = Float.MAX_VALUE
 		var bottomRect: RectF? = null
 		for (index in row.letters.indices) {
@@ -1242,14 +1512,16 @@ class KeyboardView(
 	}
 
 	private fun isAutocorrectToggleShown(): Boolean {
-		return expanded &&
+		return !emojiActive &&
+			expanded &&
 			model?.page == "letters" &&
 			!autocorrectTrackRect.isEmpty() &&
 			letterAlpha > 0.01f
 	}
 
 	private fun isAutocorrectToggleTappable(): Boolean {
-		return expanded &&
+		return !emojiActive &&
+			expanded &&
 			model?.page == "letters" &&
 			!autocorrectToggleRect.isEmpty() &&
 			letterAlpha > 0.5f &&
@@ -1261,7 +1533,7 @@ class KeyboardView(
 	private fun layoutAddWordButton(row: RowModel) {
 		addWordRect.setEmpty()
 		addWordButtonRect.setEmpty()
-		if (!expanded || row.page != "letters" || row.letters.isEmpty()) return
+		if (emojiActive || !expanded || row.page != "letters" || row.letters.isEmpty()) return
 		var bottomRight = Float.MIN_VALUE
 		for (index in row.letters.indices) {
 			if (row.letters[index].row != 2) continue
@@ -1305,7 +1577,8 @@ class KeyboardView(
 	}
 
 	private fun isAddWordShown(): Boolean {
-		return expanded &&
+		return !emojiActive &&
+			expanded &&
 			model?.page == "letters" &&
 			!addWordButtonRect.isEmpty() &&
 			letterAlpha > 0.01f
@@ -1381,10 +1654,14 @@ class KeyboardView(
 		// second bar either.
 		if (dragOverlay == null && !hideChromeUntilResize) drawSuggestionBand(canvas, row)
 		drawUtilities(canvas, row)
-		drawLetters(canvas, row)
+		if (!emojiActive) drawLetters(canvas, row)
 	}
 
 	private fun drawSuggestionBand(canvas: Canvas, row: RowModel) {
+		if (emojiActive) {
+			drawEmojiStrip(canvas, row)
+			return
+		}
 		keyPaint.color = colors.strip
 		canvas.drawRoundRect(
 			padding,
@@ -1431,6 +1708,36 @@ class KeyboardView(
 			)
 			canvas.drawText(items[i], rect.centerX(), baseline(rect), labelPaint)
 		}
+	}
+
+	/**
+	 * Emoji mode strip: ABC exit in the shift slot, real category tabs hosted
+	 * between the slots, and the real backspace key on the right.
+	 */
+	private fun drawEmojiStrip(canvas: Canvas, row: RowModel) {
+		keyPaint.color = colors.strip
+		canvas.drawRoundRect(
+			padding,
+			suggestionTop,
+			width - padding,
+			suggestionTop + suggestionHeight,
+			corner,
+			corner,
+			keyPaint,
+		)
+		val abc = context.getString(R.string.emoji_exit_label)
+		val pressed = pressedStrip == 0
+		keyPaint.color = if (pressed) colors.pressed else colors.stripKey
+		canvas.drawRoundRect(stripLeft, corner, corner, keyPaint)
+		labelPaint.color = if (pressed) colors.text else colors.muted
+		labelPaint.textSize = fitText(
+			abc,
+			stripLeft.width() - dp(6f),
+			suggestionHeight * 0.42f,
+			dp(9f),
+		)
+		canvas.drawText(abc, stripLeft.centerX(), baseline(stripLeft), labelPaint)
+		drawStripKey(canvas, stripRight, row.strip.getOrNull(1), 1, row.shift)
 	}
 
 	/** Three pulsing dots in the suggestion strip while dictionaries load. */
@@ -1516,6 +1823,7 @@ class KeyboardView(
 	}
 
 	private fun moreCount(row: RowModel? = model): Int {
+		if (emojiActive) return 0
 		row ?: return 0
 		if (row.stripIsLiteral) return 0
 		return (row.allSuggestions.size - row.suggestions.size).coerceAtLeast(0)
@@ -1604,6 +1912,35 @@ class KeyboardView(
 					if (this@KeyboardView.isAddWordShown()) {
 						info.addChild(this@KeyboardView, ADD_WORD_NODE_ID)
 					}
+					if (this@KeyboardView.emojiActive && !this@KeyboardView.stripLeft.isEmpty) {
+						info.addChild(this@KeyboardView, EMOJI_EXIT_NODE_ID)
+					}
+					return info
+				}
+				if (virtualViewId == EMOJI_EXIT_NODE_ID) {
+					if (!this@KeyboardView.emojiActive || this@KeyboardView.stripLeft.isEmpty) return null
+					val parent = Rect()
+					this@KeyboardView.stripLeft.roundOut(parent)
+					val info = AccessibilityNodeInfo.obtain(
+						this@KeyboardView,
+						EMOJI_EXIT_NODE_ID,
+					)
+					info.packageName = this@KeyboardView.context.packageName
+					info.className = "android.widget.Button"
+					info.contentDescription = this@KeyboardView.context.getString(
+						R.string.emoji_exit,
+					)
+					info.isEnabled = true
+					info.isFocusable = true
+					info.isClickable = true
+					info.isVisibleToUser = true
+					info.addAction(AccessibilityNodeInfo.ACTION_CLICK)
+					info.setBoundsInParent(parent)
+					val screen = Rect(parent)
+					val location = IntArray(2)
+					this@KeyboardView.getLocationOnScreen(location)
+					screen.offset(location[0], location[1])
+					info.setBoundsInScreen(screen)
 					return info
 				}
 				if (virtualViewId == ADD_WORD_NODE_ID) {
@@ -1733,6 +2070,11 @@ class KeyboardView(
 				if (virtualViewId == ADD_WORD_NODE_ID && action == AccessibilityNodeInfo.ACTION_CLICK) {
 					if (!this@KeyboardView.isAddWordTappable()) return false
 					this@KeyboardView.showDictionaryTargetPopup()
+					return true
+				}
+				if (virtualViewId == EMOJI_EXIT_NODE_ID && action == AccessibilityNodeInfo.ACTION_CLICK) {
+					if (!this@KeyboardView.emojiActive) return false
+					this@KeyboardView.exitEmojiMode("letters")
 					return true
 				}
 				return false
@@ -1970,8 +2312,13 @@ class KeyboardView(
 			}
 
 			labelPaint.color = if (enter) colors.onUtilityPressed else colors.onUtility
-			labelPaint.textSize = fitText(key.label, rect.width() - dp(6f), dp(16f), dp(9f))
-			canvas.drawText(key.label, rect.centerX(), baseline(rect), labelPaint)
+			val label = if (emojiActive && key.id == "page") {
+				context.getString(R.string.emoji_page_label)
+			} else {
+				key.label
+			}
+			labelPaint.textSize = fitText(label, rect.width() - dp(6f), dp(16f), dp(9f))
+			canvas.drawText(label, rect.centerX(), baseline(rect), labelPaint)
 		}
 	}
 
@@ -2240,7 +2587,20 @@ class KeyboardView(
 		band = bandAt(y)
 		when (band) {
 			Band.Suggestions -> {
-				if (gripRect.contains(x, y)) {
+				if (emojiActive) {
+					pressedStrip = when {
+						stripLeft.contains(x, y) -> 0
+						stripRight.contains(x, y) -> 1
+						else -> -1
+					}
+					downStrip = pressedStrip
+					downBackspace = model?.strip?.getOrNull(pressedStrip).isBackspace()
+					if (pressedStrip >= 0) {
+						performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+						scheduleLongPress()
+					}
+					invalidate()
+				} else if (gripRect.contains(x, y)) {
 					pressedGrip = true
 					layoutDragStartY = y
 					invalidate()
@@ -2268,7 +2628,10 @@ class KeyboardView(
 				}
 			}
 			Band.Letters -> {
-				if (isAutocorrectToggleTappable() && autocorrectToggleRect.contains(x, y)) {
+				if (emojiActive) {
+					pressedLetter = -1
+					invalidate()
+				} else if (isAutocorrectToggleTappable() && autocorrectToggleRect.contains(x, y)) {
 					toggleTouchActive = true
 					togglePressedInside = true
 					pressedLetter = -1
@@ -2351,7 +2714,12 @@ class KeyboardView(
 				openEmoji -> openEmojiPicker()
 				openSettings -> listener?.onOpenSettings()
 				entry != null -> emit(controller.press(entry.keyId))
-				switchPage -> emit(controller.press("page"))
+				switchPage -> if (emojiActive) {
+					playClick()
+					exitEmojiMode("symbols")
+				} else {
+					emit(controller.press("page"))
+				}
 			}
 			resetTouch()
 			return
@@ -2375,6 +2743,10 @@ class KeyboardView(
 
 		when (band) {
 			Band.Suggestions -> when {
+				emojiActive && pressedStrip == 0 && !longPressFired -> {
+					playClick()
+					exitEmojiMode("letters")
+				}
 				pressedStrip >= 0 && !longPressFired -> model?.strip?.getOrNull(pressedStrip)?.let { emit(controller.press(it.id)) }
 				pressedSuggestion >= 0 && !longPressFired -> {
 					val row = model
@@ -2396,7 +2768,13 @@ class KeyboardView(
 						model?.keys?.getOrNull(pressedUtility)?.let { emit(controller.press(it.id)) }
 					}
 				} else if (!longPressFired && pressedUtility >= 0 && pressedUtility == downUtility) {
-					model?.keys?.getOrNull(pressedUtility)?.let { emit(controller.press(it.id)) }
+					val key = model?.keys?.getOrNull(pressedUtility)
+					if (emojiActive && key?.id == "page") {
+						playClick()
+						exitEmojiMode("symbols")
+					} else {
+						key?.let { emit(controller.press(it.id)) }
+					}
 				}
 			}
 			Band.None -> Unit
@@ -2405,7 +2783,7 @@ class KeyboardView(
 	}
 
 	override fun onTouchEvent(event: MotionEvent): Boolean {
-		if (dragTransitioning) return true
+		if (dragTransitioning || emojiModeAnimating) return true
 		when (event.actionMasked) {
 			MotionEvent.ACTION_DOWN -> {
 				cancelTimers()
@@ -2446,7 +2824,7 @@ class KeyboardView(
 					updateOverlayDrag(y)
 					return true
 				}
-				if (pressedGrip || (band == Band.Suggestions && downStrip == 0)) {
+				if (!emojiActive && (pressedGrip || (band == Band.Suggestions && downStrip == 0))) {
 					val dy = y - layoutDragStartY
 					val dx = x - downX
 					if (abs(dy) >= dp(LAYOUT_DRAG_THRESHOLD_DP) && abs(dy) > abs(dx) * 1.2f) {
@@ -2526,7 +2904,8 @@ class KeyboardView(
 							if (pressedStrip >= 0) {
 								val literal = model?.stripIsLiteral == true
 								val next = when {
-									!literal && stripLeft.contains(x, y) -> 0
+									(!emojiActive && !literal) && stripLeft.contains(x, y) -> 0
+									emojiActive && stripLeft.contains(x, y) -> 0
 									stripRight.contains(x, y) -> 1
 									else -> -1
 								}
@@ -2534,7 +2913,7 @@ class KeyboardView(
 									pressedStrip = next
 									invalidate()
 								}
-							} else {
+							} else if (!emojiActive) {
 								val suggestion = hit(suggestionRects, x)
 								if (suggestion != pressedSuggestion) {
 									pressedSuggestion = suggestion
@@ -2768,6 +3147,12 @@ class KeyboardView(
 
 	override fun onDetachedFromWindow() {
 		handler.removeCallbacksAndMessages(null)
+		emojiTransitionAnimator?.let {
+			it.removeAllListeners()
+			it.cancel()
+		}
+		emojiTransitionAnimator = null
+		emojiModeAnimating = false
 		dragSettleAnimator?.let {
 			it.removeAllListeners()
 			it.cancel()
@@ -2786,7 +3171,7 @@ class KeyboardView(
 		dismissDragOverlay()
 		dragActive = false
 		dragTransitioning = false
-		dismissEmojiPicker()
+		emojiPanel.setVisible(false)
 		dismissSuggestionPopup()
 		dismissAltPopup()
 		super.onDetachedFromWindow()
@@ -2806,11 +3191,14 @@ class KeyboardView(
 		const val GRIP_NODE_ID = 2
 		const val AUTOCORRECT_NODE_ID = 3
 		const val ADD_WORD_NODE_ID = 4
+		const val EMOJI_EXIT_NODE_ID = 5
 		const val TOGGLE_ANIMATION_MS = 200L
 		const val GRIP_WIDTH_DP = 14f
 		const val LAYOUT_DRAG_THRESHOLD_DP = 20f
 		const val DRAG_LETTER_FADE_MS = 80L
 		const val DRAG_SETTLE_MS = 160L
+		const val EMOJI_TRANSITION_MS = 220L
+		const val REVEAL_FALLBACK_MS = 200L
 		const val OVERSCROLL_UP_DP = 44f
 		const val OVERSCROLL_DOWN_DP = 28f
 		/** Grace for the preview window to reach the screen before fading out. */
