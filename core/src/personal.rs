@@ -69,14 +69,29 @@ impl PersonalWord {
 		let Some(locale) = &self.locale else {
 			return true;
 		};
-		let language = locale
-		. split(['_', '-'])
-		. next()
-		. unwrap_or(locale);
+		let normalized = locale.replace('_', "-").to_ascii_lowercase();
 		languages
 		. iter()
-		. any(|active| active.id.eq_ignore_ascii_case(language))
+		. any(|active| locale_matches_active(&normalized, active.id))
 	}
+}
+
+/// Match a normalized lowercase, hyphen-separated locale tag against a
+/// language id. `en-US` distinguishes American English from the `en` (UK)
+/// language id; a generic `en` entry still matches both, while `en-GB` and
+/// other English regions use the UK id.
+fn locale_matches_active(locale: &str, active_id: &str) -> bool {
+	let active = active_id.to_ascii_lowercase();
+	if active == "en-us" {
+		return locale == "en" || locale == active || locale.starts_with("en-us-");
+	}
+	if active == "en" {
+		return locale == "en" || (locale.starts_with("en-") && !locale.starts_with("en-us"));
+	}
+	if active.contains('-') {
+		return locale == active || locale.starts_with(&format!("{active}-"));
+	}
+	locale.split('-').next() == Some(active.as_str())
 }
 
 #[derive(Clone, Debug, Default)]
@@ -166,16 +181,79 @@ mod tests {
 		);
 		assert_eq!(
 			lexicon
-			. exact("zoe", &[&language::ENGLISH])
+			. exact("zoe", &[&language::ENGLISH_US])
 			.map(PersonalWord::text),
 			Some("zoe")
 		);
 		assert_eq!(
+			lexicon.exact("zoe", &[&language::ENGLISH]),
+			None,
+			"en_US entries must not match the UK English language id"
+		);
+		assert_eq!(
 			lexicon
 			. exact("solo", &[&language::FRENCH])
-			.map(PersonalWord::text),
+			. map(PersonalWord::text),
 			Some("Solo")
 		);
+	}
+
+	#[test]
+	fn english_regions_and_generic_entries_match_their_variants() {
+		let lexicon = PersonalLexicon::new(vec![
+			PersonalWord::new("colourword", Some("en_GB".into()), 10),
+			PersonalWord::new("colorword", Some("EN-us".into()), 10),
+			PersonalWord::new("genericword", Some("en".into()), 10),
+		]);
+		assert_eq!(
+			lexicon
+			. exact("colourword", &[&language::ENGLISH])
+			. map(PersonalWord::text),
+			Some("colourword")
+		);
+		assert_eq!(
+			lexicon.exact("colourword", &[&language::ENGLISH_US]),
+			None
+		);
+		assert_eq!(
+			lexicon
+			. exact("colorword", &[&language::ENGLISH_US])
+			. map(PersonalWord::text),
+			Some("colorword")
+		);
+		assert_eq!(
+			lexicon.exact("colorword", &[&language::ENGLISH]),
+			None
+		);
+		for active in [&language::ENGLISH, &language::ENGLISH_US] {
+			assert_eq!(
+				lexicon
+				. exact("genericword", &[active])
+				. map(PersonalWord::text),
+				Some("genericword")
+			);
+		}
+	}
+
+	#[test]
+	fn regional_locales_match_by_primary_language() {
+		for (locale, active) in [
+			("fr_CA", &language::FRENCH),
+			("es-MX", &language::SPANISH),
+			("it_CH", &language::ITALIAN),
+			("ko_KR", &language::KOREAN),
+		] {
+			let lexicon = PersonalLexicon::new(vec![PersonalWord::new(
+				"Zorblat",
+				Some(locale.into()),
+				10,
+			)]);
+			assert!(
+				lexicon.exact("zorblat", &[active]).is_some(),
+				"{locale} should match {}",
+				active.id
+			);
+		}
 	}
 
 	#[test]

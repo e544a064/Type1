@@ -667,8 +667,11 @@ dictionary. It is an overlay on the embedded dictionaries, not part of them.
   their host frequency in the score and are marked as personal candidates.
 - Personal candidates are suggestion-only: they never trigger automatic
   replacement, even when they rank first.
-- A missing locale applies to every profile. Otherwise the locale's language
-  prefix (`fr` in `fr_FR`, for example) must match an active language.
+- A missing locale applies to every profile. Otherwise the normalized locale
+  (`_` and `-` equivalent, case-insensitive) must match an active language:
+  generic locales match by primary language (`fr` in `fr_FR`), while the
+  English variants are distinguished (`en_GB` matches the `en` UK profile,
+  `en_US` matches `en-US`, and a bare `en` entry matches both).
 - Entries containing whitespace or hyphens are skipped for now because the
   tokenizer treats those as separate tokens. Personal shortcuts are a separate
   feature and are not expanded by this path.
