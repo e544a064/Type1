@@ -106,6 +106,8 @@ class KeyboardView(
 	private val toggleTrackHeight = dp(20f)
 	private val toggleThumbInset = dp(2f)
 	private val toggleStrokeWidth = dp(1.1f)
+	private val addWordButtonWidth = dp(40f)
+	private val addWordButtonHeight = dp(26f)
 
 	private var expanded = false
 	private var letterAlpha = 1f
@@ -1271,7 +1273,7 @@ class KeyboardView(
 		val gutterRight = width - padding
 		val available = gutterRight - gutterLeft
 		if (available < dp(18f)) return
-		val buttonWidth = min(toggleTrackWidth, available)
+		val buttonWidth = min(addWordButtonWidth, available)
 		val pageCenter = utilityRects.lastOrNull()?.centerX() ?: ((gutterLeft + gutterRight) / 2f)
 		val minCenter = gutterLeft + buttonWidth / 2f
 		val maxCenter = gutterRight - buttonWidth / 2f
@@ -1286,12 +1288,12 @@ class KeyboardView(
 		} else {
 			rowTop + expandedLetterHeight / 2f
 		}
-		val top = centerY - toggleTrackHeight / 2f
+		val top = centerY - addWordButtonHeight / 2f
 		addWordButtonRect.set(
 			centerX - buttonWidth / 2f,
 			top,
 			centerX + buttonWidth / 2f,
-			top + toggleTrackHeight,
+			top + addWordButtonHeight,
 		)
 		val hitHalf = maxOf(buttonWidth / 2f + dp(6f), dp(22f)).coerceAtMost(available / 2f)
 		addWordRect.set(
@@ -1859,13 +1861,13 @@ class KeyboardView(
 			enabled -> colors.utility
 			else -> colors.utility
 		}
-		keyPaint.alpha = ((if (enabled) 255 else 105) * alpha / 255f).toInt().coerceIn(0, 255)
+		keyPaint.alpha = ((if (enabled) 255 else 150) * alpha / 255f).toInt().coerceIn(0, 255)
 		val radius = rect.height() / 2f
 		canvas.drawRoundRect(rect, radius, radius, keyPaint)
 		keyPaint.alpha = previousAlpha
 		val tint = if (enabled) colors.onUtility else colors.muted
-		val iconAlpha = (alpha * (if (enabled) 1f else 0.65f)).toInt().coerceIn(0, 255)
-		drawIcon(canvas, rect, "book-plus", tint, 15f, iconAlpha)
+		val iconAlpha = (alpha * (if (enabled) 1f else 0.85f)).toInt().coerceIn(0, 255)
+		drawIcon(canvas, rect, "book-plus", tint, 20f, iconAlpha)
 	}
 
 	private fun drawLetterLayout(
