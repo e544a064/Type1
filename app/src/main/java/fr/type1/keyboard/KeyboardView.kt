@@ -34,6 +34,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeProvider
 import android.view.animation.AccelerateDecelerateInterpolator
 import android.view.animation.DecelerateInterpolator
+import android.view.animation.PathInterpolator
 import android.widget.FrameLayout
 import android.widget.PopupWindow
 import fr.type1.keyboard.core.KeyboardController
@@ -768,7 +769,7 @@ class KeyboardView(
 		}
 		val animation = ValueAnimator.ofFloat(startBand, targetBand).apply {
 			duration = EMOJI_TRANSITION_MS
-			interpolator = AccelerateDecelerateInterpolator()
+			interpolator = PathInterpolator(0.65f, 0f, 0.35f, 1f)
 			addUpdateListener { value ->
 				dragBandHeight = value.animatedValue as Float
 				overlay.view.ghostBandHeight = dragBandHeight
@@ -3197,7 +3198,7 @@ class KeyboardView(
 		const val LAYOUT_DRAG_THRESHOLD_DP = 20f
 		const val DRAG_LETTER_FADE_MS = 80L
 		const val DRAG_SETTLE_MS = 160L
-		const val EMOJI_TRANSITION_MS = 220L
+		const val EMOJI_TRANSITION_MS = 260L
 		const val REVEAL_FALLBACK_MS = 200L
 		const val OVERSCROLL_UP_DP = 44f
 		const val OVERSCROLL_DOWN_DP = 28f
