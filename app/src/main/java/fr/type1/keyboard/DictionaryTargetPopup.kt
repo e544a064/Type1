@@ -178,7 +178,14 @@ internal class DictionaryTargetPopup(
 		val rowCount = 1 + active.size + more.size
 		val desiredHeight = heightFor(rowCount)
 		val heightPx = min(desiredHeight, maxHeightPx).coerceAtLeast(dp(96f).toInt())
-		contentRoot?.layoutParams = ViewGroup.LayoutParams(widthPx, heightPx)
+		contentRoot?.let { root ->
+			val params = root.layoutParams
+			if (params != null) {
+				params.width = widthPx
+				params.height = heightPx
+				root.layoutParams = params
+			}
+		}
 		popup?.update(widthPx, heightPx)
 	}
 
