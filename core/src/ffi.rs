@@ -128,6 +128,34 @@ pub extern "system" fn Java_fr_type1_keyboard_core_NativeBridge_nativeSetInputTy
 }
 
 #[no_mangle]
+pub extern "system" fn Java_fr_type1_keyboard_core_NativeBridge_nativeSetFieldCaps(
+	_env: JNIEnv<'_>,
+	_this: JObject<'_>,
+	_handle: jlong,
+	field_caps: jint,
+) {
+	let _ = catch_unwind(AssertUnwindSafe(|| {
+		if let Some(engine) = lock().as_mut() {
+			engine.set_field_caps_flags(field_caps);
+		}
+	}));
+}
+
+#[no_mangle]
+pub extern "system" fn Java_fr_type1_keyboard_core_NativeBridge_nativeSetAutocorrectToggle(
+	_env: JNIEnv<'_>,
+	_this: JObject<'_>,
+	_handle: jlong,
+	enabled: jboolean,
+) {
+	let _ = catch_unwind(AssertUnwindSafe(|| {
+		if let Some(engine) = lock().as_mut() {
+			engine.set_autocorrect_toggle(enabled != 0);
+		}
+	}));
+}
+
+#[no_mangle]
 pub extern "system" fn Java_fr_type1_keyboard_core_NativeBridge_nativeSetImeOptions(
 	_env: JNIEnv<'_>,
 	_this: JObject<'_>,

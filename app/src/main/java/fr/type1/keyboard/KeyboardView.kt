@@ -31,6 +31,7 @@ import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeProvider
+import android.view.animation.AccelerateDecelerateInterpolator
 import android.view.animation.DecelerateInterpolator
 import android.widget.PopupWindow
 import fr.type1.keyboard.core.KeyboardController
@@ -69,6 +70,8 @@ class KeyboardView(
 		fun onSpaceDragStart(): Pair<Int, Int>
 		/** The compact/expanded layout mode changed. */
 		fun onExpandedChanged(expanded: Boolean)
+		/** The expanded-keyboard autocorrect switch was tapped. */
+		fun onAutocorrectToggleChanged(enabled: Boolean)
 	}
 
 	var listener: Listener? = null
@@ -97,10 +100,19 @@ class KeyboardView(
 	private val bandGap = dp(3f)
 	private val padding = dp(3f)
 	private val corner = dp(8f)
+	private val toggleTrackWidth = dp(34f)
+	private val toggleTrackHeight = dp(20f)
+	private val toggleThumbInset = dp(2f)
+	private val toggleStrokeWidth = dp(1.1f)
 
 	private var expanded = false
 	private var letterAlpha = 1f
 	private var letterAnimator: ValueAnimator? = null
+	private var autocorrectToggle = true
+	private var autocorrectToggleProgress = 1f
+	private var autocorrectToggleAnimator: ValueAnimator? = null
+	private var toggleTouchActive = false
+	private var togglePressedInside = false
 
 	private var dragOverlay: DragOverlay? = null
 	/** True while the real keyboard is drawn without its opaque background. */
@@ -155,6 +167,9 @@ class KeyboardView(
 	private val stripRight = RectF()
 	private val gripRect = RectF()
 	private val suggestionRects = ArrayList<RectF>()
+	private val autocorrectToggleRect = RectF()
+	private val autocorrectTrackRect = RectF()
+	private var autocorrectCaptionBaseline = 0f
 	private val letterRects = ArrayList<RectF>()
 	private val compactRects = ArrayList<RectF>()
 	private val expandedRects = ArrayList<RectF>()
@@ -211,6 +226,21 @@ class KeyboardView(
 	private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
 		typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
 		textAlign = Paint.Align.CENTER
+	}
+	private val toggleFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+		style = Paint.Style.FILL
+	}
+	private val toggleOutlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+		style = Paint.Style.STROKE
+		strokeWidth = toggleStrokeWidth
+	}
+	private val toggleThumbPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+		style = Paint.Style.FILL
+	}
+	private val toggleCaptionPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+		typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+		textAlign = Paint.Align.CENTER
+		textSize = dp(9f)
 	}
 
 	private var colors = colorsFor(palette)
@@ -508,6 +538,46 @@ class KeyboardView(
 			listener?.onExpandedChanged(expanded)
 			sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
 		}
+	}
+
+	/** Update the displayed autocorrect switch without notifying the IME. */
+	fun setAutocorrectToggle(enabled: Boolean) {
+		val changed = autocorrectToggle != enabled
+		autocorrectToggle = enabled
+		val target = if (enabled) 1f else 0f
+		if (!isLaidOut) {
+			autocorrectToggleAnimator?.cancel()
+			autocorrectToggleAnimator = null
+			autocorrectToggleProgress = target
+			invalidate()
+		} else if (changed) {
+			animateAutocorrectToggle(target)
+		}
+	}
+
+	private fun animateAutocorrectToggle(target: Float) {
+		autocorrectToggleAnimator?.let {
+			it.removeAllListeners()
+			it.cancel()
+		}
+		val animation = ValueAnimator.ofFloat(autocorrectToggleProgress, target).apply {
+			duration = TOGGLE_ANIMATION_MS
+			interpolator = AccelerateDecelerateInterpolator()
+			addUpdateListener {
+				autocorrectToggleProgress = animatedValue as Float
+				invalidate()
+			}
+		}
+		autocorrectToggleAnimator = animation
+		animation.start()
+	}
+
+	private fun toggleAutocorrect() {
+		val next = !autocorrectToggle
+		setAutocorrectToggle(next)
+		listener?.onAutocorrectToggleChanged(next)
+		playClick()
+		sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
 	}
 
 	/** Start the floating preview once the vertical drag threshold is crossed. */
@@ -1006,6 +1076,7 @@ class KeyboardView(
 
 		layoutLetters(row.letters)
 		layoutUtilities(row.keys)
+		layoutAutocorrectToggle(row)
 	}
 
 	private fun layoutLetters(letters: List<LetterKey>) {
@@ -1086,6 +1157,73 @@ class KeyboardView(
 			utilityRects += RectF(x, utilityTop, x + keyWidth, utilityTop + utilityHeight)
 			x += keyWidth + keyGap
 		}
+	}
+
+	/**
+	 * The expanded-mode autocorrect switch sits in the empty bottom-left
+	 * gutter of the letter band, above the page key. It is only shown on the
+	 * Letters page; Symbols and compact mode hide it.
+	 */
+	private fun layoutAutocorrectToggle(row: RowModel) {
+		autocorrectToggleRect.setEmpty()
+		autocorrectTrackRect.setEmpty()
+		autocorrectCaptionBaseline = 0f
+		if (!expanded || row.page != "letters" || row.letters.isEmpty()) return
+		var bottomLeft = Float.MAX_VALUE
+		for (index in row.letters.indices) {
+			if (row.letters[index].row != 2) continue
+			val rect = expandedRects.getOrNull(index) ?: continue
+			if (rect.left < bottomLeft) bottomLeft = rect.left
+		}
+		if (bottomLeft == Float.MAX_VALUE) return
+		val gutterLeft = padding
+		val gutterRight = bottomLeft - dp(2f)
+		val available = gutterRight - gutterLeft
+		if (available < dp(18f)) return
+		val trackWidth = min(toggleTrackWidth, available)
+		val pageCenter = utilityRects.firstOrNull()?.centerX() ?: ((gutterLeft + gutterRight) / 2f)
+		val minCenter = gutterLeft + trackWidth / 2f
+		val maxCenter = gutterRight - trackWidth / 2f
+		val centerX = if (minCenter <= maxCenter) {
+			pageCenter.coerceIn(minCenter, maxCenter)
+		} else {
+			(gutterLeft + gutterRight) / 2f
+		}
+		val metrics = toggleCaptionPaint.fontMetrics
+		val captionHeight = metrics.descent - metrics.ascent
+		val totalHeight = toggleTrackHeight + dp(1.5f) + captionHeight
+		val rowTop = letterTop + 2f * (expandedLetterHeight + bandGap)
+		val top = rowTop + maxOf(0f, (expandedLetterHeight - totalHeight) / 2f)
+		autocorrectTrackRect.set(
+			centerX - trackWidth / 2f,
+			top,
+			centerX + trackWidth / 2f,
+			top + toggleTrackHeight,
+		)
+		autocorrectCaptionBaseline = top + toggleTrackHeight + dp(1.5f) - metrics.ascent
+		val hitHalf = maxOf(trackWidth / 2f + dp(6f), dp(22f)).coerceAtMost(available / 2f)
+		autocorrectToggleRect.set(
+			maxOf(gutterLeft, centerX - hitHalf),
+			rowTop,
+			minOf(gutterRight, centerX + hitHalf),
+			rowTop + expandedLetterHeight,
+		)
+	}
+
+	private fun isAutocorrectToggleShown(): Boolean {
+		return expanded &&
+			model?.page == "letters" &&
+			!autocorrectTrackRect.isEmpty() &&
+			letterAlpha > 0.01f
+	}
+
+	private fun isAutocorrectToggleTappable(): Boolean {
+		return expanded &&
+			model?.page == "letters" &&
+			!autocorrectToggleRect.isEmpty() &&
+			letterAlpha > 0.5f &&
+			!hideChromeUntilResize &&
+			dragOverlay == null
 	}
 
 	override fun onDraw(canvas: Canvas) {
@@ -1280,6 +1418,23 @@ class KeyboardView(
 		return true
 	}
 
+	private fun autocorrectToggleBounds(out: Rect): Boolean {
+		if (!isAutocorrectToggleShown() || autocorrectToggleRect.isEmpty) return false
+		out.set(
+			autocorrectToggleRect.left.toInt(),
+			autocorrectToggleRect.top.toInt(),
+			autocorrectToggleRect.right.toInt(),
+			autocorrectToggleRect.bottom.toInt(),
+		)
+		return true
+	}
+
+	private fun toggleAutocorrectFromAccessibility(): Boolean {
+		if (!isAutocorrectToggleTappable()) return false
+		toggleAutocorrect()
+		return true
+	}
+
 	private fun updateMoreAccessibility() {
 		val count = moreCount()
 		if (count == lastMoreCount) return
@@ -1289,7 +1444,8 @@ class KeyboardView(
 
 	/**
 	 * Canvas-only controls need virtual nodes for TalkBack: the dot rail for
-	 * hidden suggestions and the drag grip for the expanded layout.
+	 * hidden suggestions, the drag grip for the expanded layout and the
+	 * autocorrect switch on the expanded Letters page.
 	 */
 	override fun getAccessibilityNodeProvider(): AccessibilityNodeProvider? {
 		return moreNodeProvider ?: object : AccessibilityNodeProvider() {
@@ -1303,6 +1459,37 @@ class KeyboardView(
 					if (this@KeyboardView.moreCount() > 0) {
 						info.addChild(this@KeyboardView, MORE_NODE_ID)
 					}
+					if (this@KeyboardView.isAutocorrectToggleShown()) {
+						info.addChild(this@KeyboardView, AUTOCORRECT_NODE_ID)
+					}
+					return info
+				}
+				if (virtualViewId == AUTOCORRECT_NODE_ID) {
+					if (!this@KeyboardView.isAutocorrectToggleShown()) return null
+					val parent = Rect()
+					if (!this@KeyboardView.autocorrectToggleBounds(parent)) return null
+					val info = AccessibilityNodeInfo.obtain(
+						this@KeyboardView,
+						AUTOCORRECT_NODE_ID,
+					)
+					info.packageName = this@KeyboardView.context.packageName
+					info.className = "android.widget.Switch"
+					info.contentDescription = this@KeyboardView.context.getString(
+						R.string.autocorrect_toggle,
+					)
+					info.isCheckable = true
+					info.isChecked = this@KeyboardView.autocorrectToggle
+					info.isEnabled = true
+					info.isFocusable = true
+					info.isClickable = true
+					info.isVisibleToUser = true
+					info.addAction(AccessibilityNodeInfo.ACTION_CLICK)
+					info.setBoundsInParent(parent)
+					val screen = Rect(parent)
+					val location = IntArray(2)
+					this@KeyboardView.getLocationOnScreen(location)
+					screen.offset(location[0], location[1])
+					info.setBoundsInScreen(screen)
 					return info
 				}
 				if (virtualViewId == GRIP_NODE_ID) {
@@ -1370,6 +1557,9 @@ class KeyboardView(
 				if (virtualViewId == MORE_NODE_ID && action == AccessibilityNodeInfo.ACTION_CLICK) {
 					return this@KeyboardView.openSuggestionPopup()
 				}
+				if (virtualViewId == AUTOCORRECT_NODE_ID && action == AccessibilityNodeInfo.ACTION_CLICK) {
+					return this@KeyboardView.toggleAutocorrectFromAccessibility()
+				}
 				return false
 			}
 
@@ -1423,6 +1613,7 @@ class KeyboardView(
 				letterAlpha,
 				compact = false,
 			)
+			drawAutocorrectToggle(canvas)
 		} else {
 			drawLetterLayout(
 				canvas,
@@ -1434,6 +1625,50 @@ class KeyboardView(
 			)
 		}
 		canvas.restore()
+	}
+
+	/** Small settings-style switch with an `A✓` caption in the letter band. */
+	private fun drawAutocorrectToggle(canvas: Canvas) {
+		if (!isAutocorrectToggleShown()) return
+		val rect = autocorrectTrackRect
+		if (rect.isEmpty) return
+		val eased = autocorrectToggleProgress.coerceIn(0f, 1f)
+		val pressedFade = if (toggleTouchActive && !togglePressedInside) 0.5f else 1f
+		val alpha = (255f * letterAlpha * pressedFade).toInt().coerceIn(0, 255)
+		val radius = rect.height() / 2f
+		toggleFillPaint.color = palette.primary
+		toggleFillPaint.alpha = (eased * alpha).toInt().coerceIn(0, 255)
+		canvas.drawRoundRect(rect, radius, radius, toggleFillPaint)
+
+		val inset = toggleOutlinePaint.strokeWidth / 2f
+		val outlineRect = RectF(
+			rect.left + inset,
+			rect.top + inset,
+			rect.right - inset,
+			rect.bottom - inset,
+		)
+		val ringRadius = (radius - inset).coerceAtLeast(0f)
+		toggleOutlinePaint.color = ThemeColor.blend(palette.outline, palette.primary, eased)
+		toggleOutlinePaint.alpha = alpha
+		canvas.drawRoundRect(outlineRect, ringRadius, ringRadius, toggleOutlinePaint)
+
+		val thumbRadius = (rect.height() - 2f * toggleThumbInset) / 2f
+		val startX = rect.left + toggleThumbInset + thumbRadius
+		val endX = rect.right - toggleThumbInset - thumbRadius
+		val centerX = startX + (endX - startX) * eased
+		val centerY = rect.centerY()
+		toggleThumbPaint.color = ThemeColor.blend(palette.outline, palette.background, eased)
+		toggleThumbPaint.alpha = alpha
+		canvas.drawCircle(centerX, centerY, thumbRadius, toggleThumbPaint)
+
+		toggleCaptionPaint.color = ThemeColor.blend(colors.muted, palette.primary, eased)
+		toggleCaptionPaint.alpha = alpha
+		canvas.drawText(
+			"A\u2713",
+			rect.centerX(),
+			autocorrectCaptionBaseline,
+			toggleCaptionPaint,
+		)
 	}
 
 	private fun drawLetterLayout(
@@ -1826,10 +2061,17 @@ class KeyboardView(
 				}
 			}
 			Band.Letters -> {
-				pressedLetter = hitLetter(x, y)
-				if (pressedLetter >= 0) {
+				if (isAutocorrectToggleTappable() && autocorrectToggleRect.contains(x, y)) {
+					toggleTouchActive = true
+					togglePressedInside = true
+					pressedLetter = -1
 					performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-					scheduleLongPress()
+				} else {
+					pressedLetter = hitLetter(x, y)
+					if (pressedLetter >= 0) {
+						performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+						scheduleLongPress()
+					}
 				}
 				invalidate()
 			}
@@ -1898,6 +2140,13 @@ class KeyboardView(
 				switchPage -> emit(controller.press("page"))
 			}
 			resetTouch()
+			return
+		}
+
+		if (band == Band.Letters && toggleTouchActive) {
+			val fire = togglePressedInside && isAutocorrectToggleTappable()
+			resetTouch()
+			if (fire) toggleAutocorrect()
 			return
 		}
 
@@ -2012,10 +2261,21 @@ class KeyboardView(
 				}
 				when (band) {
 					Band.Letters -> {
-						val letter = hitLetter(x, y)
-						if (letter != pressedLetter) {
-							pressedLetter = letter
-							invalidate()
+						if (toggleTouchActive) {
+							val inside = (
+								isAutocorrectToggleTappable()
+								&& autocorrectToggleRect.contains(x, y)
+							)
+							if (inside != togglePressedInside) {
+								togglePressedInside = inside
+								invalidate()
+							}
+						} else {
+							val letter = hitLetter(x, y)
+							if (letter != pressedLetter) {
+								pressedLetter = letter
+								invalidate()
+							}
 						}
 					}
 					Band.Utilities -> {
@@ -2237,6 +2497,8 @@ class KeyboardView(
 	private fun resetTouch() {
 		band = Band.None
 		activePointerId = -1
+		toggleTouchActive = false
+		togglePressedInside = false
 		pressedLetter = -1
 		pressedUtility = -1
 		pressedSuggestion = -1
@@ -2282,6 +2544,11 @@ class KeyboardView(
 			it.cancel()
 		}
 		letterAnimator = null
+		autocorrectToggleAnimator?.let {
+			it.removeAllListeners()
+			it.cancel()
+		}
+		autocorrectToggleAnimator = null
 		dismissDragOverlay()
 		dragActive = false
 		dragTransitioning = false
@@ -2303,6 +2570,8 @@ class KeyboardView(
 		const val MAX_MORE_DOTS = 6
 		const val MORE_NODE_ID = 1
 		const val GRIP_NODE_ID = 2
+		const val AUTOCORRECT_NODE_ID = 3
+		const val TOGGLE_ANIMATION_MS = 200L
 		const val GRIP_WIDTH_DP = 14f
 		const val LAYOUT_DRAG_THRESHOLD_DP = 20f
 		const val DRAG_LETTER_FADE_MS = 80L

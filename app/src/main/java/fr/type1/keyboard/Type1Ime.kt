@@ -112,6 +112,7 @@ class Type1Ime : InputMethodService(), KeyboardView.Listener {
 		applyPreferences(view)
 		view.setExpanded(expanded)
 		applyProfile()
+		applyAutocorrectToggle()
 		view.setOnApplyWindowInsetsListener { _, insets ->
 			view.setBottomInset(navigationBarHeight(insets))
 			insets
@@ -131,6 +132,7 @@ class Type1Ime : InputMethodService(), KeyboardView.Listener {
 		view.setLetterRowHeight(Prefs.letterRowHeight(this))
 		view.setExpandedLetterRowHeight(Prefs.expandedLetterRowHeight(this))
 		view.setUtilityRowHeight(Prefs.utilityRowHeight(this))
+		view.setAutocorrectToggle(Prefs.autocorrectToggle(this))
 	}
 
 	override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
@@ -139,6 +141,7 @@ class Type1Ime : InputMethodService(), KeyboardView.Listener {
 		clearSelectionTracking()
 		lastActionAt = 0L
 		controller.onStartInput(attribute)
+		applyAutocorrectToggle()
 		applyTheme()
 	}
 
@@ -168,6 +171,7 @@ class Type1Ime : InputMethodService(), KeyboardView.Listener {
 		selectAnchor = -1
 		selectWidth = 0
 		applyProfile()
+		applyAutocorrectToggle()
 		refreshPersonalDictionary()
 		updateProfileAvailability()
 		// Some editors set imeOptions just before the view appears.
@@ -222,9 +226,24 @@ class Type1Ime : InputMethodService(), KeyboardView.Listener {
 
 	override fun onExpandedChanged(expanded: Boolean) {
 		this.expanded = expanded
+		applyAutocorrectToggle()
+		keyboardView?.refresh()
 		// The window just resized, and the system can report the navigation
 		// bar transiently while it settles without re-sending the final value.
 		recheckNavigationInset()
+	}
+
+	/** Compact mode ignores the stored toggle and always enables autocorrect. */
+	private fun applyAutocorrectToggle() {
+		controller.setAutocorrectToggle(
+			!expanded || Prefs.autocorrectToggle(this),
+		)
+	}
+
+	override fun onAutocorrectToggleChanged(enabled: Boolean) {
+		Prefs.setAutocorrectToggle(this, enabled)
+		applyAutocorrectToggle()
+		keyboardView?.refresh()
 	}
 
 	override fun onEmoji(emoji: String) {

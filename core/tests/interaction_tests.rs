@@ -1527,3 +1527,20 @@ fn full_newline_capitalisation() {
 		assert_eq!(actual, expected, "newline case {index}: typed {typed:?}");
 	}
 }
+
+#[test]
+fn full_autocorrect_toggle_off_types_a_url_literally() {
+	let mut engine = Engine::new();
+	assert!(engine.set_profile_ids("qwerty", &["en"]));
+	engine.set_input_type(TEXT | CAP_SENTENCES, 0);
+	engine.set_field_caps_flags(0);
+	engine.set_autocorrect_toggle(false);
+	let mut editor = Editor::default();
+	for key in [
+		"w", "w", "w", "dot", "e", "x", "a", "m", "p", "l", "e", "dot",
+		"c", "o", "m", "sym:/", "a", "sym:?", "b", "sym:=", "sym:1",
+	] {
+		press(&mut engine, &mut editor, key);
+	}
+	assert_eq!(editor.text(), "www.example.com/a?b=1");
+}

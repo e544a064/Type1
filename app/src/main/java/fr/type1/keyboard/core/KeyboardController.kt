@@ -14,11 +14,14 @@ class KeyboardController {
 
 	fun onStartInput(info: EditorInfo?) {
 		// No editor info means "unknown text field": text class, no caps flag.
+		val rawType = info?.inputType ?: InputType.TYPE_CLASS_TEXT
+		val fieldCaps = rawType and CAPS_FLAGS
 		NativeBridge.nativeSetInputType(
 			handle,
 			effectiveInputType(info),
 			info?.imeOptions ?: 0,
 		)
+		NativeBridge.nativeSetFieldCaps(handle, fieldCaps)
 	}
 
 	/**
@@ -56,6 +59,9 @@ class KeyboardController {
 
 	fun prepare() = NativeBridge.nativePrepare(handle)
 
+	fun setAutocorrectToggle(enabled: Boolean) =
+		NativeBridge.nativeSetAutocorrectToggle(handle, enabled)
+
 	fun setImeOptions(imeOptions: Int) = NativeBridge.nativeSetImeOptions(handle, imeOptions)
 
 	internal fun setPersonalWords(entries: List<PersonalDictionaryEntry>) {
@@ -85,6 +91,12 @@ class KeyboardController {
 	fun close() = NativeBridge.nativeDestroy(handle)
 
 	companion object {
+		private const val CAPS_FLAGS = (
+			InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
+			or InputType.TYPE_TEXT_FLAG_CAP_WORDS
+			or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+		)
+
 		fun layouts(): List<CatalogEntry> = CatalogEntry.parseList(NativeBridge.nativeLayouts())
 
 		fun languages(): List<CatalogEntry> = CatalogEntry.parseList(NativeBridge.nativeLanguages())

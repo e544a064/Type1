@@ -145,6 +145,8 @@ pub struct Engine {
 	page: Page,
 	shift: ShiftState,
 	caps: CapsMode,
+	/// Caps explicitly requested by the field via `EditorInfo.inputType`.
+	field_caps: CapsMode,
 	/// True when the next letter starts a sentence (or a word in Words mode).
 	at_start: bool,
 	/// True when the current word began at the start of a sentence.
@@ -165,6 +167,10 @@ pub struct Engine {
 	suggestions_enabled: bool,
 	/// Whether word boundaries may replace the typed word automatically.
 	autocorrect_enabled: bool,
+	/// Whether the user's autocorrect toggle allows automatic behaviour.
+	/// The IME sets this to `true` while the keyboard is compact, ignoring the
+	/// stored toggle regardless of its value.
+	autocorrect_toggle_enabled: bool,
 	/// Host-provided personal words, usually Android's user dictionary.
 	personal: PersonalLexicon,
 	last_correction: Option<CorrectionRecord>,
@@ -199,6 +205,7 @@ impl Engine {
 			page: Page::Letters,
 			shift: ShiftState::Off,
 			caps: CapsMode::Sentences,
+			field_caps: CapsMode::Sentences,
 			at_start: true,
 			word_starts_sentence: true,
 			context_words: Vec::new(),
@@ -210,6 +217,7 @@ impl Engine {
 			no_enter_action: false,
 			suggestions_enabled: true,
 			autocorrect_enabled: true,
+			autocorrect_toggle_enabled: true,
 			personal: PersonalLexicon::default(),
 			last_correction: None,
 			correction_memory: CorrectionMemory::default(),
@@ -368,15 +376,9 @@ impl Engine {
 			class == 0x1 && !password_variation && !suppress_suggestions;
 		self.autocorrect_enabled =
 			self.suggestions_enabled && !search_field;
-		self.caps = if input_type & 0x0000_1000 != 0 {
-			CapsMode::Characters
-		} else if input_type & 0x0000_2000 != 0 {
-			CapsMode::Words
-		} else if input_type & 0x0000_4000 != 0 {
-			CapsMode::Sentences
-		} else {
-			CapsMode::None
-		};
+		let caps = caps_mode(input_type);
+		self.caps = caps;
+		self.field_caps = caps;
 		self.apply_ime_options(ime_options);
 
 		self.page = if numeric {
@@ -385,6 +387,25 @@ impl Engine {
 			Page::Letters
 		};
 		self.reset();
+	}
+
+	/// Record the caps flags the field itself requested. The Kotlin bridge
+	/// defaults plain-text fields to sentence caps; when the user's autocorrect
+	/// toggle is off only the field's own flags keep applying.
+	pub fn set_field_caps_flags(&mut self, field_caps: i32) {
+		self.field_caps = caps_mode(field_caps);
+	}
+
+	/// Enable or disable automatic behaviour from the user's autocorrect
+	/// toggle. The IME passes `true` in compact mode regardless of the stored
+	/// toggle.
+	pub fn set_autocorrect_toggle(&mut self, enabled: bool) {
+		if self.autocorrect_toggle_enabled == enabled {
+			return;
+		}
+		self.autocorrect_toggle_enabled = enabled;
+		self.clear_correction_state();
+		self.suggestion_cache = None;
 	}
 
 	/// Refresh the editor action without resetting the current edit. The app
@@ -595,10 +616,16 @@ impl Engine {
 			text.to_string()
 		};
 
-		let mut leading_space = space_before && !matches!(self.last_char, Some(' ') | None);
-		if is_letter
+		let mut leading_space = (
+			self.autocorrect_toggle_enabled
+			&& space_before
+			&& !matches!(self.last_char, Some(' ') | None)
+		);
+		if (
+			is_letter
+			&& self.autocorrect_toggle_enabled
 			&& matches!(self.last_char, Some('.' | ',' | ';' | ':' | '!' | '?'))
-		{
+		) {
 			leading_space = true;
 		}
 
@@ -713,6 +740,9 @@ impl Engine {
 	/// Correct the current word (when possible) and commit a word boundary.
 	fn finish_word(&mut self, boundary: &str, space_before: bool) -> Vec<Action> {
 		debug_assert!(!boundary.is_empty());
+		if !self.autocorrect_toggle_enabled {
+			return self.finish_word_without_autocorrect(boundary);
+		}
 		let mut out = Vec::new();
 		let typed_word = self.word.clone();
 		// French typography never puts a space before a comma or a period.
@@ -790,6 +820,25 @@ impl Engine {
 		out
 	}
 
+	/// Commit a boundary literally while the autocorrect toggle is off: no
+	/// correction, no automatic spacing and no space trimming. Manual
+	/// suggestion taps still behave normally through `apply_suggestion`.
+	fn finish_word_without_autocorrect(&mut self, boundary: &str) -> Vec<Action> {
+		let typed_word = self.word.clone();
+		let mut out = Vec::new();
+		self.pending_boundary = None;
+		self.last_correction = None;
+		self.commit_boundary(&mut out, boundary, false);
+		self.remember_context_word(&typed_word, boundary);
+		self.word.clear();
+		self.jamo.clear();
+		self.suggestion_word = None;
+		self.reverted = false;
+		self.context_suffix = None;
+		self.suggestion_cache = None;
+		out
+	}
+
 	fn commit_boundary(&mut self, out: &mut Vec<Action>, boundary: &str, leading_space: bool) {
 		if leading_space {
 			out.push(Action::Commit(" ".into()));
@@ -813,8 +862,9 @@ impl Engine {
 		}
 	}
 
+	/// Correct the typed word into the suggestion's best candidate.
 	fn try_correction(&mut self) -> Option<(String, Vec<String>)> {
-		if self.reverted {
+		if !self.autocorrect_enabled || !self.autocorrect_toggle_enabled || self.reverted {
 			return None;
 		}
 		let typed = self.word.clone();
@@ -1205,8 +1255,16 @@ impl Engine {
 		}
 	}
 
+	fn active_caps(&self) -> CapsMode {
+		if self.autocorrect_toggle_enabled {
+			self.caps
+		} else {
+			self.field_caps
+		}
+	}
+
 	fn auto_caps(&self) -> bool {
-		match self.caps {
+		match self.active_caps() {
 			CapsMode::Characters => true,
 			CapsMode::Words | CapsMode::Sentences => self.at_start,
 			CapsMode::None => false,
@@ -1496,6 +1554,18 @@ fn starts_sentence(text: &str) -> bool {
 		return i == 0 || matches!(chars[i - 1], '.' | '!' | '?' | '…');
 	}
 	false
+}
+
+fn caps_mode(input_type: i32) -> CapsMode {
+	if input_type & 0x0000_1000 != 0 {
+		CapsMode::Characters
+	} else if input_type & 0x0000_2000 != 0 {
+		CapsMode::Words
+	} else if input_type & 0x0000_4000 != 0 {
+		CapsMode::Sentences
+	} else {
+		CapsMode::None
+	}
 }
 
 fn case_pattern(word: &str) -> CasePattern {

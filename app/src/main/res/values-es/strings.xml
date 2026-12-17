@@ -39,6 +39,7 @@
 	<string name="setup_height_value">%1$d dp</string>
 	<string name="keyboard_expand">Expandir el teclado</string>
 	<string name="keyboard_compact">Compactar el teclado</string>
+	<string name="autocorrect_toggle">Alternar autocorrecci&#243;n</string>
 	<string name="dictionary_credit">Diccionarios: Lexique 3.83 (CC BY-SA 4.0) — lexique.org · wordfreq (CC BY-SA 4.0) — github.com/rspeer/wordfreq</string>
 
 	<string name="settings_behaviour">Comportamiento</string>

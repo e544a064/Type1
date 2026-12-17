@@ -2212,3 +2212,117 @@ fn symbol_row_is_valid_json_with_quotes() {
 	);
 	assert!(alts.contains(&"\""));
 }
+
+#[test]
+fn autocorrect_toggle_off_keeps_typed_word_and_suggestions() {
+	let mut engine = Engine::new();
+	assert!(engine.set_profile_ids("qwerty", &["en"]));
+	engine.set_input_type(TEXT, 0);
+	engine.set_autocorrect_toggle(false);
+	for key in ["l", "a", "n", "g", "a", "u", "g", "e"] {
+		engine.on_key(key);
+	}
+	let options = suggestions(&mut engine);
+	assert!(
+		options.iter().any(|text| text == "language"),
+		"suggestions must stay visible: {options:?}"
+	);
+	assert_eq!(engine.on_key("space"), vec![Action::Commit(" ".into())]);
+}
+
+#[test]
+fn autocorrect_toggle_off_disables_auto_spacing_and_keyboard_caps() {
+	let mut engine = Engine::new();
+	assert!(engine.set_profile_ids("qwerty", &["en"]));
+	engine.set_input_type(TEXT | CAP_SENTENCES, 0);
+	engine.set_field_caps_flags(0);
+	engine.set_autocorrect_toggle(false);
+	assert_eq!(commits(&engine.on_key("a")), vec!["a"]);
+	assert_eq!(commits(&engine.on_key("dot")), vec!["."]);
+	assert_eq!(commits(&engine.on_key("z")), vec!["z"]);
+
+	let mut french = plain();
+	french.set_autocorrect_toggle(false);
+	french.on_key("a");
+	assert_eq!(commits(&french.on_key("sym:?")), vec!["?"]);
+
+	let mut comma = plain();
+	comma.set_autocorrect_toggle(false);
+	comma.on_key("a");
+	comma.on_key("space");
+	assert_eq!(comma.on_key("comma"), vec![Action::Commit(",".into())]);
+}
+
+#[test]
+fn autocorrect_toggle_off_keeps_field_requested_caps_and_manual_shift() {
+	let mut engine = Engine::new();
+	assert!(engine.set_profile_ids("qwerty", &["en"]));
+	engine.set_input_type(TEXT | CAP_SENTENCES, 0);
+	engine.set_field_caps_flags(CAP_SENTENCES);
+	engine.set_autocorrect_toggle(false);
+	assert_eq!(commits(&engine.on_key("a")), vec!["A"]);
+
+	let mut all = Engine::new();
+	assert!(all.set_profile_ids("qwerty", &["en"]));
+	all.set_input_type(TEXT | 0x0000_1000, 0);
+	all.set_field_caps_flags(0x0000_1000);
+	all.set_autocorrect_toggle(false);
+	assert_eq!(commits(&all.on_key("a")), vec!["A"]);
+
+	let mut manual = Engine::new();
+	assert!(manual.set_profile_ids("qwerty", &["en"]));
+	manual.set_input_type(TEXT | CAP_SENTENCES, 0);
+	manual.set_field_caps_flags(0);
+	manual.set_autocorrect_toggle(false);
+	manual.on_key("shift");
+	assert_eq!(commits(&manual.on_key("a")), vec!["A"]);
+}
+
+#[test]
+fn autocorrect_toggle_off_still_applies_manual_suggestions_with_space() {
+	let mut engine = Engine::new();
+	assert!(engine.set_profile_ids("qwerty", &["en"]));
+	engine.set_input_type(TEXT, 0);
+	engine.set_autocorrect_toggle(false);
+	for key in ["l", "a", "n", "g", "a", "u", "g", "e"] {
+		engine.on_key(key);
+	}
+	let all = all_suggestions(&mut engine);
+	let index = all.iter().position(|text| text == "language").expect("language");
+	assert_eq!(
+		engine.on_key(&format!("sug:{index}")),
+		vec![
+			Action::DeleteChars(8),
+			Action::CommitSuggestion("language ".into()),
+		]
+	);
+}
+
+#[test]
+fn autocorrect_toggle_off_skips_enter_correction() {
+	let mut engine = plain();
+	engine.set_input_type(TEXT, 0x0000_0006);
+	engine.set_autocorrect_toggle(false);
+	for key in ["j", "a", "i"] {
+		engine.on_key(key);
+	}
+	assert_eq!(
+		engine.on_key("enter"),
+		vec![Action::Ime(ImeActionKind::Done)]
+	);
+}
+
+#[test]
+fn toggling_autocorrect_off_clears_pending_correction_undo() {
+	let mut engine = plain();
+	for key in ["j", "a", "i"] {
+		engine.on_key(key);
+	}
+	let corrected = engine.on_key("space");
+	assert!(corrected.iter().any(|action| matches!(action, Action::DeleteChars(3))));
+	engine.set_autocorrect_toggle(false);
+	assert_eq!(
+		engine.on_key("backspace"),
+		vec![Action::Delete { word: false }]
+	);
+}

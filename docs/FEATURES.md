@@ -119,6 +119,10 @@ Baseline of what mainstream Android keyboards offer, and where Type1 stands.
 - [x] Re-suggest corrections when the caret moves back into an existing word
 - [x] Full-word suggestions and replacement when typing inside a word
 - [ ] Next-word prediction
+- [x] Autocorrect switch in the expanded Letters band: off disables automatic
+      correction, automatic spacing and keyboard-default caps while keeping
+      suggestions and manual suggestion taps; state persists globally and is
+      ignored in compact mode
 - [x] Auto-capitalisation (sentences / words / characters), including plain-text
       fields that do not request a cap flag, and after caret moves or backspace
 - [x] Automatic spacing around French punctuation, including removing a stray

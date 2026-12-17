@@ -1037,6 +1037,34 @@ When all conditions pass, the engine:
 If no candidate passes, the typed token is left untouched and the boundary or
 editor action proceeds normally.
 
+### 8.4 User autocorrect switch
+
+The expanded Letters layout carries a small autocorrect switch in the empty
+bottom-left gutter of the letter band (above the page key). Its stored state is
+global, defaults on, and stays until toggled back. Compact mode ignores the
+stored state and always enables automatic behaviour; on the expanded Symbols
+page the switch is hidden while the stored state still applies. The switch is
+not shown on other pages.
+
+When the switch is off, automatic editing stops:
+
+- no automatic correction at a word boundary, Enter/IME action or punctuation;
+- no automatic space after punctuation, no French space before `!`, `?`, `:`,
+  `;`, and no removal of a user-typed space before `,` or `.`;
+- no keyboard-driven automatic capitalisation;
+- caps flags explicitly requested by the field's `EditorInfo.inputType`
+  (`CAP_CHARACTERS`, `CAP_WORDS`, `CAP_SENTENCES`) still apply, while the
+  keyboard's default sentence-caps injection and its own sentence-start logic
+  do not;
+- manual Shift and Shift-lock still capitalise.
+
+Suggestions remain visible and active. Tapping a suggestion is a manual
+replacement and behaves exactly as before, including appending its convenience
+space. The physical spacebar still types a space. Toggling clears pending
+correction undo state and suggestion caches; existing editor text is not
+modified. The IME passes the stored preference as disabled only while the
+keyboard is expanded.
+
 ## 9. Suggestion strip and editing behaviour
 
 ### 9.1 Strip size

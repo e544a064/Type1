@@ -28,6 +28,12 @@ internal object NativeBridge {
 
 	external fun nativeSetInputType(handle: Long, inputType: Int, imeOptions: Int)
 
+	/** Caps flags explicitly requested by the field, before keyboard defaults. */
+	external fun nativeSetFieldCaps(handle: Long, fieldCaps: Int)
+
+	/** User autocorrect toggle as effective for the current expanded/compact mode. */
+	external fun nativeSetAutocorrectToggle(handle: Long, enabled: Boolean)
+
 	external fun nativeSetImeOptions(handle: Long, imeOptions: Int)
 
 	external fun nativeSetPersonalWords(

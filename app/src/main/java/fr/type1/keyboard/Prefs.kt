@@ -24,6 +24,7 @@ object Prefs {
 	private const val LETTER_ROW_HEIGHT = "letter_row_height"
 	private const val EXPANDED_LETTER_ROW_HEIGHT = "expanded_letter_row_height"
 	private const val UTILITY_ROW_HEIGHT = "utility_row_height"
+	private const val AUTOCORRECT_TOGGLE = "autocorrect_toggle"
 	private const val RECENT_EMOJIS = "recent_emojis"
 	private const val SPELL_KNOWN_ALTERNATIVES = "spell_known_alternatives"
 	const val THEME_MODE = "theme_mode"
@@ -67,6 +68,18 @@ object Prefs {
 
 	fun setSpellKnownAlternatives(context: Context, enabled: Boolean) {
 		edit(context) { putBoolean(SPELL_KNOWN_ALTERNATIVES, enabled) }
+	}
+
+	/**
+	 * Stored state of the expanded-keyboard autocorrect switch. Default on.
+	 * Compact mode ignores this state and always behaves as if it were on.
+	 */
+	fun autocorrectToggle(context: Context): Boolean {
+		return preferences(context).getBoolean(AUTOCORRECT_TOGGLE, true)
+	}
+
+	fun setAutocorrectToggle(context: Context, enabled: Boolean) {
+		edit(context) { putBoolean(AUTOCORRECT_TOGGLE, enabled) }
 	}
 
 	/** Long-press behaviour of the backspace key. Selects text by default. */
