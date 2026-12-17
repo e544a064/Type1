@@ -685,8 +685,12 @@ dictionary. It is an overlay on the embedded dictionaries, not part of them.
   profile's languages, and an expanding `More languages` row for the remaining
   supported languages. Adding preserves the token's case, uses frequency 250,
   rejects duplicate word/scope entries, and reloads the core lexicon
-  immediately. No manifest permission is required on API 23+, where the
-  provider grants the active IME access directly.
+  immediately. The target language resolves to an existing Android dictionary
+  locale when possible: system locales first, then matching locales already in
+  the user dictionary, then canonical regional tags (`fr-FR`, `es-ES`,
+  `it-IT`, `ko-KR`, `en-GB`, `en-US`), avoiding language-only duplicates such
+  as a separate "French" dictionary. No manifest permission is required on API
+  23+, where the provider grants the active IME access directly.
 
 ### 5.11 Hangul jamo units
 

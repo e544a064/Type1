@@ -2,6 +2,7 @@ package fr.type1.keyboard.core
 
 import android.content.ComponentName
 import android.content.Context
+import android.os.LocaleList
 import android.provider.UserDictionary
 import android.view.inputmethod.InputMethodManager
 import fr.type1.keyboard.Type1Ime
@@ -93,7 +94,7 @@ internal object PersonalDictionary {
 				trimmed,
 				DEFAULT_FREQUENCY,
 				null,
-				localeForLanguage(languageId),
+				resolveLocale(context, languageId),
 			)
 			val stored = queryEntries(context).any {
 				fold(it.word) == folded && targetCovered(it.locale, languageId)
@@ -106,13 +107,71 @@ internal object PersonalDictionary {
 		}.getOrDefault(PersonalDictionaryAddResult.FAILED)
 	}
 
-	fun localeForLanguage(languageId: String?): Locale? {
-		return when (languageId) {
-			null -> null
-			"en" -> Locale.UK
-			"en-US" -> Locale.US
-			else -> Locale.forLanguageTag(languageId)
+	/**
+	 * Resolve a target language to an existing Android dictionary locale where
+	 * possible. Android groups personal-dictionary entries by the locale string
+	 * stored with each row: passing a bare `fr` creates a separate "French"
+	 * dictionary alongside the system's "French (France)" (`fr_FR`). Prefer
+	 * the system language locales, then locales already present in the user
+	 * dictionary, then a canonical regional fallback.
+	 */
+	private fun resolveLocale(context: Context, languageId: String?): Locale? {
+		if (languageId == null) return null
+		val systemLocales = LocaleList.getDefault()
+		for (index in 0 until systemLocales.size()) {
+			val locale = systemLocales[index]
+			if (localeMatchesLanguage(locale.toLanguageTag(), languageId)) {
+				return locale
+			}
 		}
+		val existing = runCatching { queryEntries(context) }.getOrDefault(emptyList())
+		val matchingTags = (
+			existing
+			.mapNotNull { it.locale }
+			.filter { localeMatchesLanguage(it, languageId) }
+		)
+		val chosenTag = (
+			matchingTags.firstOrNull { it.contains('-') || it.contains('_') }
+			?: matchingTags.firstOrNull()
+		)
+		if (chosenTag != null) {
+			return Locale.forLanguageTag(chosenTag.replace('_', '-'))
+		}
+		return Locale.forLanguageTag(fallbackLocaleTag(languageId))
+	}
+
+	private fun fallbackLocaleTag(languageId: String): String {
+		return when (languageId.lowercase()) {
+			"en", "en-gb" -> "en-GB"
+			"en-us" -> "en-US"
+			"fr" -> "fr-FR"
+			"es" -> "es-ES"
+			"it" -> "it-IT"
+			"ko" -> "ko-KR"
+			else -> languageId
+		}
+	}
+
+	private fun localeMatchesLanguage(locale: String, languageId: String): Boolean {
+		val normalized = locale.replace('_', '-').lowercase()
+		val active = languageId.lowercase()
+		if (active == "en-us") {
+			return (
+				normalized == "en"
+				|| normalized == active
+				|| normalized.startsWith("en-us-")
+			)
+		}
+		if (active == "en") {
+			return (
+				normalized == "en"
+				|| (normalized.startsWith("en-") && !normalized.startsWith("en-us"))
+			)
+		}
+		if (active.contains('-')) {
+			return normalized == active || normalized.startsWith("$active-")
+		}
+		return normalized.substringBefore('-') == active
 	}
 
 	private fun queryEntries(context: Context): List<PersonalDictionaryEntry> {
@@ -152,25 +211,7 @@ internal object PersonalDictionary {
 	private fun targetCovered(entryLocale: String?, targetLanguageId: String?): Boolean {
 		if (entryLocale == null) return true
 		if (targetLanguageId == null) return false
-		val normalized = entryLocale.replace('_', '-').lowercase()
-		val active = targetLanguageId.lowercase()
-		if (active == "en-us") {
-			return (
-				normalized == "en"
-				|| normalized == active
-				|| normalized.startsWith("en-us-")
-			)
-		}
-		if (active == "en") {
-			return (
-				normalized == "en"
-				|| (normalized.startsWith("en-") && !normalized.startsWith("en-us"))
-			)
-		}
-		if (active.contains('-')) {
-			return normalized == active || normalized.startsWith("$active-")
-		}
-		return normalized.substringBefore('-') == active
+		return localeMatchesLanguage(entryLocale, targetLanguageId)
 	}
 
 	/** Mirrors the core's accent-insensitive fold for duplicate detection. */
