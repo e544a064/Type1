@@ -40,6 +40,22 @@
 	<string name="keyboard_expand">Expand keyboard</string>
 	<string name="keyboard_compact">Compact keyboard</string>
 	<string name="autocorrect_toggle">Autocorrect toggle</string>
+	<string name="setup_optional">Optional</string>
+	<string name="setup_personal_dictionary_allow">Allow adding words to the personal dictionary</string>
+	<string name="setup_personal_dictionary_status_on">Allowed — the book button can add words to Android\'s personal dictionary.</string>
+	<string name="setup_personal_dictionary_status_off">Off — the book button on the expanded keyboard is disabled.</string>
+	<string name="setup_personal_dictionary_unavailable">Not available — enable Type1 as a keyboard first, or check the system personal dictionary.</string>
+	<string name="setup_open_personal_dictionary">Open personal dictionary</string>
+	<string name="setup_personal_dictionary_hint">Type1 still works without this. The optional book button only adds the current word to Android\'s personal dictionary.</string>
+	<string name="add_word_to_dictionary">Add word to personal dictionary</string>
+	<string name="add_word_popup_title">Add “%1$s” to:</string>
+	<string name="add_word_all_languages">All languages</string>
+	<string name="add_word_more_languages">More languages</string>
+	<string name="personal_dictionary_added">Added “%1$s” to %2$s</string>
+	<string name="personal_dictionary_already">“%1$s” is already in %2$s</string>
+	<string name="personal_dictionary_unavailable">Personal dictionary is unavailable</string>
+	<string name="personal_dictionary_invalid">No word to add</string>
+	<string name="personal_dictionary_failed">Couldn\'t add “%1$s” to the personal dictionary</string>
 	<string name="dictionary_credit">Dictionaries: Lexique 3.83 (CC BY-SA 4.0) — lexique.org · wordfreq (CC BY-SA 4.0) — github.com/rspeer/wordfreq</string>
 
 	<string name="settings_behaviour">Behaviour</string>

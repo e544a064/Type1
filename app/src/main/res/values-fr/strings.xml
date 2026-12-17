@@ -40,6 +40,22 @@
 	<string name="keyboard_expand">Déployer le clavier</string>
 	<string name="keyboard_compact">Compacter le clavier</string>
 	<string name="autocorrect_toggle">Bouton de correction automatique</string>
+	<string name="setup_optional">Facultatif</string>
+	<string name="setup_personal_dictionary_allow">Autoriser l\'ajout de mots au dictionnaire personnel</string>
+	<string name="setup_personal_dictionary_status_on">Autorisé — le bouton livre peut ajouter des mots au dictionnaire personnel d\'Android.</string>
+	<string name="setup_personal_dictionary_status_off">Désactivé — le bouton livre du clavier étendu est désactivé.</string>
+	<string name="setup_personal_dictionary_unavailable">Indisponible — activez d\'abord Type1 comme clavier ou vérifiez le dictionnaire personnel du système.</string>
+	<string name="setup_open_personal_dictionary">Ouvrir le dictionnaire personnel</string>
+	<string name="setup_personal_dictionary_hint">Type1 fonctionne sans cette option. Le bouton livre facultatif ajoute uniquement le mot courant au dictionnaire personnel d\'Android.</string>
+	<string name="add_word_to_dictionary">Ajouter le mot au dictionnaire personnel</string>
+	<string name="add_word_popup_title">Ajouter « %1$s » à :</string>
+	<string name="add_word_all_languages">Toutes les langues</string>
+	<string name="add_word_more_languages">Plus de langues</string>
+	<string name="personal_dictionary_added">« %1$s » ajouté à %2$s</string>
+	<string name="personal_dictionary_already">« %1$s » figure déjà dans %2$s</string>
+	<string name="personal_dictionary_unavailable">Le dictionnaire personnel est indisponible</string>
+	<string name="personal_dictionary_invalid">Aucun mot à ajouter</string>
+	<string name="personal_dictionary_failed">Impossible d\'ajouter « %1$s » au dictionnaire personnel</string>
 	<string name="dictionary_credit">Dictionnaires : Lexique 3.83 (CC BY-SA 4.0) — lexique.org · wordfreq (CC BY-SA 4.0) — github.com/rspeer/wordfreq</string>
 
 	<string name="settings_behaviour">Comportement</string>

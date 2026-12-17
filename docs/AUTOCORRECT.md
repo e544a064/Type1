@@ -677,6 +677,16 @@ dictionary. It is an overlay on the embedded dictionaries, not part of them.
   feature and are not expanded by this path.
 - Changing the personal lexicon invalidates the cached suggestion for the
   current token.
+- Writes use Android's user dictionary from the expanded keyboard's right-gutter
+  book-plus button. The button is enabled only when the current token is
+  non-empty (sensitive/no-suggestions fields expose no token), the optional
+  Setup opt-in is on, and the system provider is reachable from the enabled
+  IME. The target popup lists `All languages` (null locale), the active
+  profile's languages, and an expanding `More languages` row for the remaining
+  supported languages. Adding preserves the token's case, uses frequency 250,
+  rejects duplicate word/scope entries, and reloads the core lexicon
+  immediately. No manifest permission is required on API 23+, where the
+  provider grants the active IME access directly.
 
 ### 5.11 Hangul jamo units
 

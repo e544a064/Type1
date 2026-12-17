@@ -36,6 +36,10 @@ data class RowModel(
 	val shift: Int,
 	/** True when the next letter will be uppercase (shift or auto-capitals). */
 	val caps: Boolean,
+	/** Visible token around the caret, or empty when none is addable. */
+	val currentToken: String,
+	/** Active profile language ids, in profile order. */
+	val languages: List<String>,
 	/** Whether a letter popup may also show neighbouring keys' alternates. */
 	val mergeLetterAlts: Boolean,
 	/** True while the active dictionaries are loading in the background. */
@@ -82,6 +86,8 @@ data class RowModel(
 				page = root.optString("page", "letters"),
 				shift = root.optInt("shift", 0),
 				caps = root.optBoolean("caps", false),
+				currentToken = root.optString("currentToken", ""),
+				languages = root.stringList("languages"),
 				mergeLetterAlts = root.optBoolean("mergeLetterAlts", true),
 				loading = root.optBoolean("loading", false),
 				suggestions = suggestions,

@@ -1123,6 +1123,19 @@ impl Engine {
 		out
 	}
 
+	/// The visible token around the caret that the add-to-dictionary button
+	/// can capture. Sensitive/no-suggestions fields expose nothing.
+	fn current_token(&self) -> String {
+		if !self.suggestions_enabled {
+			return String::new();
+		}
+		if let Some(context) = &self.context {
+			context.full()
+		} else {
+			self.word_with_suffix()
+		}
+	}
+
 	fn word_with_suffix(&self) -> String {
 		match &self.context_suffix {
 			Some(suffix) => format!("{}{}", self.word, suffix),
@@ -1340,7 +1353,16 @@ impl Engine {
 		out.push_str(&self.shift.code().to_string());
 		out.push_str(",\"caps\":");
 		json::bool_into(&mut out, self.shift != ShiftState::Off || self.auto_caps());
-		out.push_str(",\"mergeLetterAlts\":");
+		out.push_str(",\"currentToken\":");
+		json::string_into(&mut out, &self.current_token());
+		out.push_str(",\"languages\":[");
+		for (i, language) in self.profile.languages.iter().enumerate() {
+			if i > 0 {
+				out.push(',');
+			}
+			json::string_into(&mut out, language.id);
+		}
+		out.push_str("],\"mergeLetterAlts\":");
 		json::bool_into(&mut out, self.profile.layout.merge_letter_alts);
 		out.push_str(",\"suggestions\":[");
 		for (i, suggestion) in suggestions[..displayed].iter().enumerate() {

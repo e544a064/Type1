@@ -128,7 +128,10 @@ Baseline of what mainstream Android keyboards offer, and where Type1 stands.
 - [x] Automatic spacing around French punctuation, including removing a stray
       space before `.`/`,` (also after a suggestion tap)
 - [ ] Spell checking
-- [x] Personal dictionary (Android user dictionary, read-only)
+- [x] Personal dictionary (Android user dictionary, read/write): the Setup
+      page has an optional opt-in and the expanded keyboard has a right-gutter
+      book-plus button with an All languages / active languages / More
+      languages target popup
 - [~] Multilingual typing: profiles can list several languages and combine
       their dictionaries; mixed-language ranking is still pending
 - [ ] Double-space period

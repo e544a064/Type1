@@ -25,6 +25,7 @@ object Prefs {
 	private const val EXPANDED_LETTER_ROW_HEIGHT = "expanded_letter_row_height"
 	private const val UTILITY_ROW_HEIGHT = "utility_row_height"
 	private const val AUTOCORRECT_TOGGLE = "autocorrect_toggle"
+	private const val PERSONAL_DICTIONARY_WRITES = "personal_dictionary_writes"
 	private const val RECENT_EMOJIS = "recent_emojis"
 	private const val SPELL_KNOWN_ALTERNATIVES = "spell_known_alternatives"
 	const val THEME_MODE = "theme_mode"
@@ -80,6 +81,18 @@ object Prefs {
 
 	fun setAutocorrectToggle(context: Context, enabled: Boolean) {
 		edit(context) { putBoolean(AUTOCORRECT_TOGGLE, enabled) }
+	}
+
+	/**
+	 * Whether the expanded-keyboard add-word button may write to Android's
+	 * personal dictionary. Off by default; the Setup page asks for opt-in.
+	 */
+	fun allowPersonalDictionaryWrites(context: Context): Boolean {
+		return preferences(context).getBoolean(PERSONAL_DICTIONARY_WRITES, false)
+	}
+
+	fun setAllowPersonalDictionaryWrites(context: Context, enabled: Boolean) {
+		edit(context) { putBoolean(PERSONAL_DICTIONARY_WRITES, enabled) }
 	}
 
 	/** Long-press behaviour of the backspace key. Selects text by default. */

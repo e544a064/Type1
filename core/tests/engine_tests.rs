@@ -2326,3 +2326,23 @@ fn toggling_autocorrect_off_clears_pending_correction_undo() {
 		vec![Action::Delete { word: false }]
 	);
 }
+
+#[test]
+fn render_exposes_the_current_token_at_the_caret() {
+	let mut engine = plain();
+	for key in ["a", "b", "c"] {
+		engine.on_key(key);
+	}
+	let json: serde_json::Value = serde_json::from_str(&engine.render_json()).unwrap();
+	assert_eq!(json["currentToken"], "abc");
+	engine.set_context_word("ab", "cd");
+	let json: serde_json::Value = serde_json::from_str(&engine.render_json()).unwrap();
+	assert_eq!(json["currentToken"], "abcd");
+	let mut password = Engine::new();
+	password.set_input_type(TEXT | 0x0000_0080, 0);
+	for key in ["s", "e", "c"] {
+		password.on_key(key);
+	}
+	let json: serde_json::Value = serde_json::from_str(&password.render_json()).unwrap();
+	assert_eq!(json["currentToken"], "");
+}

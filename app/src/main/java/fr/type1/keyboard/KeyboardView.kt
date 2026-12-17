@@ -72,6 +72,8 @@ class KeyboardView(
 		fun onExpandedChanged(expanded: Boolean)
 		/** The expanded-keyboard autocorrect switch was tapped. */
 		fun onAutocorrectToggleChanged(enabled: Boolean)
+		/** The user picked a personal-dictionary scope for [token]. */
+		fun onAddPersonalWord(token: String, languageId: String?)
 	}
 
 	var listener: Listener? = null
@@ -113,6 +115,10 @@ class KeyboardView(
 	private var autocorrectToggleAnimator: ValueAnimator? = null
 	private var toggleTouchActive = false
 	private var togglePressedInside = false
+	private var personalDictionaryWritesAllowed = false
+	private var addWordTouchActive = false
+	private var addWordPressedInside = false
+	private var dictionaryPopup: DictionaryTargetPopup? = null
 
 	private var dragOverlay: DragOverlay? = null
 	/** True while the real keyboard is drawn without its opaque background. */
@@ -170,6 +176,8 @@ class KeyboardView(
 	private val autocorrectToggleRect = RectF()
 	private val autocorrectTrackRect = RectF()
 	private var autocorrectCaptionBaseline = 0f
+	private val addWordRect = RectF()
+	private val addWordButtonRect = RectF()
 	private val letterRects = ArrayList<RectF>()
 	private val compactRects = ArrayList<RectF>()
 	private val expandedRects = ArrayList<RectF>()
@@ -274,6 +282,7 @@ class KeyboardView(
 		add("search", R.drawable.ic_search)
 		add("send", R.drawable.ic_send)
 		add("planet", R.drawable.ic_planet)
+		add("book-plus", R.drawable.ic_book_plus)
 		map
 	}
 
@@ -368,6 +377,7 @@ class KeyboardView(
 		dismissAltPopup()
 		dismissSuggestionPopup()
 		dismissEmojiPicker()
+		dismissDictionaryPopup()
 		invalidate()
 	}
 
@@ -378,6 +388,7 @@ class KeyboardView(
 		model = next
 		dismissAltPopup()
 		dismissSuggestionPopup()
+		dismissDictionaryPopup()
 		layoutBands(next)
 		invalidate()
 		updateMoreAccessibility()
@@ -1077,6 +1088,7 @@ class KeyboardView(
 		layoutLetters(row.letters)
 		layoutUtilities(row.keys)
 		layoutAutocorrectToggle(row)
+		layoutAddWordButton(row)
 	}
 
 	private fun layoutLetters(letters: List<LetterKey>) {
@@ -1241,6 +1253,114 @@ class KeyboardView(
 			letterAlpha > 0.5f &&
 			!hideChromeUntilResize &&
 			dragOverlay == null
+	}
+
+	/** Right-gutter add-to-personal-dictionary button in expanded Letters. */
+	private fun layoutAddWordButton(row: RowModel) {
+		addWordRect.setEmpty()
+		addWordButtonRect.setEmpty()
+		if (!expanded || row.page != "letters" || row.letters.isEmpty()) return
+		var bottomRight = Float.MIN_VALUE
+		for (index in row.letters.indices) {
+			if (row.letters[index].row != 2) continue
+			val rect = expandedRects.getOrNull(index) ?: continue
+			if (rect.right > bottomRight) bottomRight = rect.right
+		}
+		if (bottomRight == Float.MIN_VALUE) return
+		val gutterLeft = bottomRight + dp(2f)
+		val gutterRight = width - padding
+		val available = gutterRight - gutterLeft
+		if (available < dp(18f)) return
+		val buttonWidth = min(toggleTrackWidth, available)
+		val pageCenter = utilityRects.lastOrNull()?.centerX() ?: ((gutterLeft + gutterRight) / 2f)
+		val minCenter = gutterLeft + buttonWidth / 2f
+		val maxCenter = gutterRight - buttonWidth / 2f
+		val centerX = if (minCenter <= maxCenter) {
+			pageCenter.coerceIn(minCenter, maxCenter)
+		} else {
+			(gutterLeft + gutterRight) / 2f
+		}
+		val rowTop = letterTop + 2f * (expandedLetterHeight + bandGap)
+		val centerY = if (!autocorrectTrackRect.isEmpty) {
+			autocorrectTrackRect.centerY()
+		} else {
+			rowTop + expandedLetterHeight / 2f
+		}
+		val top = centerY - toggleTrackHeight / 2f
+		addWordButtonRect.set(
+			centerX - buttonWidth / 2f,
+			top,
+			centerX + buttonWidth / 2f,
+			top + toggleTrackHeight,
+		)
+		val hitHalf = maxOf(buttonWidth / 2f + dp(6f), dp(22f)).coerceAtMost(available / 2f)
+		addWordRect.set(
+			maxOf(gutterLeft, centerX - hitHalf),
+			rowTop,
+			minOf(gutterRight, centerX + hitHalf),
+			rowTop + expandedLetterHeight,
+		)
+	}
+
+	private fun isAddWordShown(): Boolean {
+		return expanded &&
+			model?.page == "letters" &&
+			!addWordButtonRect.isEmpty() &&
+			letterAlpha > 0.01f
+	}
+
+	private fun isAddWordEnabled(): Boolean {
+		return isAddWordShown() &&
+			personalDictionaryWritesAllowed &&
+			!(model?.currentToken.isNullOrEmpty())
+	}
+
+	private fun isAddWordTappable(): Boolean {
+		return isAddWordEnabled() &&
+			!addWordRect.isEmpty() &&
+			letterAlpha > 0.5f &&
+			!hideChromeUntilResize &&
+			dragOverlay == null
+	}
+
+	fun setPersonalDictionaryWritesAllowed(allowed: Boolean) {
+		if (personalDictionaryWritesAllowed == allowed) return
+		personalDictionaryWritesAllowed = allowed
+		if (!allowed) dismissDictionaryPopup()
+		invalidate()
+	}
+
+	fun dismissDictionaryPopup() {
+		dictionaryPopup?.dismiss()
+		dictionaryPopup = null
+	}
+
+	private fun showDictionaryTargetPopup() {
+		val token = model?.currentToken.orEmpty()
+		if (token.isEmpty() || !isAddWordTappable()) return
+		val activeIds = model?.languages.orEmpty()
+		val catalog = KeyboardController.languages()
+		val active = activeIds.map { id ->
+			DictionaryTargetPopup.Choice(
+				catalog.firstOrNull { it.id == id }?.label ?: id,
+				id,
+			)
+		}
+		val remaining = catalog
+		.filter { language -> activeIds.none { it == language.id } }
+		.map { DictionaryTargetPopup.Choice(it.label, it.id) }
+		dictionaryPopup?.dismiss()
+		val popup = DictionaryTargetPopup(
+			context = context,
+			palette = palette,
+			onPick = { languageId ->
+				listener?.onAddPersonalWord(token, languageId)
+			},
+			onDismissed = { if (dictionaryPopup === it) dictionaryPopup = null },
+		)
+		if (popup.show(this, token, active, remaining)) {
+			dictionaryPopup = popup
+		}
 	}
 
 	override fun onDraw(canvas: Canvas) {
@@ -1479,6 +1599,37 @@ class KeyboardView(
 					if (this@KeyboardView.isAutocorrectToggleShown()) {
 						info.addChild(this@KeyboardView, AUTOCORRECT_NODE_ID)
 					}
+					if (this@KeyboardView.isAddWordShown()) {
+						info.addChild(this@KeyboardView, ADD_WORD_NODE_ID)
+					}
+					return info
+				}
+				if (virtualViewId == ADD_WORD_NODE_ID) {
+					if (!this@KeyboardView.isAddWordShown()) return null
+					val parent = Rect()
+					this@KeyboardView.addWordRect.roundOut(parent)
+					val info = AccessibilityNodeInfo.obtain(
+						this@KeyboardView,
+						ADD_WORD_NODE_ID,
+					)
+					info.packageName = this@KeyboardView.context.packageName
+					info.className = "android.widget.Button"
+					info.contentDescription = this@KeyboardView.context.getString(
+						R.string.add_word_to_dictionary,
+					)
+					info.isEnabled = this@KeyboardView.isAddWordEnabled()
+					info.isFocusable = true
+					info.isClickable = info.isEnabled
+					info.isVisibleToUser = true
+					if (info.isEnabled) {
+						info.addAction(AccessibilityNodeInfo.ACTION_CLICK)
+					}
+					info.setBoundsInParent(parent)
+					val screen = Rect(parent)
+					val location = IntArray(2)
+					this@KeyboardView.getLocationOnScreen(location)
+					screen.offset(location[0], location[1])
+					info.setBoundsInScreen(screen)
 					return info
 				}
 				if (virtualViewId == AUTOCORRECT_NODE_ID) {
@@ -1577,6 +1728,11 @@ class KeyboardView(
 				if (virtualViewId == AUTOCORRECT_NODE_ID && action == AccessibilityNodeInfo.ACTION_CLICK) {
 					return this@KeyboardView.toggleAutocorrectFromAccessibility()
 				}
+				if (virtualViewId == ADD_WORD_NODE_ID && action == AccessibilityNodeInfo.ACTION_CLICK) {
+					if (!this@KeyboardView.isAddWordTappable()) return false
+					this@KeyboardView.showDictionaryTargetPopup()
+					return true
+				}
 				return false
 			}
 
@@ -1631,6 +1787,7 @@ class KeyboardView(
 				compact = false,
 			)
 			drawAutocorrectToggle(canvas)
+			drawAddWordButton(canvas)
 		} else {
 			drawLetterLayout(
 				canvas,
@@ -1686,6 +1843,29 @@ class KeyboardView(
 			autocorrectCaptionBaseline,
 			toggleCaptionPaint,
 		)
+	}
+
+	/** Right-gutter book-plus button that adds the current token to the dictionary. */
+	private fun drawAddWordButton(canvas: Canvas) {
+		if (!isAddWordShown()) return
+		val rect = addWordButtonRect
+		if (rect.isEmpty) return
+		val enabled = isAddWordEnabled()
+		val pressed = addWordTouchActive && addWordPressedInside && enabled
+		val alpha = (255f * letterAlpha).toInt().coerceIn(0, 255)
+		val previousAlpha = keyPaint.alpha
+		keyPaint.color = when {
+			pressed -> colors.utilityPressed
+			enabled -> colors.utility
+			else -> colors.utility
+		}
+		keyPaint.alpha = ((if (enabled) 255 else 105) * alpha / 255f).toInt().coerceIn(0, 255)
+		val radius = rect.height() / 2f
+		canvas.drawRoundRect(rect, radius, radius, keyPaint)
+		keyPaint.alpha = previousAlpha
+		val tint = if (enabled) colors.onUtility else colors.muted
+		val iconAlpha = (alpha * (if (enabled) 1f else 0.65f)).toInt().coerceIn(0, 255)
+		drawIcon(canvas, rect, "book-plus", tint, 15f, iconAlpha)
 	}
 
 	private fun drawLetterLayout(
@@ -1793,13 +1973,21 @@ class KeyboardView(
 		}
 	}
 
-	private fun drawIcon(canvas: Canvas, rect: RectF, name: String, color: Int, sizeDp: Float) {
+	private fun drawIcon(
+		canvas: Canvas,
+		rect: RectF,
+		name: String,
+		color: Int,
+		sizeDp: Float,
+		alpha: Int = 255,
+	) {
 		val drawable = iconDrawables[name] ?: return
 		val size = dp(sizeDp)
 		val left = (rect.centerX() - size / 2f).toInt()
 		val top = (rect.centerY() - size / 2f).toInt()
 		drawable.setBounds(left, top, left + size.toInt(), top + size.toInt())
 		drawable.setTint(color)
+		drawable.alpha = alpha.coerceIn(0, 255)
 		drawable.draw(canvas)
 	}
 
@@ -2083,6 +2271,13 @@ class KeyboardView(
 					togglePressedInside = true
 					pressedLetter = -1
 					performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+				} else if (isAddWordShown() && addWordRect.contains(x, y)) {
+					addWordTouchActive = true
+					addWordPressedInside = true
+					pressedLetter = -1
+					if (isAddWordEnabled()) {
+						performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+					}
 				} else {
 					pressedLetter = hitLetter(x, y)
 					if (pressedLetter >= 0) {
@@ -2160,10 +2355,19 @@ class KeyboardView(
 			return
 		}
 
-		if (band == Band.Letters && toggleTouchActive) {
-			val fire = togglePressedInside && isAutocorrectToggleTappable()
-			resetTouch()
-			if (fire) toggleAutocorrect()
+		if (band == Band.Letters && (toggleTouchActive || addWordTouchActive)) {
+			if (toggleTouchActive) {
+				val fire = togglePressedInside && isAutocorrectToggleTappable()
+				resetTouch()
+				if (fire) toggleAutocorrect()
+			} else {
+				val fire = addWordPressedInside && isAddWordTappable()
+				resetTouch()
+				if (fire) {
+					playClick()
+					showDictionaryTargetPopup()
+				}
+			}
 			return
 		}
 
@@ -2285,6 +2489,15 @@ class KeyboardView(
 							)
 							if (inside != togglePressedInside) {
 								togglePressedInside = inside
+								invalidate()
+							}
+						} else if (addWordTouchActive) {
+							val inside = (
+								isAddWordShown()
+								&& addWordRect.contains(x, y)
+							)
+							if (inside != addWordPressedInside) {
+								addWordPressedInside = inside
 								invalidate()
 							}
 						} else {
@@ -2516,6 +2729,8 @@ class KeyboardView(
 		activePointerId = -1
 		toggleTouchActive = false
 		togglePressedInside = false
+		addWordTouchActive = false
+		addWordPressedInside = false
 		pressedLetter = -1
 		pressedUtility = -1
 		pressedSuggestion = -1
@@ -2588,6 +2803,7 @@ class KeyboardView(
 		const val MORE_NODE_ID = 1
 		const val GRIP_NODE_ID = 2
 		const val AUTOCORRECT_NODE_ID = 3
+		const val ADD_WORD_NODE_ID = 4
 		const val TOGGLE_ANIMATION_MS = 200L
 		const val GRIP_WIDTH_DP = 14f
 		const val LAYOUT_DRAG_THRESHOLD_DP = 20f

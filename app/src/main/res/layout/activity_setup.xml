@@ -33,6 +33,46 @@
 				android:layout_marginTop="10dp"
 				android:text="@string/setup_step_select"
 				android:textAllCaps="false" />
+
+			<TextView
+				android:layout_width="match_parent"
+				android:layout_height="wrap_content"
+				android:layout_marginTop="32dp"
+				android:text="@string/setup_optional"
+				android:textColor="#FF6B7285"
+				android:textSize="14sp"
+				android:textStyle="bold" />
+
+			<fr.type1.keyboard.Type1Switch
+				android:id="@+id/personalDictionarySwitch"
+				android:layout_width="match_parent"
+				android:layout_height="wrap_content"
+				android:layout_marginTop="12dp"
+				android:text="@string/setup_personal_dictionary_allow" />
+
+			<TextView
+				android:id="@+id/personalDictionaryStatus"
+				android:layout_width="match_parent"
+				android:layout_height="wrap_content"
+				android:layout_marginTop="2dp"
+				android:textColor="#FF6B7285"
+				android:textSize="13sp" />
+
+			<Button
+				android:id="@+id/personalDictionaryButton"
+				android:layout_width="match_parent"
+				android:layout_height="wrap_content"
+				android:layout_marginTop="10dp"
+				android:text="@string/setup_open_personal_dictionary"
+				android:textAllCaps="false" />
+
+			<TextView
+				android:layout_width="match_parent"
+				android:layout_height="wrap_content"
+				android:layout_marginTop="8dp"
+				android:text="@string/setup_personal_dictionary_hint"
+				android:textColor="#FF6B7285"
+				android:textSize="13sp" />
 		</LinearLayout>
 	</ScrollView>
 </LinearLayout>

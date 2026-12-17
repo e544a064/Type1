@@ -20,8 +20,10 @@ import android.view.View
 import android.view.WindowInsets
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
+import android.widget.Toast
 import fr.type1.keyboard.core.KeyboardController
 import fr.type1.keyboard.core.PersonalDictionary
+import fr.type1.keyboard.core.PersonalDictionaryAddResult
 import fr.type1.keyboard.model.KeyAction
 import java.util.Locale
 import java.util.concurrent.Executors
@@ -34,6 +36,7 @@ import kotlin.math.abs
 class Type1Ime : InputMethodService(), KeyboardView.Listener {
 
 	private val controller = KeyboardController()
+	private val mainHandler = Handler(Looper.getMainLooper())
 	private val personalDictionaryExecutor = Executors.newSingleThreadExecutor()
 	private var personalDictionaryObserver: ContentObserver? = null
 	private var keyboardView: KeyboardView? = null
@@ -99,9 +102,59 @@ class Type1Ime : InputMethodService(), KeyboardView.Listener {
 	/** Reload the system personal dictionary off the main thread. */
 	private fun refreshPersonalDictionary() {
 		personalDictionaryExecutor.execute {
-			val entries = PersonalDictionary.load(this)
-			controller.setPersonalWords(entries)
-			keyboardView?.post { keyboardView?.refresh() }
+			reloadPersonalDictionary()
+		}
+	}
+
+	/** Must run on [personalDictionaryExecutor]. */
+	private fun reloadPersonalDictionary() {
+		val entries = PersonalDictionary.load(this)
+		val available = PersonalDictionary.isAvailable(this)
+		controller.setPersonalWords(entries)
+		val allowed = Prefs.allowPersonalDictionaryWrites(this) && available
+		keyboardView?.post {
+			keyboardView?.setPersonalDictionaryWritesAllowed(allowed)
+			keyboardView?.refresh()
+		}
+	}
+
+	override fun onAddPersonalWord(token: String, languageId: String?) {
+		personalDictionaryExecutor.execute {
+			val result = PersonalDictionary.add(this, token, languageId)
+			reloadPersonalDictionary()
+			mainHandler.post {
+				val label = if (languageId == null) {
+					getString(R.string.add_word_all_languages)
+				} else {
+					KeyboardController
+					. languages()
+					. firstOrNull { it.id == languageId }
+					?. label ?: languageId
+				}
+				val message = when (result) {
+					PersonalDictionaryAddResult.ADDED -> getString(
+						R.string.personal_dictionary_added,
+						token,
+						label,
+					)
+					PersonalDictionaryAddResult.ALREADY_PRESENT -> getString(
+						R.string.personal_dictionary_already,
+						token,
+						label,
+					)
+					PersonalDictionaryAddResult.UNAVAILABLE -> getString(
+						R.string.personal_dictionary_unavailable,
+					)
+					PersonalDictionaryAddResult.INVALID -> getString(
+						R.string.personal_dictionary_invalid,
+					)
+					PersonalDictionaryAddResult.FAILED -> getString(
+						R.string.personal_dictionary_failed,
+						token,
+					)
+				}
+				Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+			}
 		}
 	}
 
@@ -118,6 +171,7 @@ class Type1Ime : InputMethodService(), KeyboardView.Listener {
 			insets
 		}
 		keyboardView = view
+		refreshPersonalDictionary()
 		updateProfileAvailability()
 		view.refresh()
 		return view
@@ -288,6 +342,7 @@ class Type1Ime : InputMethodService(), KeyboardView.Listener {
 	override fun onWindowHidden() {
 		keyboardView?.dismissEmojiPicker()
 		keyboardView?.dismissSuggestionPopup()
+		keyboardView?.dismissDictionaryPopup()
 		keyboardView?.dismissDragPreview()
 		super.onWindowHidden()
 	}

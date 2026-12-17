@@ -39,7 +39,23 @@
 	<string name="setup_height_value">%1$d dp</string>
 	<string name="keyboard_expand">Expandir el teclado</string>
 	<string name="keyboard_compact">Compactar el teclado</string>
-	<string name="autocorrect_toggle">Alternar autocorrecci&#243;n</string>
+	<string name="autocorrect_toggle">Alternar autocorrección</string>
+	<string name="setup_optional">Opcional</string>
+	<string name="setup_personal_dictionary_allow">Permitir añadir palabras al diccionario personal</string>
+	<string name="setup_personal_dictionary_status_on">Permitido — el botón del libro puede añadir palabras al diccionario personal de Android.</string>
+	<string name="setup_personal_dictionary_status_off">Desactivado — el botón del libro del teclado expandido está desactivado.</string>
+	<string name="setup_personal_dictionary_unavailable">No disponible — activa primero Type1 como teclado o comprueba el diccionario personal del sistema.</string>
+	<string name="setup_open_personal_dictionary">Abrir diccionario personal</string>
+	<string name="setup_personal_dictionary_hint">Type1 funciona sin esta opción. El botón opcional del libro solo añade la palabra actual al diccionario personal de Android.</string>
+	<string name="add_word_to_dictionary">Añadir palabra al diccionario personal</string>
+	<string name="add_word_popup_title">Añadir «%1$s» a:</string>
+	<string name="add_word_all_languages">Todos los idiomas</string>
+	<string name="add_word_more_languages">Más idiomas</string>
+	<string name="personal_dictionary_added">«%1$s» añadido a %2$s</string>
+	<string name="personal_dictionary_already">«%1$s» ya está en %2$s</string>
+	<string name="personal_dictionary_unavailable">El diccionario personal no está disponible</string>
+	<string name="personal_dictionary_invalid">No hay ninguna palabra que añadir</string>
+	<string name="personal_dictionary_failed">No se pudo añadir «%1$s» al diccionario personal</string>
 	<string name="dictionary_credit">Diccionarios: Lexique 3.83 (CC BY-SA 4.0) — lexique.org · wordfreq (CC BY-SA 4.0) — github.com/rspeer/wordfreq</string>
 
 	<string name="settings_behaviour">Comportamiento</string>
