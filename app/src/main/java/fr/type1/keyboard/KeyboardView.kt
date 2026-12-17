@@ -1191,16 +1191,20 @@ class KeyboardView(
 		}
 		val metrics = toggleCaptionPaint.fontMetrics
 		val captionHeight = metrics.descent - metrics.ascent
-		val totalHeight = toggleTrackHeight + dp(1.5f) + captionHeight
+		val captionGap = dp(1.5f)
+		val totalHeight = captionHeight + captionGap + toggleTrackHeight
 		val rowTop = letterTop + 2f * (expandedLetterHeight + bandGap)
 		val top = rowTop + maxOf(0f, (expandedLetterHeight - totalHeight) / 2f)
+		autocorrectCaptionBaseline = top - metrics.ascent
+		val trackTop = top + captionHeight + captionGap
 		autocorrectTrackRect.set(
 			centerX - trackWidth / 2f,
-			top,
+			trackTop,
 			centerX + trackWidth / 2f,
-			top + toggleTrackHeight,
+			trackTop + toggleTrackHeight,
 		)
-		autocorrectCaptionBaseline = top + toggleTrackHeight + dp(1.5f) - metrics.ascent
+		// The touch target spans the label and switch across the full letter
+		// row, ending above the utility band so it cannot hit *123.
 		val hitHalf = maxOf(trackWidth / 2f + dp(6f), dp(22f)).coerceAtMost(available / 2f)
 		autocorrectToggleRect.set(
 			maxOf(gutterLeft, centerX - hitHalf),
