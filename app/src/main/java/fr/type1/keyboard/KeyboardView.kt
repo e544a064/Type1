@@ -1198,7 +1198,10 @@ class KeyboardView(
 		val metrics = toggleCaptionPaint.fontMetrics
 		val captionHeight = metrics.descent - metrics.ascent
 		val captionGap = dp(1.5f)
-		val trackBottom = letterBaseline
+		// Centre the pill optically on the letter height rather than its
+		// outline bottom on the baseline; the glyphs' visual centre sits a
+		// few dp above the baseline for this typeface.
+		val trackBottom = letterBaseline + dp(4f)
 		val trackTop = trackBottom - toggleTrackHeight
 		val captionTop = trackTop - captionGap - captionHeight
 		autocorrectCaptionBaseline = captionTop - metrics.ascent
