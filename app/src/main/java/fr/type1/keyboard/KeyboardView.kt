@@ -1170,12 +1170,16 @@ class KeyboardView(
 		autocorrectCaptionBaseline = 0f
 		if (!expanded || row.page != "letters" || row.letters.isEmpty()) return
 		var bottomLeft = Float.MAX_VALUE
+		var bottomRect: RectF? = null
 		for (index in row.letters.indices) {
 			if (row.letters[index].row != 2) continue
 			val rect = expandedRects.getOrNull(index) ?: continue
-			if (rect.left < bottomLeft) bottomLeft = rect.left
+			if (rect.left < bottomLeft) {
+				bottomLeft = rect.left
+				bottomRect = rect
+			}
 		}
-		if (bottomLeft == Float.MAX_VALUE) return
+		if (bottomLeft == Float.MAX_VALUE || bottomRect == null) return
 		val gutterLeft = padding
 		val gutterRight = bottomLeft - dp(2f)
 		val available = gutterRight - gutterLeft
@@ -1189,26 +1193,32 @@ class KeyboardView(
 		} else {
 			(gutterLeft + gutterRight) / 2f
 		}
+		labelPaint.textSize = expandedLetterTextSize
+		val letterBaseline = baseline(bottomRect)
 		val metrics = toggleCaptionPaint.fontMetrics
 		val captionHeight = metrics.descent - metrics.ascent
 		val captionGap = dp(1.5f)
-		val totalHeight = captionHeight + captionGap + toggleTrackHeight
-		val rowTop = letterTop + 2f * (expandedLetterHeight + bandGap)
-		val top = rowTop + maxOf(0f, (expandedLetterHeight - totalHeight) / 2f)
-		autocorrectCaptionBaseline = top - metrics.ascent
-		val trackTop = top + captionHeight + captionGap
+		val trackBottom = letterBaseline
+		val trackTop = trackBottom - toggleTrackHeight
+		val captionTop = trackTop - captionGap - captionHeight
+		autocorrectCaptionBaseline = captionTop - metrics.ascent
 		autocorrectTrackRect.set(
 			centerX - trackWidth / 2f,
 			trackTop,
 			centerX + trackWidth / 2f,
-			trackTop + toggleTrackHeight,
+			trackBottom,
 		)
-		// The touch target spans the label and switch across the full letter
-		// row, ending above the utility band so it cannot hit *123.
-		val hitHalf = maxOf(trackWidth / 2f + dp(6f), dp(22f)).coerceAtMost(available / 2f)
+		// The touch target spans the label and switch, ending above the
+		// utility band so it cannot hit *123, and never overlapping the row
+		// above.
+		val rowTop = letterTop + 2f * (expandedLetterHeight + bandGap)
+		val captionWidth = toggleCaptionPaint.measureText("A\u2713")
+		val controlWidth = maxOf(trackWidth, captionWidth)
+		val hitHalf = maxOf(controlWidth / 2f + dp(6f), dp(22f)).coerceAtMost(available / 2f)
+		val hitTop = maxOf(rowTop - bandGap + dp(0.5f), captionTop)
 		autocorrectToggleRect.set(
 			maxOf(gutterLeft, centerX - hitHalf),
-			rowTop,
+			hitTop,
 			minOf(gutterRight, centerX + hitHalf),
 			rowTop + expandedLetterHeight,
 		)
